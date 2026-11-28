@@ -3405,8 +3405,8 @@ function stairRails(o, st = stairSteps(o)) {
    - Local cm, centre of the item = (0, 0), y points down like the plan, z = BOTTOM elevation above the floor.
    - type: box | cyl | sphere | extrude. cyl stands upright (axis z) unless axis is 'x' or 'y' (lying);
      its w × d × h is always the bounding box. extrude = pts polygon (cm, relative to x, y) lifted h from z.
-   - rot = degrees clockwise on the plan, like furniture rot. mat: matte (default) | gloss | metal | glass, or a textured
-     surface finish (#93): wood | fabric | leather | stone | marble | ceramic | chrome | plastic | rubber | foliage,
+   - rot = degrees clockwise on the plan, like furniture rot. mat: matte (default) | gloss | metal | glass | mirror,
+     or a textured surface finish (#93): wood | fabric | leather | stone | marble | ceramic | chrome | plastic | rubber | foliage,
      or a project texture tex:<id> (P.textures). The finish only changes how the part is drawn in 3D.
    - rx / ry = optional tilt in degrees about the part's own x / y axis (all-axis rotation). The part turns about its
      centre (x, y, z + h/2) as R = Rz(rot) · Ry(ry) · Rx(rx): first rx, then ry, then rot. Absent = 0 (upright).
@@ -3417,7 +3417,7 @@ function stairRails(o, st = stairSteps(o)) {
 const PARTS_V = 1;
 const PART_TYPES = ['box', 'cyl', 'sphere', 'extrude'];
 const PART_ALIAS = Object.assign(Object.create(null), { box: 'box', cube: 'box', cyl: 'cyl', cylinder: 'cyl', sphere: 'sphere', sph: 'sphere', ball: 'sphere', extrude: 'extrude', prism: 'extrude' }); // no prototype keys ("constructor")
-const PART_MATS = ['matte', 'gloss', 'metal', 'glass', 'wood', 'fabric', 'leather', 'stone', 'marble', 'ceramic', 'chrome', 'plastic', 'rubber', 'foliage'];
+const PART_MATS = ['matte', 'gloss', 'metal', 'glass', 'mirror', 'wood', 'fabric', 'leather', 'stone', 'marble', 'ceramic', 'chrome', 'plastic', 'rubber', 'foliage'];
 const partMatOk = v => PART_MATS.includes(v) || (typeof v === 'string' && /^tex:[\w-]{1,32}$/.test(v)); // tex:<id> = project texture
 const PARTS_MAX = 64, PARTS_SOFT = 40;
 /* light parts: light = point (bulb) | spot (downward cone) | strip (LED strip). Optional lm (lumens 100–10000), lk (Kelvin
@@ -3603,6 +3603,16 @@ function billiardParts(w = 280, d = 155, h = 85) {
   for (let row = 0; row < 3; row++) for (let j = 0; j <= row; j++) add('ball', 'sphere', rx + row * dx, (j - row / 2) * ball * 1.02, felt, ball, ball, ball, rack[k++], { mat: 'gloss' });
   add('cue', 'cyl', -w * 0.06, d / 2 - rail - 16, felt, Math.min(147, w - 2 * rail - 20), 2.6, 2.6, '#d9b48a', { axis: 'x', rot: 4 });
   return out;
+}
+// closed arch polygon centred at (0, 0) in (x, y) cm (flat bottom +h/2, arch top -h/2); tilt rx=270 stands it upright
+function archMirrorPts(w, h, segs = 16) {
+  const hw = w / 2, hh = h / 2, r = Math.min(hw, h * 0.45), cy = -hh + r;
+  const pts = [{ x: partR(-hw), y: partR(hh) }, { x: partR(hw), y: partR(hh) }];
+  for (let i = 0; i <= segs; i++) {
+    const a = i * Math.PI / segs;
+    pts.push({ x: partR(hw * Math.cos(a)), y: partR(cy - r * Math.sin(a)) });
+  }
+  return pts;
 }
 // starting points for the furniture studio and create_furniture { template }: parts(w, d, h) fits any size (checked at 0.8× / 1× / 1.3×)
 const FURN_TEMPLATES = {
@@ -4020,6 +4030,47 @@ const FURN_TEMPLATES = {
       return [
         { name: "LED strip", type: "box", x: 0, y: r(d / 2 - 3), z: 0, w: r(w - 6), d: 1.5, h: 0.8, color: "#fff7e0", light: "strip", lm: r(Math.max(100, Math.min(10000, w * 8))) },
         { name: "shelf", type: "box", x: 0, y: 0, z: 0.8, w: r(w), d: r(d), h: r(h - 0.8), color: "#c9a87c", mat: "wood" }];
+    } },
+  wallMirror: { tr: "Çerçeveli Ayna", en: "Framed Wall Mirror", icon: "🪞", w: 70, d: 3, h: 100, color: "#8b6844",
+    parts: (w, d, h) => {
+      const r = partR, f = r(Math.min(4, w * 0.08, h * 0.08)), bd = r(Math.max(1, d - 0.6));
+      return [
+        { name: "backing", type: "box", x: 0, y: r(-0.2), z: 0, w: r(w), d: bd, h: r(h), color: "#5c4028", mat: "wood" },
+        { name: "frame bottom", type: "box", x: 0, y: 0, z: 0, w: r(w), d: r(d), h: f, color: "#8b6844", mat: "wood" },
+        { name: "frame top", type: "box", x: 0, y: 0, z: r(h - f), w: r(w), d: r(d), h: f, color: "#8b6844", mat: "wood" },
+        { name: "frame left", type: "box", x: r(-w / 2 + f / 2), y: 0, z: f, w: f, d: r(d), h: r(h - 2 * f), color: "#8b6844", mat: "wood" },
+        { name: "frame right", type: "box", x: r(w / 2 - f / 2), y: 0, z: f, w: f, d: r(d), h: r(h - 2 * f), color: "#8b6844", mat: "wood" },
+        { name: "mirror", type: "box", x: 0, y: r(d / 2 - 0.45), z: f, w: r(w - 2 * f), d: 0.9, h: r(h - 2 * f), color: "#dbeafe", mat: "mirror" }
+      ];
+    } },
+  roundMirror: { tr: "Yuvarlak Ayna", en: "Round Mirror", icon: "🪞", w: 80, d: 3, h: 80, color: "#b48a4e",
+    parts: (w, d, h) => {
+      const r = partR, f = r(Math.min(3, w * 0.06, h * 0.06)), bd = r(Math.max(1, d - 0.3));
+      return [
+        { name: "frame", type: "cyl", axis: "y", x: 0, y: r(-0.15), z: 0, w: r(w), d: bd, h: r(h), color: "#b48a4e", mat: "metal" },
+        { name: "mirror", type: "cyl", axis: "y", x: 0, y: r(d / 2 - 0.4), z: f, w: r(w - 2 * f), d: 0.8, h: r(h - 2 * f), color: "#dbeafe", mat: "mirror" }
+      ];
+    } },
+  floorMirror: { tr: "Boy Aynası", en: "Full-Length Floor Mirror", icon: "🪞", w: 60, d: 38, h: 175, color: "#8b6844",
+    parts: (w, d, h) => {
+      const r = partR, rad = Math.PI / 180, ca = Math.cos(6 * rad), sa = Math.sin(6 * rad);
+      const fh = r(h - 3), bd = 2.6, f = r(Math.min(3.5, w * 0.08));
+      const ey = (fh / 2) * sa + (bd / 2) * ca, fy = r(d / 2 - ey - 1);
+      const sh = r(h * 0.62), sc = Math.cos(12 * rad), ss = Math.sin(12 * rad);
+      const eys = (sh / 2) * ss + sc, sy = r(-d / 2 + eys + 1);
+      return [
+        { name: "frame", type: "box", x: 0, y: fy, z: 0, w: r(w), d: bd, h: fh, rx: 6, color: "#8b6844", mat: "wood" },
+        { name: "mirror", type: "box", x: 0, y: r(fy + 1.0 * ca), z: r(f + 1.0 * sa), w: r(w - 2 * f), d: 1, h: r(fh - 2 * f), rx: 6, color: "#dbeafe", mat: "mirror" },
+        { name: "stand", type: "box", x: 0, y: sy, z: 0, w: r(w * 0.55), d: 2, h: sh, rx: 348, color: "#6b4d32", mat: "wood" }
+      ];
+    } },
+  archMirror: { tr: "Kemerli Ayna", en: "Arched Mirror", icon: "🪞", w: 70, d: 3.5, h: 120, color: "#b48a4e",
+    parts: (w, d, h) => {
+      const r = partR, f = r(Math.min(3, w * 0.06, h * 0.04)), bd = r(Math.max(1, d - 0.4)), md = 0.8;
+      return [
+        { name: "frame", type: "extrude", pts: archMirrorPts(w, h), x: 0, y: r(-0.2), z: r(h / 2 - bd / 2), h: bd, rx: 270, color: "#b48a4e", mat: "metal" },
+        { name: "mirror", type: "extrude", pts: archMirrorPts(w - 2 * f, h - 2 * f), x: 0, y: r(d / 2 - md / 2), z: r(h / 2 - md / 2), h: md, rx: 270, color: "#dbeafe", mat: "mirror" }
+      ];
     } }
 };
 // textured finishes for the templates (#93): parts without a mat get the template's main finish, parts in a listed colour the soft one
@@ -6490,6 +6541,10 @@ function parts3D(g, o, C) {
     } else { mesh.rotation.order = 'YXZ'; mesh.rotation.y = -(p.rot || 0) * Math.PI / 180; }
     mesh.receiveShadow = !lq; mesh.castShadow = !lq && !m.transparent && p.w * p.d * p.h > 1500;
     if (lq && lq.on && C.pmat) mesh.userData.litSwap = { on: m, off: C.pmat('#e5e7eb', 'plastic') };
+    if (!lq && p.mat === 'mirror') {
+      const mm = mirrorPartMeta(p, p.color || o.color);
+      if (mm) mesh.userData.fpMirror = mm;
+    }
     root.add(mesh);
   }
 }
@@ -18271,7 +18326,7 @@ $('#modal').addEventListener('click', async e => {
 const PB_TYPES = { box: ['Kutu', 'Box'], cyl: ['Silindir', 'Cylinder'], sphere: ['Küre', 'Sphere'], extrude: ['Profil', 'Outline'] };
 // parça yüzeyleri: mat / parlak / metal / cam + dokulu yüzeyler (#93, parça rengiyle boyanır); pbMatOpts projedeki özel dokuları (tex:<id>, #40 / #92) ekler
 const PB_LIGHTS = { point: ['Ampul', 'Bulb'], spot: ['Spot', 'Spot'], strip: ['Şerit LED', 'LED strip'] }; // ışık parçası türleri
-const PB_MATS = { matte: ['Mat', 'Matte'], gloss: ['Parlak', 'Gloss'], metal: ['Metal', 'Metal'], glass: ['Cam', 'Glass'], wood: ['Ahşap', 'Wood'], fabric: ['Kumaş', 'Fabric'], leather: ['Deri', 'Leather'], stone: ['Taş / granit', 'Stone / granite'], marble: ['Mermer', 'Marble'], ceramic: ['Porselen / seramik', 'Porcelain / ceramic'], chrome: ['Krom', 'Chrome'], plastic: ['Plastik', 'Plastic'], rubber: ['Kauçuk', 'Rubber'], foliage: ['Yaprak', 'Foliage'] }, pbMatOpts = () => Object.assign({}, PB_MATS, ...((P && P.textures) || []).map(t => ({ ['tex:' + t.id]: ['🖼 ' + esc(t.name), '🖼 ' + esc(t.name)] })));
+const PB_MATS = { matte: ['Mat', 'Matte'], gloss: ['Parlak', 'Gloss'], metal: ['Metal', 'Metal'], glass: ['Cam', 'Glass'], mirror: ['Ayna', 'Mirror'], wood: ['Ahşap', 'Wood'], fabric: ['Kumaş', 'Fabric'], leather: ['Deri', 'Leather'], stone: ['Taş / granit', 'Stone / granite'], marble: ['Mermer', 'Marble'], ceramic: ['Porselen / seramik', 'Porcelain / ceramic'], chrome: ['Krom', 'Chrome'], plastic: ['Plastik', 'Plastic'], rubber: ['Kauçuk', 'Rubber'], foliage: ['Yaprak', 'Foliage'] }, pbMatOpts = () => Object.assign({}, PB_MATS, ...((P && P.textures) || []).map(t => ({ ['tex:' + t.id]: ['🖼 ' + esc(t.name), '🖼 ' + esc(t.name)] })));
 const PB_AXES = { z: ['Dik', 'Upright'], x: ['Yatık (X)', 'Lying (X)'], y: ['Yatık (Y)', 'Lying (Y)'] };
 const hex6 = c => { const s = String(c || '').replace('#', ''); return /^[0-9a-f]{6}$/i.test(s) ? '#' + s : /^[0-9a-f]{3}$/i.test(s) ? '#' + s.split('').map(x => x + x).join('') : '#b08968'; };
 /* Görünüm = renk + yüzey (doku dahil). Kopyala (🖌): seçili parçanın görünümü alınır, tıklanan her parçaya
@@ -18325,6 +18380,9 @@ const FS_BLOCKS = [
   ['handle', '╍', 'Kulp', 'Handle', D => ({ type: 'cyl', axis: 'x', w: Math.min(12, D.w), d: 1.5, h: 1.5, mat: 'metal', color: '#9aa4b0' })],
   ['cushion', '🛋', 'Minder', 'Cushion', D => ({ type: 'box', w: Math.max(5, D.w * 0.9), d: Math.max(5, D.d * 0.8), h: Math.min(12, D.h), color: '#94a3b8' })],
   ['glass', '◇', 'Cam', 'Glass pane', D => ({ type: 'box', w: Math.max(5, D.w - 4), d: 1, h: Math.max(5, D.h * 0.6), mat: 'glass', color: '#a5d8f3' })],
+  ['mirror', '🪞', 'Ayna panel', 'Mirror pane', D => ({ type: 'box', w: Math.max(5, D.w - 4), d: Math.min(1, D.d), h: Math.max(5, D.h * 0.7), mat: 'mirror', color: '#dbeafe' })],
+  ['rmirror', '🪞', 'Yuvarlak ayna', 'Round mirror', D => { const s = Math.max(10, Math.min(D.w, D.h)); return { type: 'cyl', axis: 'y', w: s, d: Math.min(1, D.d), h: s, mat: 'mirror', color: '#dbeafe' }; }],
+  ['amirror', '🪞', 'Kemerli ayna', 'Arched mirror', D => { const w = Math.max(10, D.w - 4), h = Math.max(15, D.h - 4), md = Math.min(1, D.d); return { type: 'extrude', pts: archMirrorPts(w, h), h: md, rx: 270, mat: 'mirror', color: '#dbeafe' }; }],
   // ışık parçaları: eşya 3B'de ışık verir (ampul = her yöne, spot = aşağı koni, şerit LED = boyunca)
   ['bulb', '💡', 'Ampul', 'Bulb', D => { const s = Math.max(2, Math.min(8, D.w, D.d, D.h)); return { type: 'sphere', w: s, d: s, h: s, color: '#fff7e0', light: 'point' }; }],
   ['spot', '🔦', 'Spot ışık', 'Spotlight', D => { const h = Math.min(4, D.h); return { type: 'cyl', w: Math.min(8, D.w), d: Math.min(8, D.d), h, z: Math.max(0, D.h - h), color: '#fff7e0', light: 'spot' }; }],
@@ -18413,7 +18471,7 @@ function furnModelParts(o) {
   if (o.k === 'poly' || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || (Array.isArray(o.parts) && o.parts.length)) return null;
   const run = det => {
     const rec = [], V = () => ({ x: 0, y: 0, z: 0, order: 'XYZ', set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; }, copy(v) { return this.set(v.x, v.y, v.z); } });
-    const mk = (t, c, op) => { const m = { t, c, op, scale: V(), position: V(), rotation: V() }; rec.push(m); return m; };
+    const mk = (t, c, op) => { const m = { t, c, op, scale: V(), position: V(), rotation: V(), userData: {} }; rec.push(m); return m; };
     const g = { add() { throw new Error('custom geometry'); } };
     const C = {
       det,
@@ -18436,6 +18494,7 @@ function furnModelParts(o) {
       const sk = surfOf(m.c), c = hex(sk ? sk.c : m.c); if (partHex(c)) p.color = c;
       if (sk && SURF_PART[sk.fk]) p.mat = SURF_PART[sk.fk]; // alt parça yüzeyi (#93) parça malzemesine taşınır
       if (m.op) p.mat = 'glass';
+      if (m.userData && m.userData.fpMirror) p.mat = 'mirror';
       return cleanPart(p);
     }).filter(p => p.w >= 0.1 && p.d >= 0.1 && p.h >= 0.1);
   };
@@ -18560,11 +18619,15 @@ function pbFields() {
   const num = (lbl, k, v, o = {}) => `<label class="f"><span>${lbl}</span><input type="number" data-pf="${k}" value="${partR(v || 0)}" step="${o.step || 1}"${o.min !== undefined ? ` min="${o.min}"` : ''}></label>`;
   const pick = (lbl, k, v, map) => `<label class="f"><span>${lbl}</span><select data-pf="${k}">${Object.entries(map).map(([kk, x]) => `<option value="${kk}"${kk === v ? ' selected' : ''}>${L(...x)}</option>`).join('')}</select></label>`;
   const types = p.type === 'extrude' ? PB_TYPES : { box: PB_TYPES.box, cyl: PB_TYPES.cyl, sphere: PB_TYPES.sphere };
+  const mirrorTip = p.mat === 'mirror'
+    ? `<p class="muted fs-tip">${p.type === 'sphere' ? L('Küre ayna 3B\'de krom görünür; düzlem yansıma için kutu, silindir ya da profil kullanın.', 'Spherical mirrors render as chrome in 3D; use a box, cylinder or outline for planar reflections.') : L('3B görünümde ve render\'da odayı gerçek yansıtır. Renk, aynaya ton (bronz, füme, altın…) verir.', 'Reflects the room in 3D and renders. Colour tints the mirror (bronze, smoke, gold…).')}</p>`
+    : '';
   return pbPaintBar() + `<label class="f"><span>${L('Ad', 'Name')}</span><input type="text" data-pf="name" maxlength="40" value="${esc(p.name || '')}" placeholder="${L('ör. ayak', 'e.g. leg')}"></label>`
     + pick(L('Şekil', 'Shape'), 'type', p.type, types)
     + (p.type === 'cyl' ? pick(L('Duruş', 'Direction'), 'axis', p.axis || 'z', PB_AXES) : '')
     + `<label class="f"><span>${L('Renk', 'Colour')}</span><input type="color" data-pf="color" value="${hex6(p.color || D.color)}"></label>`
     + pick(L('Yüzey', 'Finish'), 'mat', p.mat || 'matte', pbMatOpts())
+    + mirrorTip
     + pbLookBtns()
     + pbLightFields(p)
     + `<h4>${L('Konum (cm)', 'Position (cm)')}</h4>` + num(L('Sağa / sola (X)', 'Left / right (X)'), 'x', p.x) + num(L('İleri / geri (Y)', 'Back / front (Y)'), 'y', p.y)
@@ -18572,7 +18635,7 @@ function pbFields() {
     + `<div class="row"><button type="button" class="btn sm" data-pbact="ontop" title="${L('Altındaki en yüksek parçanın üstüne koyar', 'Puts it on the highest part under it')}">⬆ ${L('Üstüne oturt', 'Sit on top')}</button><button type="button" class="btn sm" data-pbact="floor">⤓ ${L('Yere indir', 'Put on floor')}</button></div>`
     + `<div class="row"><button type="button" class="btn sm" data-pbact="cx" title="${L('Sağ-sol ortaya al', 'Centre left / right')}">↔ ${L('Ortala', 'Centre')}</button><button type="button" class="btn sm" data-pbact="mirror" title="${L('Karşı tarafa aynalı bir kopya ekler (ör. ikinci ayak)', 'Adds a mirrored copy on the other side (e.g. the second leg)')}">⇋ ${L('Aynala kopyala', 'Mirror copy')}</button></div>`
     + `<h4>${L('Ölçü (cm)', 'Size (cm)')}</h4>`
-    + (p.type === 'extrude' ? '' : num(L('Genişlik', 'Width'), 'w', p.w, { min: 0.1 }) + num(L('Derinlik', 'Depth'), 'd', p.d, { min: 0.1 }))
+    + num(L('Genişlik', 'Width'), 'w', p.w, { min: 0.1 }) + num(L('Derinlik', 'Depth'), 'd', p.d, { min: 0.1 })
     + num(L('Yükseklik', 'Height'), 'h', p.h, { min: 0.1 })
     + `<h4>${L('Döndürme (°)', 'Rotation (°)')}</h4>` + num(L('Döndür — dikey eksen (Z)', 'Turn — upright axis (Z)'), 'rot', p.rot, { step: 15 })
     + num(L('Öne / arkaya yatır (X)', 'Tilt forward / back (X)'), 'rx', p.rx, { step: 15 }) + num(L('Yana yatır (Y)', 'Tilt sideways (Y)'), 'ry', p.ry, { step: 15 })
@@ -19030,7 +19093,15 @@ function fsWire(root) {
     else {
       const v = +t.value; if (t.value === '' || !Number.isFinite(v)) return;
       if ((k === 'w' || k === 'd' || k === 'h') && !(v > 0)) return;
-      if (k === 'rot' || k === 'rx' || k === 'ry') { const a = partR(((v % 360) + 360) % 360); if (a && a !== 360) p[k] = a; else delete p[k]; } else p[k] = v;
+      if (p.type === 'extrude' && Array.isArray(p.pts) && (k === 'w' || k === 'd')) {
+        const ax = k === 'w' ? 'x' : 'y';
+        const vs = p.pts.map(q => q[ax]), lo = Math.min(...vs), hi = Math.max(...vs), cur = hi - lo, mid = (lo + hi) / 2;
+        if (cur > 1e-4) {
+          const sc = v / cur;
+          p.pts = p.pts.map(q => Object.assign({}, q, { [ax]: partR(mid + (q[ax] - mid) * sc) }));
+        }
+        p[k] = partR(v);
+      } else if (k === 'rot' || k === 'rx' || k === 'ry') { const a = partR(((v % 360) + 360) % 360); if (a && a !== 360) p[k] = a; else delete p[k]; } else p[k] = v;
     }
     pbLive();
   });
@@ -20608,6 +20679,26 @@ function req3D() { if (T3) T3.dirty = true; }
    • ortografik kamerada ve düşük detayda (det 0) kapalıdır.
    Kaplama düzlemi fpDecal + raycast yok: seçim, gerçekçi görünüm ve stil malzeme değişimleri onu atlar; tıklama camı seçer. */
 const MIRROR_MAX = 2, MIRROR_FAR = 2500, MIRROR_Q = 0.6, MIRROR_Q_NAV = 0.4, MIRROR_RT_MAX = 1024;
+const MIRROR_NEUTRAL = new Set(['#dbeafe', '#e8eef2', '#cbd5e1', '#ffffff', '#e2e8f0', '#f1f5f9']);
+function mirrorTintHex(hex) {
+  if (!hex || typeof hex !== 'string') return 0xe8eef2;
+  const h = hex6(hex).toLowerCase();
+  if (MIRROR_NEUTRAL.has(h)) return 0xe8eef2;
+  const [r, g, b] = hex2rgb(h);
+  const tr = Math.round(r * 0.65 + 255 * 0.35), tg = Math.round(g * 0.65 + 255 * 0.35), tb = Math.round(b * 0.65 + 255 * 0.35);
+  return (tr << 16) | (tg << 8) | tb;
+}
+function mirrorPartMeta(p, fallbackColor) {
+  if (!p || p.mat !== 'mirror') return null;
+  const tint = mirrorTintHex(p.color || fallbackColor);
+  if (p.type === 'sphere') return null;
+  if (p.type === 'cyl') return { shape: 'disc', cap: p.axis === 'x' ? -1 : 1, tint };
+  if (p.type === 'extrude' && Array.isArray(p.pts) && p.pts.length >= 3) {
+    return { shape: 'poly', pts: p.pts, yOff: partTilted(p) ? p.h / 2 : p.h, tint };
+  }
+  const face = p.d <= p.w && p.d <= p.h ? '+z' : p.h <= p.w && p.h <= p.d ? '+y' : '+x';
+  return { shape: 'rect', face, tint };
+}
 function mirrorPool() {
   if (T3.mirror) return T3.mirror;
   const slot = () => {
@@ -20636,11 +20727,46 @@ function mirrors3D(S) {
   const found = []; S.traverse(m => { if (m.isMesh && m.userData.fpMirror) found.push(m); });
   if (!found.length) return;
   const M = mirrorPool();
+  S.updateMatrixWorld(true);
   for (const m of found) {
-    const ov = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), M.slots[0].mat);
-    ov.position.z = 0.5 + 0.05 / Math.max(0.01, m.scale.z); // camın ön yüzünün 0,5 mm önü
+    const info = typeof m.userData.fpMirror === 'object' ? m.userData.fpMirror : { shape: 'rect', face: '+z', tint: 0xe8eef2 };
+    let geo, bx0 = -0.5, bx1 = 0.5, by0 = -0.5, by1 = 0.5, cx = 0, cy = 0;
+    let rx = 0, ry = 0, px = 0, py = 0, pz = 0;
+    if (info.shape === 'disc') {
+      geo = new THREE.CircleGeometry(1, 32);
+      const cap = info.cap === -1 ? -1 : 1;
+      rx = cap > 0 ? -Math.PI / 2 : Math.PI / 2;
+      py = cap * (0.5 + 0.05 / Math.max(0.01, Math.abs(m.scale.y)));
+      bx0 = -1; bx1 = 1; by0 = -1; by1 = 1;
+    } else if (info.shape === 'poly' && Array.isArray(info.pts) && info.pts.length >= 3) {
+      geo = new THREE.ShapeGeometry(new THREE.Shape(info.pts.map(q => new THREE.Vector2(q.x, -q.y))));
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      rx = -Math.PI / 2;
+      py = info.yOff + 0.05;
+      bx0 = bb.min.x; bx1 = bb.max.x; by0 = bb.min.y; by1 = bb.max.y;
+      cx = (bx0 + bx1) / 2; cy = (by0 + by1) / 2;
+    } else {
+      geo = new THREE.PlaneGeometry(1, 1);
+      if (info.face === '+y') {
+        rx = -Math.PI / 2;
+        py = 0.5 + 0.05 / Math.max(0.01, Math.abs(m.scale.y));
+      } else if (info.face === '+x') {
+        ry = Math.PI / 2;
+        px = 0.5 + 0.05 / Math.max(0.01, Math.abs(m.scale.x));
+      } else {
+        pz = 0.5 + 0.05 / Math.max(0.01, Math.abs(m.scale.z));
+      }
+    }
+    const ov = new THREE.Mesh(geo, M.slots[0].mat);
+    ov.rotation.set(rx, ry, 0);
+    ov.position.set(px, py, pz);
     ov.raycast = () => {}; ov.userData.fpDecal = true; ov.userData.mirrorOv = true; ov.visible = false;
-    m.add(ov); L.push({ ov, area: Math.abs(m.scale.x * m.scale.y), score: 0 });
+    m.add(ov);
+    ov.updateWorldMatrix(true, false);
+    ov.matrixWorld.extractBasis(M.look, M.tg, M.n);
+    const area = M.look.length() * (bx1 - bx0) * M.tg.length() * (by1 - by0) * (info.shape === 'disc' ? Math.PI / 4 : 1);
+    L.push({ ov, area, score: 0, bx0, bx1, by0, by1, cx, cy, tint: new THREE.Color(info.tint != null ? info.tint : 0xe8eef2) });
   }
 }
 function mirrorShown(o) { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; }
@@ -20655,7 +20781,10 @@ function mirrorsUpdate(q, cap = MIRROR_RT_MAX) {
   for (const e of L) {
     e.score = 0;
     const o = e.ov; if (!o.parent || !mirrorShown(o.parent)) continue;
-    o.updateMatrixWorld(); M.p.setFromMatrixPosition(o.matrixWorld); M.n.set(0, 0, 1).transformDirection(o.matrixWorld);
+    o.updateMatrixWorld();
+    M.p.set(e.cx, e.cy, 0).applyMatrix4(o.matrixWorld);
+    o.matrixWorld.extractBasis(M.look, M.tg, M.n);
+    M.n.crossVectors(M.look, M.tg).normalize();
     M.v.subVectors(M.cp, M.p); const d = M.v.length();
     if (d > MIRROR_FAR || M.v.dot(M.n) <= 0.5 || !M.fr.intersectsObject(o)) continue; // arkası dönük ya da görüş dışında
     e.score = e.area / Math.max(400, d * d);
@@ -20676,7 +20805,10 @@ function mirrorsUpdate(q, cap = MIRROR_RT_MAX) {
 function mirrorRender(M, s, e, W, H) {
   const r = T3.r, cam = T3.cam, vc = M.vc, o = e.ov;
   if (s.W !== W || s.H !== H) { s.rt.setSize(W, H); s.W = W; s.H = H; }
-  M.p.setFromMatrixPosition(o.matrixWorld); M.rot.extractRotation(o.matrixWorld); M.n.set(0, 0, 1).applyMatrix4(M.rot).normalize();
+  M.p.set(e.cx, e.cy, 0).applyMatrix4(o.matrixWorld);
+  o.matrixWorld.extractBasis(M.look, M.tg, M.n);
+  M.n.crossVectors(M.look, M.tg).normalize();
+  s.mat.uniforms.tint.value.copy(e.tint);
   // kamerayı ayna düzlemine göre yansıt (three.js Reflector ile aynı kurgu)
   M.v.subVectors(M.p, M.cp).reflect(M.n).negate().add(M.p);
   M.rot.extractRotation(cam.matrixWorld);
@@ -20689,7 +20821,7 @@ function mirrorRender(M, s, e, W, H) {
   M.pv.multiplyMatrices(vc.projectionMatrix, vc.matrixWorldInverse);
   let x0 = 1, y0 = 1, x1 = -1, y1 = -1, full = false;
   for (let c = 0; c < 4; c++) {
-    M.cl.set(c & 1 ? 0.5 : -0.5, c & 2 ? 0.5 : -0.5, 0, 1).applyMatrix4(o.matrixWorld).applyMatrix4(M.pv);
+    M.cl.set(c & 1 ? e.bx1 : e.bx0, c & 2 ? e.by1 : e.by0, 0, 1).applyMatrix4(o.matrixWorld).applyMatrix4(M.pv);
     if (M.cl.w <= 1e-3) { full = true; break; }
     const nx = M.cl.x / M.cl.w, ny = M.cl.y / M.cl.w;
     if (nx < x0) x0 = nx; if (nx > x1) x1 = nx; if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
@@ -21145,6 +21277,7 @@ function surfGeo(type, ex, ey, ez, c, C) {
 function partMat(c, kind, mat, C) {
   if (!kind || kind === 'matte') return mat(c);
   if (kind === 'glass') return mat(c, 0.35);
+  if (kind === 'mirror') return surfMat('chrome', c || '#dbeafe', 0, C);
   if (kind === 'gloss' || kind === 'metal') {
     const k = c + '|' + kind;
     if (!C.cache[k]) { C.cache[k] = new THREE.MeshPhongMaterial({ color: c, shininess: kind === 'metal' ? 90 : 45, specular: kind === 'metal' ? 0x9aa4b0 : 0x2a2a2a, side: THREE.DoubleSide }); if (C.made) C.made.push(C.cache[k]); }

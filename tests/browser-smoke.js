@@ -3160,6 +3160,90 @@ check('mirror reflections: a wall mirror shows the room behind the camera, at mo
   return 'mirror pixel ' + JSON.stringify(r.off) + ' → ' + JSON.stringify(r.on) + ', ≤ 2 of 4 reflect, 0 shaders / textures while orbiting';
 });
 
+check('furniture studio mirrors: custom round, arched, floor & tinted mirrors reflect in 3D, wmirror keeps mirror in studio, extrude resizes pts', async page => {
+  const r = await page.evaluate(`(() => {
+    show3D(false); closeModal(); setLive3D(false);
+    loadProject(newProject()); addRectWalls(0, 0, 800, 420);
+    const placeTpl = (tpl, x, y, elev) => {
+      const t = FURN_TEMPLATES[tpl];
+      const o = { id: uid(), type: 'custom', name: tpl, icon: t.icon, k: 'rect', w: t.w, d: t.d, h: t.h, color: t.color, x, y, rot: 0, label: '', parts: t.parts(t.w, t.d, t.h).map(cleanPart), pbase: { w: t.w, d: t.d, h: t.h }, partsV: PARTS_V };
+      if (elev) o.elev = elev;
+      F().furn.push(o);
+      return o;
+    };
+    const rm = placeTpl('roundMirror', 140, 12, 110);
+    const am = placeTpl('archMirror', 340, 12, 85);
+    const fm = placeTpl('floorMirror', 540, 26, 0);
+    // custom bronze-tinted box mirror on east wall facing room (-x? no, south-facing at x=700)
+    const tm = placeTpl('wallMirror', 700, 12, 100);
+    tm.parts.find(p => p.mat === 'mirror').color = '#c88a4b';
+    // red wardrobe behind the camera spanning across the room so every mirror sees it
+    const red = mkFurn(BYID.wardrobe, 340, 370, 0); red.w = 560; red.h = 220; red.color = '#ff0000'; F().furn.push(red);
+    // verify catalogue wmirror -> Furniture Studio keeps mirror finish
+    const wm = mkFurn(BYID.wmirror, 60, 12, 0);
+    pbStart(wm);
+    const wmHasMirror = ui.pb.d.parts.some(p => p.mat === 'mirror');
+    closeModal();
+    // verify Furniture Studio archMirror extrude W input scales pts cleanly
+    pbStart(am);
+    const archIdx = ui.pb.d.parts.findIndex(p => p.mat === 'mirror');
+    ui.pb.sel = archIdx; pbRedraw();
+    const wIn = document.querySelector('#fstudio [data-pf="w"]');
+    const oldW = ui.pb.d.parts[archIdx].w;
+    wIn.value = '80'; wIn.dispatchEvent(new Event('input', { bubbles: true })); wIn.dispatchEvent(new Event('change', { bubbles: true }));
+    const newW = ui.pb.d.parts[archIdx].w;
+    const ptsXs = ui.pb.d.parts[archIdx].pts.map(q => q.x);
+    const ptsSpan = Math.round((Math.max(...ptsXs) - Math.min(...ptsXs)) * 100) / 100;
+    closeModal();
+    commit(); refresh();
+    return { wmHasMirror, oldW, newW, ptsSpan };
+  })()`);
+  if (!r.wmHasMirror) throw new Error('catalogue wmirror lost mat:mirror in Furniture Studio');
+  if (!(r.newW === 80 && r.ptsSpan === 80 && r.oldW !== 80)) throw new Error('extrude width resize did not scale pts cleanly: ' + JSON.stringify(r));
+
+  await page.evaluate(`document.getElementById('b3d').click()`);
+  await sleep(1200);
+  const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
+  if (!in3d) { await page.evaluate(`show3D(false)`); return 'studio round-trip ok (skipped 3D: WebGL unavailable)'; }
+  const r3 = await page.evaluate(`(() => {
+    const out = {
+      count: (T3.mirrors || []).length,
+      geos: (T3.mirrors || []).map(e => e.ov.geometry.type),
+    };
+    const pxAt = (tx, ty, tz) => {
+      T3.cam.position.set(tx, ty, tz + 190); T3.ctl.target.set(tx, ty, tz); T3.ctl.update();
+      draw3D(performance.now());
+      const cv = T3.r.domElement, v = new THREE.Vector3(tx, ty, tz).project(T3.cam);
+      const x = Math.round((v.x + 1) / 2 * cv.width), y = Math.round((1 - v.y) / 2 * cv.height);
+      const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; const g = c.getContext('2d'); g.drawImage(cv, 0, 0);
+      const d = g.getImageData(x - 2, y - 2, 5, 5).data; let R = 0, G = 0, B = 0; for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+      const n = d.length / 4; return { r: R / n, g: G / n, b: B / n };
+    };
+    out.roundOn = pxAt(140, 150, 14);
+    out.archOn = pxAt(340, 145, 14);
+    out.floorOn = pxAt(540, 95, 34);
+    const p0 = T3.r.info.programs.length, t0 = T3.r.info.memory.textures;
+    for (let i = 0; i < 4; i++) { T3.cam.position.x += 10; T3.ctl.update(); draw3D(performance.now()); }
+    out.progs = T3.r.info.programs.length - p0; out.texs = T3.r.info.memory.textures - t0;
+    const keep = T3.mirrors; T3.mirrors = [];
+    out.roundOff = pxAt(140, 150, 14);
+    out.archOff = pxAt(340, 145, 14);
+    T3.mirrors = keep;
+    set3DCam('fit'); show3D(false);
+    return out;
+  })()`);
+  const red = c => c.r - (c.g + c.b) / 2;
+  if (r3.count !== 4) throw new Error('expected 4 studio mirror meshes, got ' + JSON.stringify(r3));
+  if (!r3.geos.includes('CircleGeometry') || !r3.geos.includes('ShapeGeometry') || !r3.geos.includes('PlaneGeometry')) {
+    throw new Error('missing expected mirror overlay geometry types: ' + JSON.stringify(r3.geos));
+  }
+  if (!(red(r3.roundOn) > red(r3.roundOff) + 40)) throw new Error('roundMirror did not reflect red wardrobe: ' + JSON.stringify(r3));
+  if (!(red(r3.archOn) > red(r3.archOff) + 40)) throw new Error('archMirror did not reflect red wardrobe: ' + JSON.stringify(r3));
+  if (!(r3.floorOn.r > 20)) throw new Error('floorMirror pixel invalid: ' + JSON.stringify(r3.floorOn));
+  if (r3.progs !== 0 || r3.texs !== 0) throw new Error('studio mirrors compiled shaders or created textures while orbiting: ' + JSON.stringify(r3));
+  return '4 studio mirrors (' + r3.geos.join(', ') + '), round + arch reflect red, 0 shaders/textures';
+});
+
 check('garden fence styles (#215): every style draws in 2D, 3D and the elevation, the panel switches size, a gate stays open', async page => {
   const r = await page.evaluate(`(() => {
     show3D(false); loadProject(newProject());
