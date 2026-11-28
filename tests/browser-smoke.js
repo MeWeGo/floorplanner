@@ -2906,6 +2906,55 @@ check('lamp shadows: a wall blocks the lamp light, shadow maps are drawn only wh
   return 'own room ' + r.nearOff.toFixed(0) + ' → ' + r.nearOn.toFixed(0) + ', behind the wall ' + r.behindOff.toFixed(0) + ' → ' + r.behindOn.toFixed(0) + ', 0 shadow passes while orbiting';
 });
 
+check('mirror reflections: a wall mirror shows the room behind the camera, at most 2 mirrors, no new shaders or targets while orbiting, off in parallel view', async page => {
+  await page.evaluate(`(() => {
+    show3D(false); closeModal(); setLive3D(false);
+    loadProject(newProject()); addRectWalls(0, 0, 600, 400);
+    F().furn.push(mkFurn(BYID.wmirror, 300, 12, 0));                       // faces +y, into the room
+    const red = mkFurn(BYID.wardrobe, 300, 360, 0); red.color = '#ff0000'; F().furn.push(red); // behind the camera
+    for (let i = 0; i < 3; i++) F().furn.push(mkFurn(BYID.wmirror, 80 + i * 60, 388, 180)); // three more mirrors on the far wall
+    commit(); refresh(); document.getElementById('b3d').click();
+  })()`);
+  await sleep(1200);
+  const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
+  if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
+  const r = await page.evaluate(`(() => {
+    const out = { mirrors: (T3.mirrors || []).length };
+    const look = () => { T3.cam.position.set(300, 155, 230); T3.ctl.target.set(300, 155, 0); T3.ctl.update(); };
+    const px = () => {
+      draw3D(performance.now());
+      const cv = T3.r.domElement, v = new THREE.Vector3(300, 155, 14).project(T3.cam);
+      const x = Math.round((v.x + 1) / 2 * cv.width), y = Math.round((1 - v.y) / 2 * cv.height);
+      const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; const g = c.getContext('2d'); g.drawImage(cv, 0, 0);
+      const d = g.getImageData(x - 2, y - 2, 5, 5).data; let R = 0, G = 0, B = 0; for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+      const n = d.length / 4; return { r: R / n, g: G / n, b: B / n };
+    };
+    look(); const on = px();
+    out.shown = T3.mirrors.filter(e => e.ov.visible).length;
+    const p0 = T3.r.info.programs.length, t0 = T3.r.info.memory.textures;
+    for (let i = 0; i < 6; i++) { T3.cam.position.x += 8; T3.ctl.update(); draw3D(performance.now()); }
+    out.progs = T3.r.info.programs.length - p0; out.texs = T3.r.info.memory.textures - t0;
+    // every mirror in view, facing the camera: still at most 2 reflect
+    T3.cam.position.set(150, 160, 200); T3.ctl.target.set(150, 160, 400); T3.ctl.update(); draw3D(performance.now());
+    out.max = T3.mirrors.filter(e => e.ov.visible).length;
+    // turned away: none
+    T3.cam.position.set(300, 155, 230); T3.ctl.target.set(600, 155, 230); T3.ctl.update(); draw3D(performance.now());
+    out.away = T3.mirrors.filter(e => e.ov.visible).length;
+    setProjection(true); draw3D(performance.now()); out.ortho = T3.mirrors.filter(e => e.ov.visible).length; setProjection(false);
+    const keep = T3.mirrors; T3.mirrors = []; look(); const off = px(); T3.mirrors = keep;
+    set3DCam('fit'); show3D(false);
+    Object.assign(out, { on, off });
+    return out;
+  })()`);
+  const red = c => c.r - (c.g + c.b) / 2;
+  if (r.mirrors !== 4) throw new Error('expected 4 mirror glasses in the scene, got ' + r.mirrors);
+  if (r.shown !== 1) throw new Error('the mirror in front of the camera does not reflect: ' + JSON.stringify(r));
+  if (!(red(r.on) > red(r.off) + 40)) throw new Error('the red wardrobe behind the camera does not show in the mirror: ' + JSON.stringify(r));
+  if (r.progs !== 0 || r.texs !== 0) throw new Error('orbiting with a mirror compiled shaders or made textures: ' + JSON.stringify(r));
+  if (r.max !== 2 || r.away !== 0 || r.ortho !== 0) throw new Error('mirror budget / culling wrong: ' + JSON.stringify(r));
+  return 'mirror pixel ' + JSON.stringify(r.off) + ' → ' + JSON.stringify(r.on) + ', ≤ 2 of 4 reflect, 0 shaders / textures while orbiting';
+});
+
 check('night render: more lights and spot shadows during the render, glow on the image, everything restored (#123)', async page => {
   await page.evaluate(`(() => {
     show3D(false); closeModal(); setLive3D(false);
