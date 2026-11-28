@@ -433,8 +433,8 @@ function parsePts(v, min, name) {
    - Local cm, centre of the item = (0, 0), y points down like the plan, z = BOTTOM elevation above the floor.
    - type: box | cyl | sphere | extrude. cyl stands upright (axis z) unless axis is 'x' or 'y' (lying);
      its w × d × h is always the bounding box. extrude = pts polygon (cm, relative to x, y) lifted h from z.
-   - rot = degrees clockwise on the plan, like furniture rot. mat: matte (default) | gloss | metal | glass, or a textured
-     surface finish (#93): wood | fabric | leather | stone | marble | ceramic | chrome | plastic | rubber | foliage,
+   - rot = degrees clockwise on the plan, like furniture rot. mat: matte (default) | gloss | metal | glass | mirror,
+     or a textured surface finish (#93): wood | fabric | leather | stone | marble | ceramic | chrome | plastic | rubber | foliage,
      or a project texture tex:<id> (P.textures). The finish only changes how the part is drawn in 3D.
    - rx / ry = optional tilt in degrees about the part's own x / y axis (all-axis rotation). The part turns about its
      centre (x, y, z + h/2) as R = Rz(rot) · Ry(ry) · Rx(rx): first rx, then ry, then rot. Absent = 0 (upright).
@@ -445,7 +445,7 @@ function parsePts(v, min, name) {
 const PARTS_V = 1;
 const PART_TYPES = ['box', 'cyl', 'sphere', 'extrude'];
 const PART_ALIAS = Object.assign(Object.create(null), { box: 'box', cube: 'box', cyl: 'cyl', cylinder: 'cyl', sphere: 'sphere', sph: 'sphere', ball: 'sphere', extrude: 'extrude', prism: 'extrude' }); // no prototype keys ("constructor")
-const PART_MATS = ['matte', 'gloss', 'metal', 'glass', 'wood', 'fabric', 'leather', 'stone', 'marble', 'ceramic', 'chrome', 'plastic', 'rubber', 'foliage'];
+const PART_MATS = ['matte', 'gloss', 'metal', 'glass', 'mirror', 'wood', 'fabric', 'leather', 'stone', 'marble', 'ceramic', 'chrome', 'plastic', 'rubber', 'foliage'];
 const partMatOk = v => PART_MATS.includes(v) || (typeof v === 'string' && /^tex:[\w-]{1,32}$/.test(v)); // tex:<id> = project texture
 const PARTS_MAX = 64, PARTS_SOFT = 40;
 /* light parts: light = point (bulb) | spot (downward cone) | strip (LED strip). Optional lm (lumens 100–10000), lk (Kelvin
@@ -631,6 +631,16 @@ function billiardParts(w = 280, d = 155, h = 85) {
   for (let row = 0; row < 3; row++) for (let j = 0; j <= row; j++) add('ball', 'sphere', rx + row * dx, (j - row / 2) * ball * 1.02, felt, ball, ball, ball, rack[k++], { mat: 'gloss' });
   add('cue', 'cyl', -w * 0.06, d / 2 - rail - 16, felt, Math.min(147, w - 2 * rail - 20), 2.6, 2.6, '#d9b48a', { axis: 'x', rot: 4 });
   return out;
+}
+// closed arch polygon centred at (0, 0) in (x, y) cm (flat bottom +h/2, arch top -h/2); tilt rx=270 stands it upright
+function archMirrorPts(w, h, segs = 16) {
+  const hw = w / 2, hh = h / 2, r = Math.min(hw, h * 0.45), cy = -hh + r;
+  const pts = [{ x: partR(-hw), y: partR(hh) }, { x: partR(hw), y: partR(hh) }];
+  for (let i = 0; i <= segs; i++) {
+    const a = i * Math.PI / segs;
+    pts.push({ x: partR(hw * Math.cos(a)), y: partR(cy - r * Math.sin(a)) });
+  }
+  return pts;
 }
 // starting points for the furniture studio and create_furniture { template }: parts(w, d, h) fits any size (checked at 0.8× / 1× / 1.3×)
 const FURN_TEMPLATES = {
@@ -1048,6 +1058,47 @@ const FURN_TEMPLATES = {
       return [
         { name: "LED strip", type: "box", x: 0, y: r(d / 2 - 3), z: 0, w: r(w - 6), d: 1.5, h: 0.8, color: "#fff7e0", light: "strip", lm: r(Math.max(100, Math.min(10000, w * 8))) },
         { name: "shelf", type: "box", x: 0, y: 0, z: 0.8, w: r(w), d: r(d), h: r(h - 0.8), color: "#c9a87c", mat: "wood" }];
+    } },
+  wallMirror: { tr: "Çerçeveli Ayna", en: "Framed Wall Mirror", icon: "🪞", w: 70, d: 3, h: 100, color: "#8b6844",
+    parts: (w, d, h) => {
+      const r = partR, f = r(Math.min(4, w * 0.08, h * 0.08)), bd = r(Math.max(1, d - 0.6));
+      return [
+        { name: "backing", type: "box", x: 0, y: r(-0.2), z: 0, w: r(w), d: bd, h: r(h), color: "#5c4028", mat: "wood" },
+        { name: "frame bottom", type: "box", x: 0, y: 0, z: 0, w: r(w), d: r(d), h: f, color: "#8b6844", mat: "wood" },
+        { name: "frame top", type: "box", x: 0, y: 0, z: r(h - f), w: r(w), d: r(d), h: f, color: "#8b6844", mat: "wood" },
+        { name: "frame left", type: "box", x: r(-w / 2 + f / 2), y: 0, z: f, w: f, d: r(d), h: r(h - 2 * f), color: "#8b6844", mat: "wood" },
+        { name: "frame right", type: "box", x: r(w / 2 - f / 2), y: 0, z: f, w: f, d: r(d), h: r(h - 2 * f), color: "#8b6844", mat: "wood" },
+        { name: "mirror", type: "box", x: 0, y: r(d / 2 - 0.45), z: f, w: r(w - 2 * f), d: 0.9, h: r(h - 2 * f), color: "#dbeafe", mat: "mirror" }
+      ];
+    } },
+  roundMirror: { tr: "Yuvarlak Ayna", en: "Round Mirror", icon: "🪞", w: 80, d: 3, h: 80, color: "#b48a4e",
+    parts: (w, d, h) => {
+      const r = partR, f = r(Math.min(3, w * 0.06, h * 0.06)), bd = r(Math.max(1, d - 0.3));
+      return [
+        { name: "frame", type: "cyl", axis: "y", x: 0, y: r(-0.15), z: 0, w: r(w), d: bd, h: r(h), color: "#b48a4e", mat: "metal" },
+        { name: "mirror", type: "cyl", axis: "y", x: 0, y: r(d / 2 - 0.4), z: f, w: r(w - 2 * f), d: 0.8, h: r(h - 2 * f), color: "#dbeafe", mat: "mirror" }
+      ];
+    } },
+  floorMirror: { tr: "Boy Aynası", en: "Full-Length Floor Mirror", icon: "🪞", w: 60, d: 38, h: 175, color: "#8b6844",
+    parts: (w, d, h) => {
+      const r = partR, rad = Math.PI / 180, ca = Math.cos(6 * rad), sa = Math.sin(6 * rad);
+      const fh = r(h - 3), bd = 2.6, f = r(Math.min(3.5, w * 0.08));
+      const ey = (fh / 2) * sa + (bd / 2) * ca, fy = r(d / 2 - ey - 1);
+      const sh = r(h * 0.62), sc = Math.cos(12 * rad), ss = Math.sin(12 * rad);
+      const eys = (sh / 2) * ss + sc, sy = r(-d / 2 + eys + 1);
+      return [
+        { name: "frame", type: "box", x: 0, y: fy, z: 0, w: r(w), d: bd, h: fh, rx: 6, color: "#8b6844", mat: "wood" },
+        { name: "mirror", type: "box", x: 0, y: r(fy + 1.0 * ca), z: r(f + 1.0 * sa), w: r(w - 2 * f), d: 1, h: r(fh - 2 * f), rx: 6, color: "#dbeafe", mat: "mirror" },
+        { name: "stand", type: "box", x: 0, y: sy, z: 0, w: r(w * 0.55), d: 2, h: sh, rx: 348, color: "#6b4d32", mat: "wood" }
+      ];
+    } },
+  archMirror: { tr: "Kemerli Ayna", en: "Arched Mirror", icon: "🪞", w: 70, d: 3.5, h: 120, color: "#b48a4e",
+    parts: (w, d, h) => {
+      const r = partR, f = r(Math.min(3, w * 0.06, h * 0.04)), bd = r(Math.max(1, d - 0.4)), md = 0.8;
+      return [
+        { name: "frame", type: "extrude", pts: archMirrorPts(w, h), x: 0, y: r(-0.2), z: r(h / 2 - bd / 2), h: bd, rx: 270, color: "#b48a4e", mat: "metal" },
+        { name: "mirror", type: "extrude", pts: archMirrorPts(w - 2 * f, h - 2 * f), x: 0, y: r(d / 2 - md / 2), z: r(h / 2 - md / 2), h: md, rx: 270, color: "#dbeafe", mat: "mirror" }
+      ];
     } }
 };
 // textured finishes for the templates (#93): parts without a mat get the template's main finish, parts in a listed colour the soft one
