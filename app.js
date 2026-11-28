@@ -16947,6 +16947,7 @@ async function render3DHQ(opts) {
     const ctx = acc.getContext('2d');
     const hud = $('#hud'), JX = cam.isOrthographicCamera ? 12 : 8, J0 = [cam.projectionMatrix.elements[JX], cam.projectionMatrix.elements[JX + 1]];
     const jx0 = J0[0], jy0 = J0[1];
+    mirrorsUpdate(style === 'realistic' || style === 'maquette' ? 1 : 0, 2048); // aynalar titreşimsiz kamerayla bir kez; diğer stillerde kapalı
     for (let i = 0; i < frames; i++) {
       // ±½ px jitter in clip space; averaging the passes removes the stair-stepping
       const jx = jx0 + (frames > 1 ? (halton(i + 1, 2) - 0.5) * 2 / W : 0);
@@ -19499,6 +19500,7 @@ function draw3D(now) {
     applyDpr3D(target);
   }
   const shUp = !!(T3.r.shadowMap && T3.r.shadowMap.needsUpdate), t0 = performance.now();
+  mirrorsUpdate(T3.navActive ? MIRROR_Q_NAV : MIRROR_Q);
   T3.r.render(T3.scene, T3.cam);
   if (ui.live3d && !ui.shot && T3.navActive && !shUp) {
     const dtMs = performance.now() - t0;
@@ -19853,6 +19855,119 @@ try { ui.live3d = localStorage.getItem('fp_live3d') === '1'; } catch (_) { ui.li
 try { ui.dayLights = localStorage.getItem('fp_daylights') === '1'; } catch (_) { ui.dayLights = false; }
 try { if (localStorage.getItem('fp_night') === '1' && ui.live3d) { ui.studio.dayAlt = ui.studio.alt; ui.studio.alt = NIGHT_ALT; ui.studio.mood = 'night'; } ui.autoRoomLight = localStorage.getItem('fp_autoroom') !== '0'; } catch (_) { ui.autoRoomLight = true; }
 function req3D() { if (T3) T3.dirty = true; }
+/* ---------- Aynalar: düzlemsel yansıma ----------
+   Ayna camları (furn3D: wmirror, vanity → userData.fpMirror) gerçek yansıma gösterir. Ucuz tutmak için:
+   • en fazla MIRROR_MAX (2) ayna yansıtır: kameraya dönük, görüş alanında, MIRROR_FAR içinde olanlardan ekranda en büyük
+     görünenler (alan / uzaklık²); kalanlar krom camla (realLook yansıma haritası) kalır;
+   • yansıma yalnızca bir kare çizildiğinde (render on demand) ve yalnızca aynanın ekrandaki dikdörtgeninde (scissor) çizilir;
+   • hedef çözünürlük çizim tamponunun MIRROR_Q'su (gezinirken MIRROR_Q_NAV), en uzun kenar ≤ 1024, 64 px adımlarla
+     (boyut her karede değişip yeniden ayrılmasın); kare başına bellek ayırma yok (sabit karalama nesneleri);
+   • eğik yakın düzlem (oblique clip) aynanın arkasını keser; gölge haritaları durağan (#128), ayrı gölge geçişi yok;
+   • hedef dokusu ekranla aynı kodlamada (sRGB) — sahne malzemeleri yansıma geçişi için yeni shader derlemez;
+   • ortografik kamerada ve düşük detayda (det 0) kapalıdır.
+   Kaplama düzlemi fpDecal + raycast yok: seçim, gerçekçi görünüm ve stil malzeme değişimleri onu atlar; tıklama camı seçer. */
+const MIRROR_MAX = 2, MIRROR_FAR = 2500, MIRROR_Q = 0.6, MIRROR_Q_NAV = 0.4, MIRROR_RT_MAX = 1024;
+function mirrorPool() {
+  if (T3.mirror) return T3.mirror;
+  const slot = () => {
+    const rt = new THREE.WebGLRenderTarget(64, 64, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, encoding: T3.r.outputEncoding });
+    rt.texture.generateMipmaps = false; rt.scissorTest = true;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { tMap: { value: rt.texture }, tMat: { value: new THREE.Matrix4() }, tint: { value: new THREE.Color(0xe8eef2) } },
+      vertexShader: 'uniform mat4 tMat; varying vec4 vUv; void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vUv = tMat * wp; gl_Position = projectionMatrix * viewMatrix * wp; }',
+      fragmentShader: 'uniform sampler2D tMap; uniform vec3 tint; varying vec4 vUv; void main() { gl_FragColor = vec4(texture2DProj(tMap, vUv).rgb * tint, 1.0); }',
+      toneMapped: false, fog: false
+    });
+    return { rt, mat, W: 64, H: 64 };
+  };
+  const V = () => new THREE.Vector3();
+  T3.mirror = {
+    slots: Array.from({ length: MIRROR_MAX }, slot), pick: new Array(MIRROR_MAX).fill(null),
+    vc: new THREE.PerspectiveCamera(), fr: new THREE.Frustum(), pv: new THREE.Matrix4(), rot: new THREE.Matrix4(), c: new THREE.Vector2(),
+    cp: V(), p: V(), n: V(), v: V(), look: V(), tg: V(), q: new THREE.Vector4(), cl: new THREE.Vector4(), pl: new THREE.Plane()
+  };
+  return T3.mirror;
+}
+// build3D sonunda: işaretli camlara birer kaplama düzlemi (gizli; mirrorsUpdate gösterir). Düzlem sahneyle birlikte atılır.
+function mirrors3D(S) {
+  const L = T3.mirrors = [];
+  if (!T3.det) return;
+  const found = []; S.traverse(m => { if (m.isMesh && m.userData.fpMirror) found.push(m); });
+  if (!found.length) return;
+  const M = mirrorPool();
+  for (const m of found) {
+    const ov = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), M.slots[0].mat);
+    ov.position.z = 0.5 + 0.05 / Math.max(0.01, m.scale.z); // camın ön yüzünün 0,5 mm önü
+    ov.raycast = () => {}; ov.userData.fpDecal = true; ov.userData.mirrorOv = true; ov.visible = false;
+    m.add(ov); L.push({ ov, area: Math.abs(m.scale.x * m.scale.y), score: 0 });
+  }
+}
+function mirrorShown(o) { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; }
+// q: çizim tamponunun kesri (0 = hepsi kapalı), cap: hedefin en uzun kenarı (px)
+function mirrorsUpdate(q, cap = MIRROR_RT_MAX) {
+  const L = T3.mirrors; if (!L || !L.length) return;
+  for (const e of L) e.ov.visible = false;
+  const cam = T3.cam; if (!(q > 0) || !cam.isPerspectiveCamera) return;
+  const M = mirrorPool(), r = T3.r;
+  cam.updateMatrixWorld(); M.cp.setFromMatrixPosition(cam.matrixWorld);
+  M.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); M.fr.setFromProjectionMatrix(M.pv);
+  for (const e of L) {
+    e.score = 0;
+    const o = e.ov; if (!o.parent || !mirrorShown(o.parent)) continue;
+    o.updateMatrixWorld(); M.p.setFromMatrixPosition(o.matrixWorld); M.n.set(0, 0, 1).transformDirection(o.matrixWorld);
+    M.v.subVectors(M.cp, M.p); const d = M.v.length();
+    if (d > MIRROR_FAR || M.v.dot(M.n) <= 0.5 || !M.fr.intersectsObject(o)) continue; // arkası dönük ya da görüş dışında
+    e.score = e.area / Math.max(400, d * d);
+  }
+  let n = 0;
+  for (; n < MIRROR_MAX; n++) {
+    let best = null; for (const e of L) if (e.score > 0 && (!best || e.score > best.score)) best = e;
+    if (!best) break; best.score = -1; M.pick[n] = best;
+  }
+  if (!n) return;
+  const db = r.getDrawingBufferSize(M.c), k = Math.min(q, cap / Math.max(db.x, db.y, 1));
+  const W = Math.max(64, Math.round(db.x * k / 64) * 64), H = Math.max(64, Math.round(db.y * k / 64) * 64);
+  const prev = r.getRenderTarget();
+  for (let i = 0; i < n; i++) mirrorRender(M, M.slots[i], M.pick[i], W, H);
+  r.setRenderTarget(prev);
+  for (let i = 0; i < n; i++) { const e = M.pick[i]; e.ov.material = M.slots[i].mat; e.ov.visible = true; M.pick[i] = null; }
+}
+function mirrorRender(M, s, e, W, H) {
+  const r = T3.r, cam = T3.cam, vc = M.vc, o = e.ov;
+  if (s.W !== W || s.H !== H) { s.rt.setSize(W, H); s.W = W; s.H = H; }
+  M.p.setFromMatrixPosition(o.matrixWorld); M.rot.extractRotation(o.matrixWorld); M.n.set(0, 0, 1).applyMatrix4(M.rot).normalize();
+  // kamerayı ayna düzlemine göre yansıt (three.js Reflector ile aynı kurgu)
+  M.v.subVectors(M.p, M.cp).reflect(M.n).negate().add(M.p);
+  M.rot.extractRotation(cam.matrixWorld);
+  M.look.set(0, 0, -1).applyMatrix4(M.rot).add(M.cp);
+  M.tg.subVectors(M.p, M.look).reflect(M.n).negate().add(M.p);
+  vc.position.copy(M.v); vc.up.set(0, 1, 0).applyMatrix4(M.rot).reflect(M.n); vc.lookAt(M.tg);
+  vc.near = cam.near; vc.far = cam.far; vc.updateMatrixWorld(); vc.projectionMatrix.copy(cam.projectionMatrix);
+  s.mat.uniforms.tMat.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(vc.projectionMatrix).multiply(vc.matrixWorldInverse);
+  // scissor: aynanın 4 köşesinin yansıma kamerasındaki dikdörtgeni (+2 px); köşe kameranın arkasındaysa tüm hedef
+  M.pv.multiplyMatrices(vc.projectionMatrix, vc.matrixWorldInverse);
+  let x0 = 1, y0 = 1, x1 = -1, y1 = -1, full = false;
+  for (let c = 0; c < 4; c++) {
+    M.cl.set(c & 1 ? 0.5 : -0.5, c & 2 ? 0.5 : -0.5, 0, 1).applyMatrix4(o.matrixWorld).applyMatrix4(M.pv);
+    if (M.cl.w <= 1e-3) { full = true; break; }
+    const nx = M.cl.x / M.cl.w, ny = M.cl.y / M.cl.w;
+    if (nx < x0) x0 = nx; if (nx > x1) x1 = nx; if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
+  }
+  if (full) { x0 = y0 = -1; x1 = y1 = 1; }
+  const sx0 = Math.max(0, Math.floor((Math.max(-1, x0) + 1) / 2 * W) - 2), sy0 = Math.max(0, Math.floor((Math.max(-1, y0) + 1) / 2 * H) - 2);
+  const sx1 = Math.min(W, Math.ceil((Math.min(1, x1) + 1) / 2 * W) + 2), sy1 = Math.min(H, Math.ceil((Math.min(1, y1) + 1) / 2 * H) + 2);
+  if (sx1 <= sx0 || sy1 <= sy0) return;
+  s.rt.scissor.set(sx0, sy0, sx1 - sx0, sy1 - sy0);
+  // eğik yakın düzlem: ayna düzleminin arkası çizilmez
+  M.pl.setFromNormalAndCoplanarPoint(M.n, M.p).applyMatrix4(vc.matrixWorldInverse);
+  M.cl.set(M.pl.normal.x, M.pl.normal.y, M.pl.normal.z, M.pl.constant);
+  const pm = vc.projectionMatrix.elements;
+  M.q.set((Math.sign(M.cl.x) + pm[8]) / pm[0], (Math.sign(M.cl.y) + pm[9]) / pm[5], -1, (1 + pm[10]) / pm[14]);
+  M.cl.multiplyScalar(2 / M.cl.dot(M.q));
+  pm[2] = M.cl.x; pm[6] = M.cl.y; pm[10] = M.cl.z + 1; pm[14] = M.cl.w;
+  r.setRenderTarget(s.rt);
+  r.render(T3.scene, vc);
+}
 /* ---------- 3B malzeme & mobilya detayı ---------- */
 // Renk yardımcıları: katalog renginden açık/koyu tonlar türetilir (t: -1..1)
 function hex2rgb(h) {
@@ -20436,7 +20551,7 @@ function furn3D(g, o, C) {
         // makyaj masası: iki sığ çekmece, masa üstü ayna (çerçeve + ayak), önde tabure
         for (const sx of [-1, 1]) { bb(w * 0.4, h * 0.12, 1.8, W(sh(0.06)), sx * w * 0.22, h - top - h * 0.13, d / 2 - 1); if (ed) bb(8, 1.2, 1.6, chrome, sx * w * 0.22, h - top - h * 0.07, d / 2 + 0.6); }
         bb(w * 0.5, h * 0.62, 2.5, W(sh(-0.1)), 0, h + 3, -d / 2 + 5, 0, ed);
-        bb(w * 0.44, h * 0.55, 0.5, sf('chrome', '#dbeafe'), 0, h + 3 + h * 0.035, -d / 2 + 6.5);
+        { const mg = bb(w * 0.44, h * 0.55, 0.5, sf('chrome', '#dbeafe'), 0, h + 3 + h * 0.035, -d / 2 + 6.5); if (mg && mg.userData) mg.userData.fpMirror = 1; } // düzlemsel yansıma (mirrors3D)
         bb(w * 0.18, 3, 14, W(sh(-0.1)), 0, h, -d / 2 + 8);
         if (ed) { cy(w * 0.17, h * 0.5, W(sh(-0.18)), 0, 0, d * 0.3, 18); cy(w * 0.18, h * 0.06, FB(mixHex(col, '#be185d', 0.35)), 0, h * 0.5, d * 0.3, 18); }
       }
@@ -20852,7 +20967,7 @@ function furn3D(g, o, C) {
     }
     case 'wmirror': { // ayna: ince çerçeve + açık, hafif mavimsi cam
       bb(w, h, d, col, 0, 0, 0, 0, ed);
-      bb(w - 4, h - 4, 0.4, sf('chrome', '#dbeafe'), 0, 2, d / 2 + 0.2); // ayna: gerçekçi görünümde yansıtır
+      const mg = bb(w - 4, h - 4, 0.4, sf('chrome', '#dbeafe'), 0, 2, d / 2 + 0.2); if (mg && mg.userData) mg.userData.fpMirror = 1; // ayna: düzlemsel yansıma (mirrors3D), yedek: krom
       break;
     }
     case 'rug': {
@@ -21679,7 +21794,7 @@ function build3D(keepCam = false) {
   syncFixPool();
   if (T3.fix && T3.fix.pts[0].parent === S) assignFixLights();
   markShadows(); // sahne yeniden kuruldu: durağan gölgeler bir kez çizilir (#128)
-  refreshSel3D(); applySecClip(); applyLive3D(); place3DSync(); fp3DPreview(); collabAvatars3D();
+  refreshSel3D(); applySecClip(); applyLive3D(); place3DSync(); fp3DPreview(); collabAvatars3D(); mirrors3D(S);
   markScene3D();
 }
 
