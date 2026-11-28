@@ -16,23 +16,34 @@ const lineSrc = name => {
 const block = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)) + to.length);
 
 const api = new Function(`
-  const calls = [], ui = { view3d: false };
+  const calls = [], ui = { view3d: false, clip: [] }, P = { floors: [{}] };
+  let sel = [];
   const log = n => (...a) => calls.push(n);
   const L = (tr, en) => en, esc = s => s;
+  const F = () => P.floors[0];
+  const selObjs = () => [], varContainer = () => null, hiddenItems = () => [];
+  const isLocked = () => false;
+  const GROUPABLE = {}, XFORM_KINDS = new Set(), LAYER_ARR = {};
   const setTool = t => calls.push('tool:' + t);
   const show3D = on => { calls.push('3d:' + on); ui.view3d = on; };
-  const [undo, redo, fit, saveBrowser, exportPrint, downloadJson, downloadRevit, downloadIfc, templatesModal, flipSel, scaleSelPrompt, deleteSel, paste, groupSel, ungroupSel, archModal, layerAct, openRenderStudio, helpModal, set3DCam, refresh] =
-    ['undo', 'redo', 'fit', 'save', 'print', 'json', 'revit', 'ifc', 'new', 'flip', 'scale', 'del', 'paste', 'group', 'ungroup', 'arch', 'layer', 'studio', 'help', 'cam', 'refresh'].map(log);
+  const [undo, redo, fit, saveBrowser, exportPrint, downloadJson, downloadRevit, downloadIfc, templatesModal, flipSel, scaleSelPrompt, deleteSel, paste, groupSel, ungroupSel, archModal, layerAct, openRenderStudio, helpModal, set3DCam, refresh, hideSel, unhideAll, axisGridPrompt, allPickableIds, copySel, renderProps, toggleLockSel, refreshSel3D] =
+    ['undo', 'redo', 'fit', 'save', 'print', 'json', 'revit', 'ifc', 'new', 'flip', 'scale', 'del', 'paste', 'group', 'ungroup', 'arch', 'layer', 'studio', 'help', 'cam', 'refresh', 'hide', 'unhideall', 'axgrid', 'allPickable', 'copy', 'renderProps', 'lock', 'refreshSel3D'].map(log);
   const $ = () => ({ click: () => calls.push('click') });
   let closed = 0; const closeCmdPalette = () => closed++;
   ${block('const TOOLS = [', '];')}
   ${block('const HINTS_EN = {', '\n};')}
   ${lineSrc('FP3D_2D_ONLY')}
   ${lineSrc('foldText')}
+  ${block('const OBJ_ACTIONS = [', '\n];')}
+  ${lineSrc('OBJ_ACTION_MAP')}
+  ${lineSrc('actVal')}
+  ${fnSrc('actionCtx')}
+  ${fnSrc('findObjAction')}
+  ${fnSrc('runObjAction')}
   ${fnSrc('cmdList')}
   ${fnSrc('cmdFilter')}
   ${fnSrc('runCmd')}
-  return { TOOLS, foldText, cmdList, cmdFilter, runCmd, calls, ui, get closed() { return closed; } };
+  return { TOOLS, OBJ_ACTIONS, foldText, cmdList, cmdFilter, runCmd, calls, ui, get closed() { return closed; } };
 `)();
 
 const names = list => list.map(c => c.en);
@@ -109,4 +120,18 @@ test('":" opens it after the input guard and before the 3D branch; the palette o
   const pal = fnSrc('openCmdPalette');
   assert.match(pal, /ev\.stopPropagation\(\)/, 'palette keys would leak to tools / walk keys');
   for (const k of ['Escape', 'Enter', 'ArrowDown', 'ArrowUp', 'Tab']) assert.ok(pal.includes(`'${k}'`), k + ' not handled');
+});
+
+test('shared registry actions in OBJ_ACTIONS stay aligned with cmdList', () => {
+  const cmds = api.cmdList(), by = id => cmds.find(c => c.id === id);
+  const shared = api.OBJ_ACTIONS.filter(a => a.cmd);
+  assert.ok(shared.length >= 10, 'expected shared commands from OBJ_ACTIONS');
+  for (const a of shared) {
+    const id = a.cmd.id || a.id, c = by(id);
+    assert.ok(c, 'missing cmdList entry for ' + id);
+    const expectedKey = a.cmd.key != null ? a.cmd.key : (a.key || '');
+    assert.strictEqual(c.key, expectedKey, 'key mismatch for ' + id);
+    assert.strictEqual(c.in3d, !!a.cmd.in3d, 'in3d mismatch for ' + id);
+    assert.ok(c.tr && c.en, 'bilingual labels missing for ' + id);
+  }
 });

@@ -64,8 +64,10 @@ test('wiring: kind, tool, drawing, snapping, panel, commands, floors, MCP', () =
   assert.match(src, /z: 'axis'/);
   assert.match(fnSrcOf(src, 'layerStrings'), /\(f\.axes \|\| \[\]\)\.map\(x => axisSvg\(x, live\)\)/);
   assert.match(fnSrcOf(src, 'snapPt'), /for \(const q of axisSnapPts\(f\)\)/);
-  assert.match(src, /data-act="axcopy"[\s\S]*data-act="axgrid"/);
-  assert.match(src, /act\('axgrid', '⊞'/);
+  assert.match(src, /id:\s*'axcopy'[\s\S]*id:\s*'axgrid'/);
+  assert.match(fnSrcOf(src, 'renderProps'), /kindActionsFor/);
+  assert.match(fnSrcOf(src, 'onPropsClick'), /runObjAction/);
+  assert.match(src, /id:\s*'axgrid'[\s\S]{0,300}cmd:/);
   assert.match(src, /P\.floors\[P\.floors\.length - 1\]\.axes = \(F\(\)\.axes \|\| \[\]\)/, 'a new floor inherits the axes');
   assert.doesNotMatch(fnSrcOf(src, 'build3D'), /\.axes\b/, '2D only');
   assert.match(mcp, /sections: 'section', axes: 'axis', dims: 'dim'/);

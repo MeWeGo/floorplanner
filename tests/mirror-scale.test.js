@@ -186,10 +186,12 @@ test('(8) parseScale parses factors, percentages, target widths, ratios, and com
 test('(9) wiring checks with assert.match on app.js source', () => {
   assert.match(src, /\['mirror',\s*'🪞',\s*'Aynala',\s*'I',\s*'Mirror'\]/);
   assert.match(src, /e\.shiftKey\s*&&\s*\(k === 'h' \|\| k === 'v'\)[^}]*flipSel\(k\)/);
-  assert.match(src, /data-act="flipH"/);
-  assert.match(src, /data-act="flipV"/);
-  assert.match(src, /data-act="mirror"/);
-  assert.match(src, /data-act="scale"/);
-  assert.match(src.slice(src.indexOf('function openCtxMenu')), /data-cmxf/);
+  assert.match(src, /id:\s*'flipH'[\s\S]{0,80}cmxf:\s*'flipH'/);
+  assert.match(src, /id:\s*'flipV'[\s\S]{0,80}cmxf:\s*'flipV'/);
+  assert.match(src, /id:\s*'mirror'[\s\S]{0,80}cmxf:\s*'mirror'/);
+  assert.match(src, /id:\s*'scale'[\s\S]{0,80}cmxf:\s*'scale'/);
+  assert.match(fnSrcOf(src, 'renderProps'), /xformActionsFor/);
+  assert.match(fnSrcOf(src, 'openCtxMenu'), /xformActionsFor/);
+  assert.match(fnSrcOf(src, 'ctxBtnHtml'), /data-cmxf=/);
   assert.match(src, /scaleObjs\(selObjs\(\)/);
 });

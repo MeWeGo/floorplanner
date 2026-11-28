@@ -3,7 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { read, markerBlock } = require('./helpers/repo');
+const { read, markerBlock, fnSrcOf } = require('./helpers/repo');
 
 const appJs = read('app.js').replace(/\r\n/g, '\n');
 const serverJs = read('mcp/server.js').replace(/\r\n/g, '\n');
@@ -72,7 +72,7 @@ test('app wiring: 2D / studio / panel / mirror / presets / 3D item tilt', () => 
   assert.match(appJs, /function partShapeSvg[\s\S]{0,80}partTilted\(p\)/, 'tilted parts draw their projected hull in 2D');
   assert.match(appJs, /data-pf="\$\{k\}"/); assert.match(appJs, /'rx', p\.rx/); assert.match(appJs, /'ry', p\.ry/);
   assert.match(appJs, /data-pbact="rx90"/); assert.match(appJs, /act === 'upright'/);
-  assert.match(appJs, /'furn', 'rx', \+o\.rx/); assert.match(appJs, /data-act="tiltx"/);
+  assert.match(appJs, /'furn', 'rx', \+o\.rx/); assert.match(appJs, /id:\s*'tiltx'/); assert.match(fnSrcOf(appJs, 'panelBtnHtml'), /data-act=/);
   assert.match(appJs, /k === 'furn' && \(p === 'rx' \|\| p === 'ry'\)/, 'applyProp normalises item tilt');
   assert.match(appJs, /PRESET_FURN_EXTRA = \[[^\]]*'rx', 'ry'\]/);
   assert.match(appJs, /if \(m\.ry\) m\.ry = \(360 - m\.ry\) % 360/, 'mirror flips the sideways tilt');
