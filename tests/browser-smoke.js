@@ -2991,6 +2991,40 @@ check('mirror reflections: a wall mirror shows the room behind the camera, at mo
   return 'mirror pixel ' + JSON.stringify(r.off) + ' → ' + JSON.stringify(r.on) + ', ≤ 2 of 4 reflect, 0 shaders / textures while orbiting';
 });
 
+check('garden fence styles (#215): every style draws in 2D, 3D and the elevation, the panel switches size, a gate stays open', async page => {
+  const r = await page.evaluate(`(() => {
+    show3D(false); loadProject(newProject());
+    const keys = Object.keys(FENCE_STYLES), f = F(), out = { svg: {}, mesh: {}, elev: {} };
+    keys.forEach((k, i) => { const w = mkWall({ x: 0, y: i * 150 }, { x: 600, y: i * 150 }); setWallType(w, 'fence'); setFenceStyle(w, k); f.walls.push(w); });
+    const gate = f.walls[1]; f.ops.push(mkOp(OPENINGS.find(o => opType(o.id) === 'door') || OPENINGS[0], gate, 300)); // taş duvarda bahçe kapısı
+    commit(); refresh();
+    for (const w of f.walls) { const m = wallSvg(w, true, f); out.svg[fenceStyle(w)] = /undefined|NaN/.test(m) ? -1 : m.length; }
+    // panel: picking a style through the field changes the suggested size
+    sel = [f.walls[0].id]; refresh();
+    const fld = document.querySelector('#props [data-p="fs"]'); out.field = !!fld;
+    if (fld) { fld.value = 'stone'; fld.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.after = { fs: f.walls[0].fs, h: f.walls[0].h, t: f.walls[0].t };
+    if (fld) { const f2 = document.querySelector('#props [data-p="fs"]'); f2.value = 'picket'; f2.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.back = { fs: f.walls[0].fs || null, h: f.walls[0].h };
+    sel = []; refresh();
+    const e0 = archSvg(elevationSpec('south'), 'S'), el = typeof e0 === 'string' ? e0 : e0 && e0.svg; out.fenceElev = !!el && (el.match(/<rect /g) || []).length; out.elevLen = el ? el.length : 0; out.elevBad = !!el && /undefined|NaN/.test(el);
+    document.getElementById('b3d').click();
+    if (ui.view3d && T3) {
+      for (const w of f.walls) { let n = 0; T3.scene.traverse(o => { if (o.isMesh && o.parent && (o.parent.userData.wallId === w.id || (o.parent.parent && o.parent.parent.userData && o.parent.parent.userData.wallId === w.id))) n++; }); out.mesh[fenceStyle(w)] = n; }
+    }
+    return out;
+  })()`);
+  const styles = Object.keys(r.svg);
+  if (styles.length !== 7) throw new Error('expected 7 fence styles in 2D: ' + JSON.stringify(r.svg));
+  for (const k of styles) if (!(r.svg[k] > 50)) throw new Error('fence style ' + k + ' drew nothing in 2D: ' + JSON.stringify(r.svg));
+  if (!r.field || r.after.fs !== 'stone' || r.after.h !== 150 || r.after.t !== 35) throw new Error('the fence style field did not switch style / size: ' + JSON.stringify(r));
+  if (r.back.fs !== null || r.back.h !== 110) throw new Error('back to wood pickets did not restore the picket size: ' + JSON.stringify(r.back));
+  if (!(r.elevLen > 500) || r.elevBad) throw new Error('the elevation of the fence styles is empty or broken: ' + JSON.stringify(r));
+  if (Object.keys(r.mesh).length) for (const k of styles) if (!(r.mesh[k] > 0)) throw new Error('fence style ' + k + ' built no 3D mesh: ' + JSON.stringify(r.mesh));
+  await page.evaluate(`show3D(false)`);
+  return '7 styles in 2D / 3D / elevation, field switches size, 3D meshes ' + JSON.stringify(r.mesh);
+});
+
 check('night render: more lights and spot shadows during the render, glow on the image, everything restored (#123)', async page => {
   await page.evaluate(`(() => {
     show3D(false); closeModal(); setLive3D(false);

@@ -12,7 +12,7 @@
 
    Conventions (mirrors app.js — keep in sync!):
    - All units are CENTIMETRES; the Y axis points DOWN (screen convention).
-   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), rs?:'bars'|'glass'|'cable'|'solid' (railing style), color?:'#hex' }.
+   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
    - Openings are parametric on a wall: d = distance from the wall's "a" end
      to the opening CENTRE (cm). Deleting a wall deletes its openings.
    - Furniture comes from the catalogue (see CATALOG below).
@@ -3179,7 +3179,13 @@ const WALL_TYPES = ['solid', 'curtain', 'railing', 'fence'];
 const LOW_WALL = { railing: { h: 100, t: 6 }, fence: { h: 110, t: 8 } };
 // curtain-wall mullions (#71): mul = target module in cm (default 120), mulN = intermediate mullion count (overrides mul)
 const RAIL_STYLES = ['bars', 'glass', 'cable', 'solid'];
+// garden fence styles (#215, mirror FENCE_STYLES / FENCE_SPEC in app.js): absent = picket; h / t = suggested size for the style
+const FENCE_STYLES = ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'];
+const FENCE_SPEC = { picket: { h: 110, t: 8 }, stone: { h: 150, t: 35 }, brick: { h: 160, t: 25 }, iron: { h: 170, t: 30 }, slats: { h: 180, t: 8 }, mesh: { h: 150, t: 5 }, hedge: { h: 140, t: 60 } };
 function cleanMullions(w, a = w) {
+  // fence style (mirror fenceStyle in app.js): absent = picket
+  if (w.wt !== 'fence') delete w.fs;
+  else if (a.fs != null) { if (!FENCE_STYLES.includes(a.fs)) throw new Error('fs must be one of ' + FENCE_STYLES.join(', ')); if (a.fs === 'picket') delete w.fs; else w.fs = a.fs; }
   // railing style (mirror railStyle in app.js): absent = bars
   if (w.wt !== 'railing') delete w.rs;
   else if (a.rs != null) { if (!RAIL_STYLES.includes(a.rs)) throw new Error('rs must be one of ' + RAIL_STYLES.join(', ')); if (a.rs === 'bars') delete w.rs; else w.rs = a.rs; }
@@ -3205,7 +3211,7 @@ function mkWall(f, a) {
   };
   if (a.elev != null && +a.elev) { const e = num(a.elev, 0, 'elev'); if (e < -WALL_ELEV_MAX || e > WALL_ELEV_MAX) throw new Error('elev must be between -' + WALL_ELEV_MAX + ' and ' + WALL_ELEV_MAX + ' cm (got ' + e + ')'); w.elev = e; }
   if (a.color) w.color = String(a.color);
-  if (LOW_WALL[w.wt]) { if (a.h == null) w.h = LOW_WALL[w.wt].h; if (a.t == null) w.t = LOW_WALL[w.wt].t; }
+  if (LOW_WALL[w.wt]) { const d = (w.wt === 'fence' && FENCE_SPEC[a.fs]) || LOW_WALL[w.wt]; if (a.h == null) w.h = d.h; if (a.t == null) w.t = d.t; }
   cleanMullions(w, a);
   if (a.bulge != null) { w.bulge = a.bulge; cleanBulge(w); }
   if (wLen(w) <= 0) throw new Error('Wall length must be > 0');
@@ -4067,6 +4073,7 @@ tool('add_wall',
     mul: { type: 'number', description: 'Curtain walls only: vertical mullion spacing in cm (20..1000, default 120).' },
     mulN: { type: 'integer', description: 'Curtain walls only: number of intermediate vertical mullions (0 = one uninterrupted pane; overrides mul).' },
     rs: { type: 'string', enum: ['bars', 'glass', 'cable', 'solid'], description: 'Railings only: style - "bars" (vertical balusters, default), "glass" (glass panel), "cable" (horizontal bars / cable) or "solid" (parapet).' },
+    fs: { type: 'string', enum: ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'], description: 'Garden fences only: style - "picket" (wood pickets, default), "stone" (stone garden wall, 150 / 35), "brick" (brick wall with piers, 160 / 25), "iron" (stone base + wrought-iron pickets, 170 / 30), "slats" (horizontal privacy slats, 180 / 8), "mesh" (wire mesh / panel, 150 / 5) or "hedge" (140 / 60). Height / thickness default to the style when omitted.' },
     color: { type: 'string', description: 'Optional wall paint colour (#hex). Omit for the default wall colour.' },
     elev: { type: 'number', description: 'Optional base offset in cm relative to the floor level (-500..500, default 0): a wall that starts below or above its floor.' },
     bulge: { type: 'number', description: 'Optional curvature in cm (curved wall): signed distance from the middle of the straight line a → b to the top of the arc, measured along the wall normal (-(y2-y1), x2-x1) / length. At most half the straight length (a half circle); 0 / omitted = straight. Openings on a curved wall measure d along the arc.' },

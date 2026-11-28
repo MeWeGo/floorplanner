@@ -58,7 +58,7 @@ function makeEnv(initialP) {
     ${fnSrc('stampLayers')}
     ${fnSrc('cleanAcc')}
     ${fnSrc('cleanBel')}
-    const cleanWallFaces = () => {}; // wall faces: wall-faces.test.js
+    const cleanWallFaces = () => {}, cleanFence = () => {}; // wall faces / fence styles: their own tests
     const cleanLw = () => {}, cleanGround = () => {}, cleanSite = () => {}, cleanQty = () => {}; // line weights / ground: their own tests
     ${fnSrc('normalizeProject')}
     return {
