@@ -158,6 +158,7 @@ test('(#73) lowWallSolid splits around openings', () => {
 test('(#73) lowWallPosts gives posts at both ends and within spacing limits', () => {
   const { lowWallPosts } = new Function(`
     ${constLine('LOW_WALL')}
+    const FENCE_SPEC = { picket: { post: 200 } }, fenceStyle = () => 'picket'; // fence styles: fence-styles.test.js
     ${fnSrc('lowWallSolid')}
     ${fnSrc('lowWallPosts')}
     return { lowWallPosts };

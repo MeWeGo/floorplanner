@@ -572,6 +572,25 @@ function isLowWall(w) { return !!LOW_WALL[w && w.wt]; }
 // korkuluk stili (rs): dikmeli (varsayılan) / cam panel / yatay çubuk-halat / dolu parapet; çit kendi çıtalı görünümünü korur
 const RAIL_STYLES = { bars: ['Dikmeli', 'Vertical bars'], glass: ['Cam panel', 'Glass panel'], cable: ['Yatay çubuk / halat', 'Horizontal bars / cable'], solid: ['Dolu parapet', 'Solid parapet'] };
 function railStyle(w) { return w && (w.wt === 'railing' || w.k === 'stairs' || w.k === 'ramp') && RAIL_STYLES[w.rs] ? w.rs : 'bars'; } // korkuluk duvarı, merdiven ve rampa
+/* Bahçe çiti stili (fs, #215): ahşap dikmeli (varsayılan: alanı olmayan eski çitler aynen açılır) / taş bahçe duvarı / ayaklı tuğla
+   duvar / taş kaide + ferforje / yatay çıta / tel örgü panel / yeşil çit. fenceStyle() tek okuyucudur. FENCE_SPEC: stile geçerken
+   önerilen yükseklik h ve kalınlık t (duvar hâlâ önceki stilin ölçüsündeyse), post = dikme / ayak aralığı (0 = yok), ps = ayak
+   kalınlığı / çit kalınlığı, pmin = en ince ayak, base = kaide yüksekliği. */
+const FENCE_STYLES = { picket: ['Ahşap dikmeli', 'Wood pickets'], stone: ['Taş bahçe duvarı', 'Stone garden wall'], brick: ['Tuğla duvar, ayaklı', 'Brick wall with piers'], iron: ['Taş kaide + ferforje', 'Stone base + iron pickets'], slats: ['Yatay çıta (mahremiyet)', 'Horizontal privacy slats'], mesh: ['Tel örgü / panel', 'Wire mesh / panel'], hedge: ['Yeşil çit (bitki)', 'Hedge'] };
+const FENCE_SPEC = {
+  picket: { h: 110, t: 8, post: 200 }, stone: { h: 150, t: 35, post: 0 }, brick: { h: 160, t: 25, post: 300, ps: 1.5 },
+  iron: { h: 170, t: 30, post: 250, ps: 1.25, base: 50 }, slats: { h: 180, t: 8, post: 180, pmin: 9 }, mesh: { h: 150, t: 5, post: 250 }, hedge: { h: 140, t: 60, post: 0 }
+};
+function fenceStyle(w) { return w && w.wt === 'fence' && FENCE_STYLES[w.fs] ? w.fs : 'picket'; }
+// stil değiştir: yükseklik / kalınlık önceki stilin önerisindeyse yenisine geçer (elle girilmiş ölçü korunur)
+function setFenceStyle(w, v) {
+  if (!w || w.wt !== 'fence') return;
+  const a = FENCE_SPEC[fenceStyle(w)], k = FENCE_STYLES[v] ? v : 'picket', b = FENCE_SPEC[k];
+  if (w.h === a.h) w.h = b.h; if (w.t === a.t) w.t = b.t;
+  if (k === 'picket') delete w.fs; else w.fs = k;
+}
+function cleanFence(w) { if (w && w.fs != null && (w.wt !== 'fence' || !FENCE_STYLES[w.fs] || w.fs === 'picket')) delete w.fs; }
+const fencePs = w => { const sp = FENCE_SPEC[fenceStyle(w)]; return Math.max(sp.pmin || 5, (+w.t || 8) * (sp.ps || 1)); }; // 2B / 3B ayak kalınlığı
 function isSolidWall(w) { return !w.wt || w.wt === 'solid'; }
 // cam cephe bölme sayısı: mulN (ara dikme adedi) varsa o + 1, yoksa uzunluk / modül (#71)
 function curtainBays(w) {
@@ -595,8 +614,9 @@ function mulPos(w, L, ends = false) {
 }
 function lowWallPosts(w, L, ops = []) {
   if (w.arc && w.arc.posts) return arcPiecePos(w, L, w.arc.posts); // eğri duvar parçası (#202): dikmeler tüm yay boyunca
-  const spec = LOW_WALL[w.wt] || LOW_WALL.railing, out = [];
-  for (const [s, e] of lowWallSolid(L, ops)) { const n = Math.max(1, Math.ceil((e - s) / spec.post - 1e-6)); for (let i = 0; i <= n; i++) out.push(s + (e - s) * i / n); }
+  const spec = LOW_WALL[w.wt] || LOW_WALL.railing, gap = w.wt === 'fence' ? FENCE_SPEC[fenceStyle(w)].post : spec.post, out = [];
+  if (!gap) return out; // taş duvar, yeşil çit: dikme yok
+  for (const [s, e] of lowWallSolid(L, ops)) { const n = Math.max(1, Math.ceil((e - s) / gap - 1e-6)); for (let i = 0; i <= n; i++) out.push(s + (e - s) * i / n); }
   return out;
 }
 function wallJoints(f, tol = 1) {
@@ -1959,7 +1979,7 @@ function normalizeProject(P) {
   cleanGround(P); // 3B zemin (#147)
   cleanSite(P); // konum + plan kuzeyi (#205)
   cleanQty(P); // metraj birim fiyatları (#199)
-  P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
+  P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
     for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); }
     for (const r of f.rooms) cleanSurfHp(r);
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
@@ -2467,12 +2487,13 @@ function lowWallSvg(w, C, f) {
   const L = wLen(w); if (L < 1) return '';
   const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux, at = d => ({ x: w.a.x + ux * d, y: w.a.y + uy * d });
   const ops = f ? (f.ops || []).filter(o => o.wall === w.id) : [];
-  const sw = clamp(w.t * 0.22, 1, 3), ps = Math.max(w.t, 5), col = C.outline ? C.wall : (w.color || C.wall);
+  const sw = clamp(w.t * 0.22, 1, 3), ps = w.wt === 'fence' && fenceStyle(w) !== 'picket' ? fencePs(w) : Math.max(w.t, 5), col = C.outline ? C.wall : (w.color || C.wall);
   let s = '';
   const ln = (p, q, o, wd) => `<line x1="${p.x + nx * o}" y1="${p.y + ny * o}" x2="${q.x + nx * o}" y2="${q.y + ny * o}" stroke="${col}" stroke-width="${wd}" stroke-linecap="butt" pointer-events="none"/>`;
   for (const [s0, e0] of lowWallSolid(L, ops)) {
     const p = at(s0), q = at(e0);
-    if (w.wt === 'fence') {
+    if (w.wt === 'fence' && fenceStyle(w) !== 'picket') s += fenceSvg(w, C, p, q, s0, e0, at, nx, ny, sw, col);
+    else if (w.wt === 'fence') {
       s += ln(p, q, 0, sw);
       const step = Math.max(LOW_WALL.fence.bar, (e0 - s0) / 300);
       for (let d = s0 + step / 2; d < e0; d += step) { const c = at(d), k = w.t * 0.35; s += `<line x1="${c.x - nx * k}" y1="${c.y - ny * k}" x2="${c.x + nx * k}" y2="${c.y + ny * k}" stroke="${col}" stroke-width="${sw * 0.6}" pointer-events="none"/>`; }
@@ -2488,6 +2509,27 @@ function lowWallSvg(w, C, f) {
   }
   if (railStyle(w) !== 'solid') for (const d of lowWallPosts(w, L, ops)) { const c = at(d); s += `<rect x="${c.x - ps / 2}" y="${c.y - ps / 2}" width="${ps}" height="${ps}" fill="${C.outline ? C.bg : col}" stroke="${col}" stroke-width="${C.outline ? 1.2 : 0}" transform="rotate(${Math.atan2(uy, ux) * 180 / Math.PI} ${c.x} ${c.y})" pointer-events="none"/>`; }
   return s;
+}
+// Bahçe çiti stilleri 2B (#215): duvar gibi dolu gövdeler (taş, tuğla, kaide) dolgu bandı + kenarlar; açık çitler çizgi; renkler pal()'den
+function fenceSvg(w, C, p, q, s0, e0, at, nx, ny, sw, col) {
+  const st = fenceStyle(w), t = w.t;
+  const ln = (o, wd, ex = '', cap = 'butt') => `<line x1="${p.x + nx * o}" y1="${p.y + ny * o}" x2="${q.x + nx * o}" y2="${q.y + ny * o}" stroke="${col}" stroke-width="${wd}" stroke-linecap="${cap}"${ex} pointer-events="none"/>`;
+  const across = (d, k, wd) => { const c = at(d); return `<line x1="${c.x - nx * k}" y1="${c.y - ny * k}" x2="${c.x + nx * k}" y2="${c.y + ny * k}" stroke="${col}" stroke-width="${wd}" pointer-events="none"/>`; };
+  const band = (fill, op = 1) => C.outline ? '' : `<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${fill}" stroke-opacity="${op}" stroke-width="${t}" stroke-linecap="butt" pointer-events="none"/>`;
+  const edges = () => ln(t / 2 - sw / 2, sw) + ln(-(t / 2 - sw / 2), sw) + across(s0, t / 2, sw) + across(e0, t / 2, sw);
+  if (st === 'stone' || st === 'brick' || st === 'iron') {
+    let s = band(w.color || (st === 'brick' ? C.wall : C.stone)) + edges();
+    if (st === 'stone') for (let d = s0 + 18, i = 0; d < e0 - 6; d += 22 + (i * 37) % 23, i++) s += across(d, t * 0.5, sw * 0.45); // düzensiz taş derzleri
+    if (st === 'brick') for (let d = s0 + t; d < e0 - 1; d += 12) { const a = at(d - t * 0.8), b = at(d); s += `<line x1="${a.x + nx * t / 2}" y1="${a.y + ny * t / 2}" x2="${b.x - nx * t / 2}" y2="${b.y - ny * t / 2}" stroke="${C.outline ? col : C.bg}" stroke-width="${sw * 0.45}" pointer-events="none"/>`; } // tuğla: yığma tarama (dolgunun üstünde zemin renginde)
+    if (st === 'iron') s += ln(0, sw * 0.8, ` stroke-dasharray="${(sw * 0.8).toFixed(2)} 10"`); // kaide üstündeki ferforje dikmeler
+    return s;
+  }
+  if (st === 'hedge') { // yeşil çit: dolgu + yaprak tonunda yuvarlak çıkıntılı kenarlar (çizgi görünümünde çizgi rengi)
+    const hc = C.outline ? col : shade(w.color || C.grass, -0.3), bump = o => ln(o, t * 0.24, ` stroke-dasharray="0.1 ${(t * 0.4).toFixed(1)}"`, 'round').replace(`stroke="${col}"`, `stroke="${hc}"`);
+    return band(w.color || C.grass, 0.85) + bump(t / 2 - t * 0.12) + bump(-(t / 2 - t * 0.12));
+  }
+  if (st === 'slats') return ln(t * 0.25, sw) + ln(-t * 0.25, sw); // yatay çıtalar: dikmelerin iki yanında
+  return ln(0, sw * 0.5) + ln(0, Math.max(2, t * 0.9), ` stroke-dasharray="0.8 5" stroke-opacity="0.6"`); // tel örgü
 }
 // Duvar boyası 2B: koyu duvar dolgusu korunur, iki yüzeyde ince boya şeridi (dışa aktarımda da okunur)
 /* Duvar yüzleri: her yüz ayrı boyanır / kaplanır. Yüz 1 = duvar normali (-uy, ux) tarafı, yüz 2 = karşı taraf.
@@ -7530,6 +7572,7 @@ function setWallType(w, v) {
   if (v !== 'curtain') { delete w.mul; delete w.mulN; }
   if (isLowWall(w)) delete w.top;
   if (v !== 'railing') delete w.rs;
+  if (v !== 'fence') delete w.fs;
 }
 // çizim aracından yeni duvar: korkuluk aracında korkuluk (son seçilen stil korunur)
 function toolWall(a, b) { const w = mkWall(a, b); if (ui.btn === 'railing') { setWallType(w, 'railing'); if (ui.railRs && ui.railRs !== 'bars') w.rs = ui.railRs; } return w; }
@@ -7715,7 +7758,7 @@ const wallPt = (w, s) => { const L = wLen(w) || 1; return { x: w.a.x + (w.b.x - 
 function splitArcAt(w, s, f) {
   const A = wallArc(w), t = clamp(s / (wLen(w) || 1), 0, 1), m = arcAt(A, A.len * t), dm = A.len * t, sg = Math.sign(A.s);
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
   w.b = { x: m.x, y: m.y }; delete w.top; f.walls.push(nw); setBulge(w, sag(A.sweep * t)); setBulge(nw, sag(A.sweep * (1 - t)));
   f.ops.forEach(op => { if (op.wall === w.id && op.d > dm) { op.wall = nw.id; op.d -= dm; } });
   return nw;
@@ -7723,7 +7766,7 @@ function splitArcAt(w, s, f) {
 function splitWallAt(w, s, f = F()) {
   if (isCurved(w)) return splitArcAt(w, s, f);
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
   w.b = m; f.walls.push(nw); setWallTop(w, tA); setWallTop(nw, tB);
   f.ops.forEach(op => { if (op.wall === w.id && op.d > s) { op.wall = nw.id; op.d -= s; } });
   return nw;
@@ -9375,6 +9418,7 @@ function renderProps() {
         h += `<div class="row"><button class="btn sm" data-act="belhome" title="${L('Şimdiki yeri ilk konum yap (körük kapanır)', 'Make the current place the first position (the bellows closes)')}">📍 ${L('İlk konum = şimdiki yer', 'First position = here')}</button></div>`;
       } }
     if (os.every(x => x.o.wt === 'railing')) h += fld(L('Korkuluk stili', 'Railing style'), 'wall', 'rs', railStyle(o), { sel: Object.fromEntries(Object.entries(RAIL_STYLES).map(([k, v]) => [k, L(...v)])) });
+    if (os.every(x => x.o.wt === 'fence')) h += fld(L('Çit stili', 'Fence style'), 'wall', 'fs', fenceStyle(o), { sel: Object.fromEntries(Object.entries(FENCE_STYLES).map(([k, v]) => [k, L(...v)])) });
     if (os.every(x => x.o.wt === 'curtain')) {
       // dikme modülü + ara dikme adedi (#71): adet girilirse eşit bölmeler, modül girilirse adet yeniden hesaplanır
       const bays = curtainBays(o), fixed = o.mulN != null;
@@ -9891,7 +9935,7 @@ function applyProp(t, final) {
     else if (k === 'slab' && p === 'off') { o.off = clamp(v, -SLAB_OFF_MAX, SLAB_OFF_MAX); }
     else if (k === 'wall' && p === 'mul') { if (!final) continue; const m = clamp(Math.round(v), 20, 1000); delete o.mulN; if (m === MUL_DEF) delete o.mul; else o.mul = m; }
     else if (k === 'wall' && p === 'mulN') { if (!final) continue; o.mulN = clamp(Math.round(v), 0, 200); }
-    else if (k === 'wall' && p === 'wt') { setWallType(o, v); }
+    else if (k === 'wall' && p === 'wt') { const was = o.wt; setWallType(o, v); if (v === 'fence' && was !== 'fence' && ui.fenceFs) setFenceStyle(o, ui.fenceFs); } // yeni çit son seçilen stili alır
     else if (k === 'wall' && p === 'acc') { if (final) setAccWall(F(), o, !!v); }
     else if (k === 'wall' && p === 'accFill') { if (o.acc) { if (v === 'fan') o.acc.fill = 'fan'; else delete o.acc.fill; } }
     else if (k === 'wall' && p === 'bel') { if (final) setBelWall(F(), o, !!v); }
@@ -9903,6 +9947,7 @@ function applyProp(t, final) {
     else if (k === 'wall' && (p === 'f1' || p === 'f2')) { if (!v || v === 'none') delete o[p]; else o[p] = v; }
     else if (k === 'wall' && p === 'color') { o.color = v; delete o.c1; delete o.c2; } // duvar boyası iki yüzü birden boyar
     else if (k === 'axis' && p === 'bub') { if (v === 'both' || !AXIS_BUBS.includes(v)) delete o.bub; else o.bub = v; }
+    else if (k === 'wall' && p === 'fs') { setFenceStyle(o, v); ui.fenceFs = fenceStyle(o); }
     else if (k === 'wall' && p === 'rs') { if (v === 'bars' || !RAIL_STYLES[v]) delete o.rs; else o.rs = v; ui.railRs = v; }
     else if (k === 'furn' && isParamRoof(o) && (p === 'ridge' || p === 'hip')) { o[p] = clamp((+v || 0) / 100, p === 'hip' ? 0.05 : -0.45, p === 'hip' ? 1 : 0.45); }
     else if (k === 'furn' && isParamRoof(o) && p === 'rmat') { const was = ROOF_MAT_COL[roofP(o).mat]; o.rmat = v; if (ROOF_MAT_COL[v] && (!o.color || o.color === was)) o.color = ROOF_MAT_COL[v]; }
@@ -10120,7 +10165,7 @@ function onPropsClick(e) {
     if (a === 'redetect' && kind === 'room') { if (roomRedetect(o)) roomWbSet(o); else toast(L('Oda yeniden algılanamadı', 'Room could not be redetected')); }
     if (a === 'roomwb' && kind === 'room') { if (o.wb) delete o.wb; else if (roomRedetect(o)) roomWbSet(o); else toast(L('Oda duvarlardan algılanamadı: kapalı bir alan olmalı', 'The room could not be found from the walls: it must be enclosed')); }
     if (a === 'split' && kind === 'wall') {
-      const m = { x: (o.a.x + o.b.x) / 2, y: (o.a.y + o.b.y) / 2 }, nw = mkWall(m, o.b); nw.t = o.t; nw.h = o.h; nw.wt = o.wt; if (o.color) nw.color = o.color; if (o.mul) nw.mul = o.mul; if (o.rs) nw.rs = o.rs; const L = wLen(o), old = o.b;
+      const m = { x: (o.a.x + o.b.x) / 2, y: (o.a.y + o.b.y) / 2 }, nw = mkWall(m, o.b); nw.t = o.t; nw.h = o.h; nw.wt = o.wt; if (o.color) nw.color = o.color; if (o.mul) nw.mul = o.mul; if (o.rs) nw.rs = o.rs; if (o.fs) nw.fs = o.fs; const L = wLen(o), old = o.b;
       o.b = m; f.walls.push(nw);
       f.ops.forEach(op => { if (op.wall === o.id && op.d > L / 2) { op.wall = nw.id; op.d -= L / 2; } });
     }
@@ -15365,7 +15410,7 @@ function archPrims(spec) {
         }).filter(hh => hh.s1 - hh.s0 > 1);
         const top = wallTopOn(w) ? wallTopPts(w, t0 * L, t1 * L, 2).map(([d, hh]) => ({ s: pr(at(d / L)).s, z: WE + hh })) : null; // eğimli üst (#96, #176, #178)
         const baseMeta = { id: w.pid || w.id, po: w.po || 0, kind: 'wall', floorIdx: i, color: faceCol, t0, t1, sA: A.s, sB: B.s, uProj, L };
-        face(corners, WE, WE + H, rail ? { ...baseMeta, rail, rs: railStyle(w) } : { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, top });
+        face(corners, WE, WE + H, rail ? { ...baseMeta, rail, rs: railStyle(w), fs: fenceStyle(w) } : { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, top });
       };
       if (cut && (A.d > 0) !== (B.d > 0)) {
         const t = A.d / (A.d - B.d), sc = A.s + (B.s - A.s) * t, sin = Math.abs(B.d - A.d) / L, cw = w.t / Math.max(sin, 0.2);
@@ -15414,7 +15459,8 @@ function archPrims(spec) {
 function railElevSvg(p, X, Y, st, C = pal(true), mode = '2d', attrStr = '') {
   const spec = LOW_WALL[p.rail] || LOW_WALL.railing, x0 = X(p.s0), x1 = X(p.s1), yt = Y(p.z1), yb = Y(p.z0), wd = x1 - x0;
   let out = '';
-  if (p.rail === 'railing' && p.rs === 'solid') {
+  if (p.rail === 'fence' && FENCE_STYLES[p.fs] && p.fs !== 'picket') out = fenceElevSvg(p, X, Y, st, C, mode);
+  else if (p.rail === 'railing' && p.rs === 'solid') {
     out = `<rect x="${x0}" y="${yt}" width="${wd}" height="${yb - yt}" fill="${mode === 'cad' ? C.bg : (p.color || C.bg)}" stroke="${st}" stroke-width="1.6"/>`;
   } else if (p.rail === 'railing' && (p.rs === 'glass' || p.rs === 'cable')) {
     let s = p.rs === 'glass' ? `<rect x="${x0}" y="${yt + 4}" width="${wd}" height="${yb - yt - 8}" fill="${mode === 'cad' ? C.bg : C.glass}" ${mode === 'cad' ? 'fill-opacity="0.35"' : ''} stroke="${st}" stroke-width="0.8"/>` : '';
@@ -15434,6 +15480,32 @@ function railElevSvg(p, X, Y, st, C = pal(true), mode = '2d', attrStr = '') {
     out = s;
   }
   return attrStr ? `<g${attrStr}>${out}</g>` : out;
+}
+// Bahçe çiti stilleri görünüş / kesitte (#215): dolu gövdeler taş derzi / tuğla sırası, açık çitler dikme + çıta / tel / ferforje
+function fenceElevSvg(p, X, Y, st, C, mode) {
+  const fs = p.fs, sp = FENCE_SPEC[fs], x0 = X(p.s0), x1 = X(p.s1), yt = Y(p.z1), yb = Y(p.z0), wd = x1 - x0, H = yb - yt;
+  const cad = mode === 'cad', fill = c => cad ? C.bg : (p.color || c), pth = (d, wdt) => d ? `<path d="${d}" stroke="${st}" stroke-width="${wdt}" fill="none"/>` : '';
+  const rect = (x, y, w, h, f, sw = 1.4) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" stroke="${st}" stroke-width="${sw}"/>`;
+  const postXs = () => { if (!sp.post) return []; const n = Math.max(1, Math.round(wd / sp.post)), o = []; for (let i = 0; i <= n; i++) o.push(x0 + wd * i / n); return o; };
+  const courses = (ya, yb2, rowH, brickW) => { let d = ''; for (let y = yb2 - rowH, r = 0; y > ya + 1; y -= rowH, r++) d += `M${x0} ${y}H${x1}`;
+    if (brickW) for (let y = yb2, r = 0; y > ya + 1; y -= rowH, r++) for (let x = x0 + (r & 1 ? brickW / 2 : brickW); x < x1 - 1; x += brickW) d += `M${x} ${y}V${Math.max(ya, y - rowH)}`;
+    return d; };
+  let s = '';
+  if (fs === 'stone') s = rect(x0, yt, wd, H, fill(C.stone), 1.6) + pth(courses(yt + 6, yb, 25, 40), 0.6) + pth(`M${x0} ${yt + 6}H${x1}`, 1.2);
+  else if (fs === 'brick') { s = rect(x0, yt, wd, H, fill(C.bg), 1.6) + pth(courses(yt + 6, yb, 15, 0), 0.4) + pth(`M${x0} ${yt + 6}H${x1}`, 1.2);
+    for (const x of postXs()) s += rect(x - 19, yt - 6, 38, H + 6, fill(C.bg), 1.4); }
+  else if (fs === 'iron') { const b = Math.min(sp.base, H * 0.45), yB = yb - b; let d = '';
+    for (let x = x0 + 12; x < x1 - 1; x += 12) d += `M${x} ${yt + 4}V${yB}`;
+    s = rect(x0, yB, wd, b, fill(C.stone), 1.4) + pth(d, 0.8) + pth(`M${x0} ${yt + 4}H${x1}M${x0} ${yB - 10}H${x1}`, 1.6);
+    for (const x of postXs()) s += rect(x - 18, yt - 4, 36, H + 4, fill(C.stone), 1.4); }
+  else if (fs === 'slats') { let d = ''; for (let y = yb - 4; y > yt + 2; y -= 14) d += `M${x0} ${y}H${x1}`; s = pth(d, 1.2);
+    for (const x of postXs()) s += `<line x1="${x}" y1="${yt}" x2="${x}" y2="${yb}" stroke="${st}" stroke-width="3"/>`; }
+  else if (fs === 'mesh') { let d = ''; for (let x = x0 + 10; x < x1; x += 10) d += `M${x} ${yt}V${yb}`; for (let y = yb - 10; y > yt; y -= 10) d += `M${x0} ${y}H${x1}`;
+    s = rect(x0, yt, wd, H, 'none', 1.2) + pth(d, 0.3); for (const x of postXs()) s += `<line x1="${x}" y1="${yt}" x2="${x}" y2="${yb}" stroke="${st}" stroke-width="2.2"/>`; }
+  else { const n = Math.max(1, Math.round(wd / 30)), k = wd / n; let d = `M${x0} ${yb}V${yt + 8}`; // yeşil çit: yuvarlak tepeli dolu gövde
+    for (let i = 0; i < n; i++) d += `A${k / 2} 8 0 0 1 ${x0 + k * (i + 1)} ${yt + 8}`;
+    s = `<path d="${d}V${yb}Z" fill="${fill(C.grass)}" stroke="${st}" stroke-width="1.4"/>`; }
+  return s;
 }
 // Çizimi kağıda veya canlı düzenleyiciye bas. opts: { mode: '2d'|'cad', live: false, showFurn: true }
 function archSvg(spec, title, opts) {
@@ -15937,6 +16009,7 @@ function archRenderProps() {
     if (os.some(x => wallTopOn(x.o))) h += `<div class="row"><button class="btn sm" data-act="walldetach">${L('⌂✕ Düz yap', '⌂✕ Make flat')}</button></div>`;
     h += fld(L('Duvar Tipi', 'Wall Type'), 'wall', 'wt', o.wt || 'solid', { sel: { solid: L('🧱 Dolu', '🧱 Solid'), curtain: L('🪟 Cam Cephe', '🪟 Curtain Wall'), railing: L('🛡 Korkuluk', '🛡 Railing / Balustrade'), fence: L('🌿 Bahçe çiti', '🌿 Garden Fence') } });
     if (os.every(x => x.o.wt === 'railing')) h += fld(L('Korkuluk stili', 'Railing style'), 'wall', 'rs', railStyle(o), { sel: Object.fromEntries(Object.entries(RAIL_STYLES).map(([kk, v]) => [kk, L(...v)])) });
+    if (os.every(x => x.o.wt === 'fence')) h += fld(L('Çit stili', 'Fence style'), 'wall', 'fs', fenceStyle(o), { sel: Object.fromEntries(Object.entries(FENCE_STYLES).map(([kk, v]) => [kk, L(...v)])) });
     if (os.every(x => x.o.wt === 'curtain')) {
       const bays = curtainBays(o), fixed = o.mulN != null;
       h += fld(L('Dikme aralığı (cm)', 'Mullion spacing (cm)'), 'wall', 'mul', fixed ? Math.round(wLen(o) / bays) : (+o.mul || MUL_DEF), { min: 20, max: 1000, step: 10 })
@@ -20208,11 +20281,12 @@ const SURF = {
   glass: [0.05, 0, 0, 100], plastic: [0.4, 0, 0, 30], paint: [0.24, 0.45, 0, 80], rubber: [0.9, 0, 0, 0],
   foliage: [0.82, 0, 1, 0], bark: [0.92, 0, 1.2, 0], rug: [0.97, 0, 0.8, 0], tile: [0.18, 0, 0.5, 70], water: [0.05, 0, 0, 100], ember: [1, 0, 0, 0],
   rooftile: [0.72, 0, 1, 0], shingle: [0.92, 0, 0.9, 0], seam: [0.34, 0.75, 0.4, 60], slate: [0.58, 0, 0.8, 18], roofcon: [0.9, 0, 0.6, 0], // çatı kaplamaları (#115)
+  brick: [0.86, 0, 0.9, 0], rubble: [0.84, 0, 1.2, 0], // bahçe duvarları (#215)
 };
 // dokulu türler: desenin cm cinsinden tekrar boyu (0 = parçaya bir kez gerilir: halı deseni)
-const SURF_TILE = { wood: 80, fabric: 14, leather: 30, metal: 50, stone: 50, marble: 110, foliage: 45, bark: 60, rug: 0, tile: 40, water: 160, rooftile: 120, shingle: 100, seam: 180, slate: 96, roofcon: 120 };
+const SURF_TILE = { wood: 80, fabric: 14, leather: 30, metal: 50, stone: 50, marble: 110, foliage: 45, bark: 60, rug: 0, tile: 40, water: 160, rooftile: 120, shingle: 100, seam: 180, slate: 96, roofcon: 120, brick: 56, rubble: 100 };
 // katalog modeli stüdyoda parçalara çevrilirken (furnModelParts) iç türler en yakın parça malzemesine (p.mat) düşer
-const SURF_PART = { wood: 'wood', bark: 'wood', fabric: 'fabric', rug: 'fabric', leather: 'leather', metal: 'metal', chrome: 'chrome', ceramic: 'ceramic', tile: 'ceramic', stone: 'stone', marble: 'marble', glass: 'glass', water: 'glass', plastic: 'plastic', paint: 'gloss', rubber: 'rubber', foliage: 'foliage' };
+const SURF_PART = { wood: 'wood', bark: 'wood', fabric: 'fabric', rug: 'fabric', leather: 'leather', metal: 'metal', chrome: 'chrome', ceramic: 'ceramic', tile: 'ceramic', stone: 'stone', brick: 'stone', rubble: 'stone', marble: 'marble', glass: 'glass', water: 'glass', plastic: 'plastic', paint: 'gloss', rubber: 'rubber', foliage: 'foliage' };
 // katalog öğesinin varsayılan yüzeyi: furn3D'de etiketsiz dizgi renkler bu türü alır (kulplar, cam, kitaplar ayrıca etiketli / sayısal)
 const FURN_SURF = { wardrobe: 'wood', dresser: 'wood', night: 'wood', shelf: 'wood', bookcase: 'wood', cabU: 'wood', tv: 'wood', tvw: 'plastic', shelfW: 'wood', art: 'wood', wmirror: 'wood', tableR: 'wood', ac: 'plastic', printer: 'plastic' };
 const sf = (kind, c) => ({ fk: kind, c });                          // etiketli renk: box / cyl / sph renk yerine bunu da alır
@@ -20287,6 +20361,24 @@ function surfCanvas(kind) {
       const x = rn() * N, y = rn() * N, rx = 4 + rn() * 6, ry = 2 + rn() * 3, a = rn() * Math.PI;
       g.fillStyle = gray(105 + rn() * 145); g.globalAlpha = 0.85;
       wrap(x, y, rx, (p, q) => { g.beginPath(); g.ellipse(p, q, rx, ry, a, 0, TAU); g.fill(); });
+    }
+  } else if (kind === 'brick') {
+    // tuğla örgü (56 cm): 8 sıra × 2 tuğla (28 × 7 cm), her sıra yarım kayar; koyu derz, tuğla tonu hafif değişir
+    g.fillStyle = gray(140); g.fillRect(0, 0, N, N);
+    const R = 8, bh = N / R, bw = N / 2;
+    for (let r = 0; r < R; r++) for (let c = -1; c < 2; c++) { const x = c * bw + (r & 1 ? bw / 2 : 0); g.fillStyle = gray(200 + rn() * 50); g.fillRect(x + 2, r * bh + 2, bw - 4, bh - 4); }
+    const im = g.getImageData(0, 0, N, N), D = im.data;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const k = (y * N + x) * 4, n = 10 * (vn(x, y, 32, 32) - 0.5); D[k] += n; D[k + 1] += n; D[k + 2] += n; }
+    g.putImageData(im, 0, 0);
+  } else if (kind === 'rubble') {
+    // moloz taş duvar (100 cm): 5 sırada farklı boyda yuvarlak köşeli taşlar, aralar koyu harç; taşlar kenarda sarar
+    g.fillStyle = gray(110); g.fillRect(0, 0, N, N);
+    const rows = 5, rh = N / rows;
+    for (let r = 0; r < rows; r++) for (let x = rn() * 30, n = 0; x < N && n < 12; n++) {
+      const sw0 = 30 + rn() * 44, sh = rh - 5 - rn() * 6, cx = x + sw0 / 2, cy = r * rh + rh / 2 + (rn() - 0.5) * 3, v = 170 + rn() * 70, pts = [];
+      for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, c = Math.cos(a), s = Math.sin(a), j = 0.9 + rn() * 0.1; pts.push([Math.sign(c) * Math.pow(Math.abs(c), 0.55) * sw0 / 2 * j, Math.sign(s) * Math.pow(Math.abs(s), 0.55) * sh / 2 * j]); }
+      g.fillStyle = gray(v); wrap(cx, cy, sw0, (a, b) => { g.beginPath(); pts.forEach(([px0, py0], i) => i ? g.lineTo(a + px0, b + py0) : g.moveTo(a + px0, b + py0)); g.closePath(); g.fill(); });
+      x += sw0 + 4;
     }
   } else if (kind === 'tile') {
     // havuz mozaiği: 16 × 16 küçük karo + derz
@@ -21189,6 +21281,7 @@ function furn3D(g, o, C) {
 }
 // Korkuluk / bahçe çiti 3B (#73): açık dikme + ray geometrisi, süpürgelik / üst kapak yok. g = duvar grubu (orta noktada, duvar yönünde)
 function lowWall3D(g, w, L, H, ops, box, det, lt, mat, unitBox) {
+  if (w.wt === 'fence' && fenceStyle(w) !== 'picket') { const r = fence3D(g, w, L, H, ops, box, det, lt); lowBars3D(g, r.bars, r.col, box, mat, unitBox); return; }
   const fence = w.wt === 'fence', spec = LOW_WALL[w.wt], X = x => x - L / 2;
   const col = w.color || (fence ? (lt ? '#a47148' : '#8b5e3c') : railStyle(w) === 'solid' ? (lt ? '#faf8f5' : '#e2e8f0') : (lt ? '#6b7280' : '#9ca3af'));
   const t = Math.max(2, +w.t || spec.t), ps = fence ? Math.max(8, t) : Math.max(4, Math.min(t, 6));
@@ -21217,14 +21310,52 @@ function lowWall3D(g, w, L, H, ops, box, det, lt, mat, unitBox) {
       for (let x = s0 + step; x < e0 - 2; x += step) bars.push([2, H - 15, 2, X(x), 11.5 + (H - 15) / 2 - 1.5, 0]);
     }
   }
-  if (bars.length) {
-    const bCol = fence ? shade(col, 0.06) : col;
-    if (bars.length > 1 && mat && unitBox) {
-      const im = new THREE.InstancedMesh(unitBox, mat(bCol), bars.length), m4 = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-      bars.forEach(([bw, bh, bd, bx, by, bz], i) => { v.set(bx, by, bz); s.set(bw, bh, bd); m4.compose(v, q, s); im.setMatrixAt(i, m4); });
-      im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; im.castShadow = false; g.add(im);
-    } else for (const [bw, bh, bd, bx, by, bz] of bars) box(g, bw, bh, bd, bCol, bx, by, bz, 0, undefined, false, false);
+  lowBars3D(g, bars, fence ? shade(col, 0.06) : col, box, mat, unitBox);
+}
+// ince çubuklar (çıtalar, balüstrler, ferforje): tek InstancedMesh, bir çağrıda çizilir
+function lowBars3D(g, bars, bCol, box, mat, unitBox) {
+  if (!bars.length) return;
+  if (bars.length > 1 && mat && unitBox) {
+    const im = new THREE.InstancedMesh(unitBox, mat(bCol), bars.length), m4 = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+    bars.forEach(([bw, bh, bd, bx, by, bz], i) => { v.set(bx, by, bz); s.set(bw, bh, bd); m4.compose(v, q, s); im.setMatrixAt(i, m4); });
+    im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; im.castShadow = false; g.add(im);
+  } else for (const [bw, bh, bd, bx, by, bz] of bars) box(g, bw, bh, bd, bCol, bx, by, bz, 0, undefined, false, false);
+}
+/* Bahçe çiti stilleri 3B (#215): yüzeyler sf() türleriyle (moloz taş, tuğla, taş harpuşta, ahşap, metal, bitki), w.color tonlar.
+   Açıklıklar (bahçe kapısı) lowWallSolid ile boş kalır, ayaklar lowWallPosts konumlarında (uçlar dahil: kapı ayakları). */
+const FENCE_COL = { stone: '#a8a29e', brick: '#b5523b', iron: '#b8b2a7', slats: '#8b5e3c', mesh: '#4b5563', hedge: '#3f6b35' };
+function fence3D(g, w, L, H, ops, box, det, lt) {
+  const st = fenceStyle(w), sp = FENCE_SPEC[st], X = x => x - L / 2, t = Math.max(2, +w.t || sp.t), col = w.color || FENCE_COL[st];
+  const cope = '#d6d0c4', iron = '#2b2d31', bars = [], ps = fencePs(w);
+  const posts = lowWallPosts(w, L, ops), runs = lowWallSolid(L, ops);
+  const pier = (x, kind, c, h) => { box(g, ps, h, ps, sf(kind, c), X(x), h / 2, 0, 0, undefined, det, true); box(g, ps + 4, 5, ps + 4, sf('stone', cope), X(x), h + 2.5, 0, 0, undefined, det, true); };
+  for (const [s0, e0] of runs) {
+    const len = e0 - s0, xm = X((s0 + e0) / 2);
+    if (st === 'stone' || st === 'brick') {
+      box(g, len, H - 6, t, sf(st === 'stone' ? 'rubble' : 'brick', col), xm, (H - 6) / 2, 0, 0, undefined, det, true);
+      box(g, len, 6, t + 4, sf('stone', st === 'stone' ? shade(col, 0.12) : cope), xm, H - 3, 0, 0, undefined, det, true); // harpuşta
+    } else if (st === 'iron') {
+      const b = Math.min(sp.base, H * 0.45);
+      box(g, len, b - 4, t, sf('rubble', col), xm, (b - 4) / 2, 0, 0, undefined, det, true);
+      box(g, len, 4, t + 3, sf('stone', cope), xm, b - 2, 0, 0, undefined, det, true);
+      for (const y of [b + 8, H - 6]) box(g, len, 3, 3, sf('metal', iron), xm, y, 0, 0, undefined, false, false);
+      for (let x = s0 + 6; x < e0 - 3; x += 12) bars.push([1.8, H - b - 2, 1.8, X(x), b + (H - b - 2) / 2, 0]);
+    } else if (st === 'slats') {
+      const n = Math.max(3, Math.round((H - 6) / 15)), pitch = (H - 6) / n;
+      for (let i = 0; i < n; i++) bars.push([len, pitch - 2.5, 2.4, xm, 6 + pitch * (i + 0.5), t * 0.2]);
+    } else if (st === 'mesh') {
+      for (const y of [4, H - 2]) box(g, len, 3, 3, sf('metal', col), xm, y, 0, 0, undefined, false, false);
+      box(g, Math.max(1, len - 2), H - 7, 0.6, 0x8b95a1, xm, 2 + (H - 4) / 2, 0, 0, lt ? 0.42 : 0.34, false, false); // tel örgü: yarı saydam panel
+    } else { // yeşil çit: bitki gövdesi + yuvarlatılmış tepe
+      box(g, len, H - 10, t, sf('foliage', col), xm, (H - 10) / 2, 0, 0, undefined, false, true);
+      box(g, len, 12, t * 0.82, sf('foliage', shade(col, 0.08)), xm, H - 6, 0, 0, undefined, false, true);
+    }
   }
+  if (st === 'brick') for (const x of posts) pier(x, 'brick', shade(col, -0.06), H + 4);
+  else if (st === 'iron') for (const x of posts) pier(x, 'rubble', col, H + 2);
+  else if (st === 'slats') for (const x of posts) box(g, ps, H, ps, sf('wood', shade(col, -0.18)), X(x), H / 2, -t * 0.1, 0, undefined, det, true);
+  else if (st === 'mesh') for (const x of posts) box(g, ps, H, ps, sf('metal', col), X(x), H / 2, 0, 0, undefined, det, true);
+  return { bars, col: st === 'iron' ? sf('metal', iron) : sf('wood', col) };
 }
 /* ---------- 3B GPU önbelleği (#106) ----------
    Malzemeler (matCache: renk + saydamlık, yüzey türü), zemin / yüzey dokuları, cm ölçekli UV geometrileri, birim kutu /
