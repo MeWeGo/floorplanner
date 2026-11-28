@@ -292,7 +292,7 @@ python -m http.server 8080      # then open http://localhost:8080
 | `Shift+H` / `Shift+V` | Flip the selection horizontally / vertically |
 | `:` | **Command line** — type a tool or action by name in English or Turkish (*wall*, *duvar*, *aynala*, *print*, *undo* …; accents optional), see its shortcut, `↑↓` / `Tab` to pick, `Enter` to run. Works in 3D too: view, save and undo run there, drawing tools switch to 2D |
 | `Ctrl+click` | Select the object underneath (repeat to go deeper) |
-| Right-click | List of objects under the cursor + layer order + **Hide** (restore individually or via **Show hidden items** in the panel) |
+| Right-click | Selects the object under the cursor (a group: all its members; an object already selected keeps the selection), then shows the objects under the cursor + layer order + **Hide** (restore individually or via **Show hidden items** in the panel). While drawing a wall chain, polygon or drafting line it finishes it like `Enter`; a second right-click returns to the select tool |
 | `Ctrl+]` / `Ctrl+[` | Bring forward / send backward (`Shift`: to front / to back) |
 | `C` | Calibrate background scale |
 | `G` | Toggle snapping |

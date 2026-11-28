@@ -8369,7 +8369,25 @@ function setCursor(e) {
   }
   $('#coords').textContent = `x: ${fmtLen(raw.x)}   y: ${fmtLen(raw.y)}`;
 }
-cv.addEventListener('contextmenu', e => { e.preventDefault(); if (lpress || performance.now() - lpressAt < 1500) return; /* dokunmatik uzun basma kendi yolundan açar */ if (tool === 'select') { openCtxMenu(e); return; } if (tool === 'place' || tool === 'wall' || POLY_TOOLS.has(tool) || tool === 'pen' || tool === 'draft') { setTool('select'); } });
+cv.addEventListener('contextmenu', e => { e.preventDefault(); if (lpress || performance.now() - lpressAt < 1500) return; /* dokunmatik uzun basma kendi yolundan açar */ cvRight(e); });
+/* Sağ tık: Seç aracında önce imlecin altındaki nesneyi seçer (menü eylemleri tıklanan nesneye uygulanır), sonra menüyü açar.
+   Çizim sürerken Enter gibi bitirir (duvar zinciri, çokgen, çizim çizgisi); boştayken ikinci sağ tık Seç aracına döner. */
+function cvRight(e) {
+  if (tool === 'select') { rightPickSel(e); openCtxMenu(e); return; }
+  if (tool === 'wall' && ui.draw) { ui.draw = null; ui.typed = ''; render(); return; }
+  if (POLY_TOOLS.has(tool) && ui.polyPts && ui.polyPts.length) { finishPoly(); return; }
+  if (tool === 'draft' && ui.dr && ui.dr.pts.length) { finishDraft(); return; }
+  if (tool === 'place' || tool === 'wall' || POLY_TOOLS.has(tool) || tool === 'pen' || tool === 'draft') setTool('select');
+}
+// Sol tıkın seçim kuralı (grup = tüm üyeler, Alt / grup düzenleme = tek üye); zaten seçili nesne seçimi bozmaz (çoklu seçim kalır)
+function rightPickSel(e) {
+  if (e.shiftKey || ui.multiSel) return;
+  const t = pickDataId(e), id = t && t.dataset && t.dataset.id, fd = id && find(id);
+  if (!fd || sel.includes(id)) return;
+  if (fd.o.grp && !e.altKey && !grpEditing(fd.o)) { const f = F(); sel = []; for (const arr in KINDS) for (const o of f[arr]) if (o.grp === fd.o.grp) sel.push(o.id); }
+  else sel = [id];
+  refresh();
+}
 cv.addEventListener('wheel', e => {
   e.preventDefault(); const r = cv.getBoundingClientRect();
   zoomAt(Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top);
@@ -8546,6 +8564,12 @@ function overlapIds(x, y) {
   const c = objs.filter(fd => !(fd.kind === 'wall' && hosts.has(fd.o.id)));
   return c.length < 2 || c.every(fd => fd.kind === 'wall') ? [] : c.map(fd => fd.o.id);
 }
+// Menü pencerenin içinde kalır: imlecin sağ altına, sığmazsa yukarı / sola kayar; pencereden uzunsa CSS max-height ile kayar
+function ctxPlace(m, x, y) {
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + 'px';
+  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 6)) + 'px';
+}
 /** "Hangisi?" listesi: üzerine gelmek seçimi önizler, tık seçer, Esc / dışarı tık önceki seçimi geri getirir. */
 function openPickMenu(e, ids) {
   closeCtxMenu();
@@ -8555,9 +8579,7 @@ function openPickMenu(e, ids) {
     + `<div class="cm-h" style="font-weight:400">${L('Ctrl + tık: sıradakine geç', 'Ctrl + click: next one down')}</div>`;
   document.body.appendChild(m);
   ctxMenuA11y(m);
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.max(4, Math.min(e.clientX + 8, innerWidth - r.width - 6)) + 'px';
-  m.style.top = Math.max(4, Math.min(e.clientY + 8, innerHeight - r.height - 6)) + 'px';
+  ctxPlace(m, e.clientX + 8, e.clientY + 8);
   let picked = false, shown = keep.join(); // yalnızca önizlemenin değiştirdiği seçim geri alınır (aynı anda Ctrl + tık vb. bozulmaz)
   m._onClose = () => { if (!picked && sel.join() === shown && shown !== keep.join()) { sel = keep; refresh(); } };
   m.addEventListener('pointerdown', ev => ev.stopPropagation());
@@ -8600,9 +8622,7 @@ function openCtxMenu(e) {
   if (!h) return;
   m.innerHTML = h; document.body.appendChild(m);
   ctxMenuA11y(m);
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.min(e.clientX, innerWidth - r.width - 6) + 'px';
-  m.style.top = Math.min(e.clientY, innerHeight - r.height - 6) + 'px';
+  ctxPlace(m, e.clientX, e.clientY);
   m.addEventListener('pointerdown', ev => ev.stopPropagation());
   m.addEventListener('click', ev => {
     const s = ev.target.closest('[data-cmsel]');
@@ -11431,7 +11451,7 @@ cv.addEventListener('pointerdown', e => {
   lpress = { x, y, t: setTimeout(() => {
     lpress = null; if (touchPts.size !== 1) return;
     cancelTouchSingle(); render(); lpressAt = performance.now();
-    openCtxMenu({ clientX: x, clientY: y });
+    const pe = { clientX: x, clientY: y }; rightPickSel(pe); openCtxMenu(pe);
     try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
   }, 550) };
 });

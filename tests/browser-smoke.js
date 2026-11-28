@@ -795,6 +795,42 @@ check('overlapping objects: Ctrl+click cycles, right-click lists, layers reorder
   return 'pick under, list, reorder' + (info.lift ? ', 3D lift ' + info.lift.join('/') : '');
 });
 
+check('right-click: selects the object under the cursor first, finishes a drawing, menu stays inside the window', async page => {
+  const r = await page.evaluate(`(() => {
+    loadProject(newProject());
+    const f = F(), a = mkFurn(BYID.armchair, 100, 100), b = mkFurn(BYID.armchair, 400, 100);
+    f.furn.push(a, b); commit(); view.z = 0.5; view.x = 100; view.y = 50; setTool('select'); render();
+    const rc = cv.getBoundingClientRect();
+    const rclick = (x, y) => { const p = w2s({ x, y }); cv.dispatchEvent(new MouseEvent('contextmenu', { clientX: rc.left + p.x, clientY: rc.top + p.y, bubbles: true, cancelable: true, button: 2 })); };
+    const out = {};
+    sel = [a.id]; refresh(); rclick(400, 100); out.sel = sel.slice();
+    const del = document.querySelector('#ctxMenu [data-cmed="del"]'); if (del) del.click();
+    out.left = F().furn.map(o => o.id === a.id ? 'a' : 'b').join(',');
+    // a multi-selection is kept when the right click is on one of its members
+    const c = mkFurn(BYID.armchair, 400, 100); F().furn.push(c); commit(); sel = [a.id, c.id]; refresh();
+    rclick(100, 100); out.multi = sel.length; closeCtxMenu();
+    // drawing: a right click finishes like Enter, a second one returns to the select tool
+    setTool('wall'); ui.draw = { start: { x: 0, y: 300 } }; rclick(200, 300);
+    out.wallEnded = !ui.draw && tool === 'wall'; rclick(200, 300); out.wallTool = tool;
+    setTool('poly'); const rooms = F().rooms.length;
+    ui.polyPts = [{ x: 0, y: 400 }, { x: 300, y: 400 }, { x: 300, y: 700 }]; rclick(150, 550);
+    out.roomAdded = F().rooms.length - rooms; out.polyTool = tool;
+    // a long list is kept inside the window and scrolls
+    setTool('select'); for (let i = 0; i < 60; i++) F().furn.push(mkFurn(BYID.armchair, 700, 100)); commit(); render();
+    rclick(700, 100); const m = document.getElementById('ctxMenu'), mr = m && m.getBoundingClientRect();
+    out.inside = !!mr && mr.top >= 0 && mr.bottom <= innerHeight && mr.left >= 0 && mr.right <= innerWidth;
+    out.scrolls = !!m && m.scrollHeight > m.clientHeight;
+    closeCtxMenu(); sel = []; refresh();
+    return out;
+  })()`);
+  if (r.sel.length !== 1 || r.left !== 'a') throw new Error('right-click Delete did not act on the object under the cursor: ' + JSON.stringify(r));
+  if (r.multi !== 2) throw new Error('right-click on a selected object dropped the multi-selection: ' + JSON.stringify(r));
+  if (!r.wallEnded || r.wallTool !== 'select') throw new Error('right-click did not end the wall chain, then leave the tool: ' + JSON.stringify(r));
+  if (r.roomAdded !== 1 || r.polyTool !== 'poly') throw new Error('right-click did not finish the polygon: ' + JSON.stringify(r));
+  if (!r.inside || !r.scrolls) throw new Error('a long right-click menu left the window or does not scroll: ' + JSON.stringify(r));
+  return 'selects under cursor, keeps multi-selection, finishes wall / polygon, long menu scrolls inside the window';
+});
+
 check('sloped surfaces: height points added by click / on corners tilt a slab and a room in 2D and 3D, furniture sits on them, undo', async page => {
   const info = await page.evaluate(`(async () => {
     loadProject(newProject());
