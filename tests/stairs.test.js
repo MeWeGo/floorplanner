@@ -180,7 +180,6 @@ test('(7) wiring in app.js: furnBody, furn3D, renderProps, stairfit', () => {
   assert.match(rp, /['"]stepN['"]/, 'renderProps must include stepN');
   assert.match(rp, /['"]stairType['"]/, 'renderProps must include stairType');
   assert.match(rp, /['"]railing['"]/, 'renderProps must include railing');
-  assert.match(rp, /data-act="stairfit"/, 'renderProps must include stairfit button');
-
-  assert.match(src, /if\s*\(a === 'stairfit'\)[\s\S]*?o\.h\s*=\s*((P\.wallH|curFloorH\(\))\s*\+\s*20|curFloorPitch\(\)|stairFitH\(o, curFloorPitch\(\)\))/, 'stairfit handler must set o.h to the storey height minus the start level (#137)');
+  assert.match(rp, /kindActionsFor/, 'renderProps must render kind actions from shared registry');
+  assert.match(src, /id:\s*'stairfit'[\s\S]{0,400}o\.h\s*=\s*stairFitH\(o, curFloorPitch\(\)\)/, 'stairfit handler must set o.h to the storey height minus the start level (#137)');
 });

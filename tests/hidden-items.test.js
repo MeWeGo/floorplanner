@@ -312,10 +312,12 @@ test('(4) normalizeProject cleans o.hidden and UI wiring + MCP update_object rou
   assert.strictEqual(p.floors[0].walls[0].hidden, true);
   assert.strictEqual('hidden' in p.floors[0].walls[1], false);
 
-  assert.match(fnSrcOf(src, 'renderProps'), /data-act="hide"[\s\S]*hiddenPanelHtml\(true\)/);
+  assert.match(fnSrcOf(src, 'renderProps'), /editActionsFor[\s\S]*hiddenPanelHtml\(true\)/);
   assert.match(fnSrcOf(src, 'projectPanel'), /hiddenPanelHtml\(false\)/);
-  assert.match(fnSrcOf(src, 'openCtxMenu'), /data-cmed="hide"/);
-  assert.match(fnSrcOf(src, 'cmdList'), /'hide'[\s\S]*'unhideall'/);
+  assert.match(fnSrcOf(src, 'openCtxMenu'), /editActionsFor[\s\S]*canvasActionsFor|canvasActionsFor[\s\S]*editActionsFor/);
+  assert.match(src, /id:\s*'hide'[\s\S]{0,120}cmed:\s*'hide'[\s\S]{0,320}cmd:/);
+  assert.match(src, /id:\s*'unhideall'[\s\S]{0,220}cmd:/);
+  assert.match(fnSrcOf(src, 'cmdList'), /OBJ_ACTIONS\.filter\(a => a\.cmd\)/);
 
   const c = mcpClient();
   try {

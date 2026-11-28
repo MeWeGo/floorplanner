@@ -831,6 +831,175 @@ check('right-click: selects the object under the cursor first, finishes a drawin
   return 'selects under cursor, keeps multi-selection, finishes wall / polygon, long menu scrolls inside the window';
 });
 
+check('right-click kind actions (#217): shared actions with panel, collapsible submenu, undoable execution', async page => {
+  const r = await page.evaluate(`(() => {
+    loadProject(newProject());
+    const f = F();
+    const w = mkWall({ x: 0, y: 0 }, { x: 400, y: 0 }); f.walls.push(w);
+    const d = mkOp(OPDEF.door, w, 200); f.ops.push(d);
+    const fn = mkFurn(BYID.armchair, 150, 200); f.furn.push(fn);
+    const st = mkFurn(BYID.stairs, 350, 250); f.furn.push(st);
+    const rf = mkFurn(BYID.roof, 650, 250); f.furn.push(rf);
+    const rmp = mkFurn(BYID.ramp, 150, 500); rmp.h = 60; rmp.d = 300; f.furn.push(rmp);
+    const rm = mkRoom([{ x: 0, y: 350 }, { x: 300, y: 350 }, { x: 300, y: 600 }, { x: 0, y: 600 }], 'Oda'); f.rooms.push(rm);
+    const sc = { id: uid(), name: 'A', a: { x: 0, y: 700 }, b: { x: 300, y: 700 }, dir: 1 }; (f.sections = f.sections || []).push(sc);
+    const ax = { id: uid(), name: '1', a: { x: 500, y: 0 }, b: { x: 500, y: 400 } }; (f.axes = f.axes || []).push(ax);
+    commit(); setTool('select'); view.z = 0.5; view.x = 100; view.y = 50; render();
+
+    const kindActs = id => {
+      sel = [id]; refresh();
+      const pActs = [...document.querySelectorAll('#props .acts-pin > .row:first-of-type [data-act]')].map(b => b.dataset.act);
+      openCtxMenu({ clientX: 300, clientY: 300 });
+      const m = document.getElementById('ctxMenu');
+      const mTopActs = [...m.querySelectorAll(':scope > button[data-act]:not([data-cmed])')].map(b => b.dataset.act);
+      const hasSub = !!m.querySelector('.cm-sub');
+      const subHidden = !!m.querySelector('.cm-sub-menu') && getComputedStyle(m.querySelector('.cm-sub-menu')).display === 'none';
+      const subBtn = m.querySelector('.cm-sub-btn'); if (subBtn) subBtn.click();
+      const subShown = !subBtn || getComputedStyle(m.querySelector('.cm-sub-menu')).display !== 'none';
+      closeCtxMenu();
+      return { pActs, mTopActs, hasSub, subHidden, subShown };
+    };
+
+    const kinds = {
+      wall: kindActs(w.id),
+      op: kindActs(d.id),
+      furn: kindActs(fn.id),
+      stairs: kindActs(st.id),
+      roof: kindActs(rf.id),
+      ramp: kindActs(rmp.id),
+      room: kindActs(rm.id),
+      section: kindActs(sc.id),
+      axis: kindActs(ax.id),
+    };
+
+    // Grouped selection surfaces group / layout actions in #ctxMenu
+    sel = [w.id, fn.id]; groupSel();
+    openCtxMenu({ clientX: 300, clientY: 300 });
+    const grpActs = {
+      ungroup: !!document.querySelector('#ctxMenu [data-act="ungroup"]'),
+      grpEdit: !!document.querySelector('#ctxMenu [data-act="grpEdit"]'),
+    };
+    closeCtxMenu();
+
+    // Execute a kind-specific action from #ctxMenu and verify state + undo
+    sel = [fn.id]; refresh();
+    openCtxMenu({ clientX: 300, clientY: 300 });
+    const rotBtn = document.querySelector('#ctxMenu [data-act="rot90"]');
+    if (rotBtn) rotBtn.click();
+    const rotAfter = F().furn.find(x => x.id === fn.id).rot;
+    undo();
+    const rotUndone = F().furn.find(x => x.id === fn.id).rot;
+    sel = []; refresh();
+    return { kinds, grpActs, rotAfter, rotUndone };
+  })()`);
+  for (const [k, v] of Object.entries(r.kinds)) {
+    if (!v.mTopActs.length) throw new Error(k + ' had no kind-specific actions in #ctxMenu');
+    if (v.pActs.join(',') !== v.mTopActs.join(',')) throw new Error(k + ' panel vs menu mismatch: ' + JSON.stringify(v));
+    if (!v.subShown) throw new Error(k + ' submenu did not expand on click');
+  }
+  if (!r.grpActs.ungroup || !r.grpActs.grpEdit) throw new Error('grouped selection actions missing in ctxMenu: ' + JSON.stringify(r.grpActs));
+  if (r.rotAfter !== 90 || r.rotUndone !== 0) throw new Error('rot90 from ctxMenu did not rotate & undo cleanly: ' + JSON.stringify(r));
+  return 'all 9 kinds + group share exact data-act ids, submenu collapses/expands, action commits & undoes';
+});
+
+check('right-click empty space (#218): paste at cursor, select all, fit, show hidden + 3D short click vs drag', async page => {
+  const r = await page.evaluate(`(async () => {
+    loadProject(newProject());
+    const f = F(), a = mkFurn(BYID.armchair, 100, 100); f.furn.push(a);
+    const hid = mkFurn(BYID.armchair, 300, 100); hid.hidden = true; f.furn.push(hid);
+    commit(); view.z = 0.5; view.x = 100; view.y = 50; setTool('select'); sel = []; ui.clip = []; refresh();
+    const rc = cv.getBoundingClientRect();
+    const rclick = (x, y) => { const p = w2s({ x, y }); cv.dispatchEvent(new MouseEvent('contextmenu', { clientX: rc.left + p.x, clientY: rc.top + p.y, bubbles: true, cancelable: true, button: 2 })); };
+
+    // 1. Empty space with empty clipboard + 1 hidden item
+    rclick(600, 400);
+    const m1 = document.getElementById('ctxMenu');
+    const emptyOpts = m1 ? [...m1.querySelectorAll('button[data-act]')].map(b => b.dataset.act + ':' + (b.disabled ? '0' : '1')) : [];
+    const unhideBtn = m1 && m1.querySelector('[data-act="unhideall"]'); if (unhideBtn) unhideBtn.click();
+    const unhid = !hid.hidden;
+
+    // 2. Empty space Select all + Fit
+    sel = []; refresh(); rclick(600, 400);
+    const selAllBtn = document.querySelector('#ctxMenu [data-act="selall"]'); if (selAllBtn) selAllBtn.click();
+    const selAllCount = sel.length;
+    sel = []; refresh(); rclick(600, 400);
+    const fitBtn = document.querySelector('#ctxMenu [data-act="fit"]'); if (fitBtn) fitBtn.click();
+    const fitClosed = !document.getElementById('ctxMenu');
+
+    // 3. Copy item -> right-click empty space at (500, 350) -> Paste here lands at (500, 350), undo removes
+    sel = [a.id]; refresh(); copySel(); sel = []; refresh();
+    const h0 = hi;
+    rclick(500, 350);
+    const pasteBtn = document.querySelector('#ctxMenu [data-act="paste"]');
+    const pasteEnabled = !!(pasteBtn && !pasteBtn.disabled);
+    if (pasteBtn) pasteBtn.click();
+    const pasted = F().furn[F().furn.length - 1];
+    const pastedPos = pasted ? { x: Math.round(pasted.x), y: Math.round(pasted.y) } : null;
+    const oneCommit = hi === h0 + 1;
+    undo();
+    const undoneCount = F().furn.length;
+
+    // 4. 3D short right-click vs right-drag + walk/placing exclusions
+    document.getElementById('b3d').click();
+    let d3d = { skipped: true };
+    if (ui.view3d) {
+      set3DCam('fit'); await new Promise(res => setTimeout(res, 150));
+      const cnv = T3.r.domElement, rect = cnv.getBoundingClientRect();
+      const fg = T3.scene.children.find(c => c.userData && c.userData.furnId === a.id);
+      const proj = new THREE.Box3().setFromObject(fg).getCenter(new THREE.Vector3()).project(T3.cam);
+      const sx = rect.left + (proj.x + 1) / 2 * rect.width, sy = rect.top + (1 - proj.y) / 2 * rect.height;
+      const ev3 = (el, t, x, y) => el.dispatchEvent(new PointerEvent(t, { clientX: x, clientY: y, bubbles: true, button: 2, pointerId: 2 }));
+
+      // Right-drag > 5px must NOT open ctxMenu
+      sel = []; refresh();
+      ev3(cnv, 'pointerdown', sx, sy);
+      ev3(window, 'pointermove', sx + 25, sy + 5);
+      ev3(cnv, 'pointerup', sx + 25, sy + 5);
+      const dragOpened = !!document.getElementById('ctxMenu');
+
+      // Short right-click selects 3D object & opens ctxMenu inside viewport
+      ev3(cnv, 'pointerdown', sx, sy);
+      ev3(cnv, 'pointerup', sx + 1, sy + 1);
+      const cm3 = document.getElementById('ctxMenu'), mr3 = cm3 && cm3.getBoundingClientRect();
+      const shortSel = sel.join(',');
+      const inside3d = !!mr3 && mr3.top >= 0 && mr3.bottom <= innerHeight && mr3.left >= 0 && mr3.right <= innerWidth;
+      const hasKind3d = !!(cm3 && cm3.querySelector('[data-act="rot90"]'));
+      if (cm3) cm3.querySelector('[data-act="rot90"]').click();
+      const rot3d = F().furn.find(x => x.id === a.id).rot;
+
+      // Placing mode excludes 3D right-click menu
+      startPlace('furn', BYID.armchair);
+      ev3(cnv, 'pointerdown', sx, sy); ev3(cnv, 'pointerup', sx, sy);
+      const placeOpened = !!document.getElementById('ctxMenu');
+      setTool('select');
+
+      // Walk mode excludes 3D right-click menu
+      T3.walk = { fi: 0, x: 100, y: 100, z: 160, yaw: 0, pitch: 0 };
+      ev3(cnv, 'pointerdown', sx, sy); ev3(cnv, 'pointerup', sx, sy);
+      const walkOpened = !!document.getElementById('ctxMenu');
+      T3.walk = null;
+
+      d3d = { skipped: false, dragOpened, shortSel, aId: a.id, inside3d, hasKind3d, rot3d, placeOpened, walkOpened };
+      show3D(false);
+    }
+    sel = []; refresh();
+    return { emptyOpts, unhid, selAllCount, fitClosed, pasteEnabled, pastedPos, oneCommit, undoneCount, d3d };
+  })()`);
+  if (r.emptyOpts.join(',') !== 'paste:0,selall:1,fit:1,unhideall:1') throw new Error('empty-space options mismatch: ' + JSON.stringify(r.emptyOpts));
+  if (!r.unhid || r.selAllCount !== 2 || !r.fitClosed) throw new Error('empty-space actions failed: ' + JSON.stringify(r));
+  if (!r.pasteEnabled || !r.pastedPos || r.pastedPos.x !== 500 || r.pastedPos.y !== 350 || !r.oneCommit || r.undoneCount !== 2) {
+    throw new Error('paste-at-cursor failed: ' + JSON.stringify(r));
+  }
+  if (!r.d3d.skipped) {
+    if (r.d3d.dragOpened) throw new Error('3D right-drag opened context menu');
+    if (r.d3d.shortSel !== r.d3d.aId || !r.d3d.inside3d || !r.d3d.hasKind3d || r.d3d.rot3d !== 90) {
+      throw new Error('3D short right-click failed: ' + JSON.stringify(r.d3d));
+    }
+    if (r.d3d.placeOpened || r.d3d.walkOpened) throw new Error('3D walk/place opened context menu: ' + JSON.stringify(r.d3d));
+  }
+  return '2D empty-space menu, paste-at-cursor, 3D short right-click vs drag verified';
+});
+
 check('sloped surfaces: height points added by click / on corners tilt a slab and a room in 2D and 3D, furniture sits on them, undo', async page => {
   const info = await page.evaluate(`(async () => {
     loadProject(newProject());

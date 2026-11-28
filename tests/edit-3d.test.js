@@ -134,3 +134,40 @@ test('geometric opDragHit calculation: returns distance t along wall from a', ()
   assert.ok(hit2, 'hit2 should not be null');
   assert.strictEqual(Math.round(hit2.t), 250);
 });
+
+test('(i) 3D short right-click threshold and walk/placing/fp3d mode exclusions (#218)', () => {
+  const line = src.slice(src.indexOf('const RCLICK_3D_MAX_DIST'), src.indexOf('\n', src.indexOf('const RCLICK_3D_MAX_DIST')));
+  const api = new Function(`
+    ${line}
+    ${fnSrc('can3DRightClick')}
+    ${fnSrc('track3DRightMove')}
+    ${fnSrc('is3DShortRightClick')}
+    return { RCLICK_3D_MAX_DIST, can3DRightClick, track3DRightMove, is3DShortRightClick };
+  `)();
+
+  assert.strictEqual(api.can3DRightClick({ view3d: true, walk: false, walkPick: false, place3d: false, fp3d: false }), true);
+  assert.strictEqual(api.can3DRightClick({ view3d: false, walk: false, walkPick: false, place3d: false, fp3d: false }), false);
+  assert.strictEqual(api.can3DRightClick({ view3d: true, walk: true, walkPick: false, place3d: false, fp3d: false }), false);
+  assert.strictEqual(api.can3DRightClick({ view3d: true, walk: false, walkPick: true, place3d: false, fp3d: false }), false);
+  assert.strictEqual(api.can3DRightClick({ view3d: true, walk: false, walkPick: false, place3d: true, fp3d: false }), false);
+  assert.strictEqual(api.can3DRightClick({ view3d: true, walk: false, walkPick: false, place3d: false, fp3d: true }), false);
+
+  // Short click within threshold succeeds
+  const d1 = { x: 200, y: 200, dragged: false };
+  api.track3DRightMove(d1, { x: 202, y: 202 });
+  assert.strictEqual(api.is3DShortRightClick(d1, { x: 202, y: 202 }), true);
+
+  // Dragging beyond threshold marks dragged even if pointer returns near origin
+  const d2 = { x: 200, y: 200, dragged: false };
+  api.track3DRightMove(d2, { x: 220, y: 200 });
+  api.track3DRightMove(d2, { x: 200, y: 200 });
+  assert.strictEqual(api.is3DShortRightClick(d2, { x: 200, y: 200 }), false);
+
+  // Direct pointerup far away fails even without move event
+  const d3 = { x: 200, y: 200, dragged: false };
+  assert.strictEqual(api.is3DShortRightClick(d3, { x: 215, y: 200 }), false);
+
+  const init = fnSrc('init3D');
+  assert.match(init, /addEventListener\('contextmenu',\s*e\s*=>\s*e\.preventDefault\(\)\)/);
+  assert.match(init, /if\s*\(e\.button === 2\)[\s\S]{0,650}openCtxMenu\(e,\s*\{\s*in3d:\s*true/);
+});
