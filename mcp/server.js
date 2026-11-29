@@ -3289,6 +3289,12 @@ function mkOp(f, a) {
   if ((wall.wt === 'railing' || wall.wt === 'fence') && o.type !== 'window') { // çit / korkuluk: bahçe kapısı, çitin boyunda, yerden
     if (a.h === undefined || a.h === null) o.h = wall.h;
     if (a.sill === undefined || a.sill === null) o.sill = 0;
+    if (o.type === 'slide' && !a.flip) { // sürgülü bahçe kapısı boş çit olan yana kayar (app.js gateSlideFlip ile aynı kural)
+      const s = o.d - o.w / 2, e = o.d + o.w / 2, ops = f.ops.filter(x => x.wall === wall.id).sort((p, q) => p.d - q.d);
+      let lo = 0, hi = L;
+      for (const x of ops) { const xs = x.d - x.w / 2, xe = x.d + x.w / 2; if (xe <= s + 0.5) lo = Math.max(lo, xe); if (xs >= e - 0.5) hi = Math.min(hi, xs); }
+      o.flip = hi - e > s - lo + 1 ? 1 : 0;
+    }
   }
   if (DOOR_MATS.includes(a.material)) o.mat = a.material;
   if (a.glass === 'frosted' || a.glass === 'clear') o.glass = a.glass;

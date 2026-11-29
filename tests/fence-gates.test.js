@@ -249,3 +249,196 @@ test('(7) MCP over stdio: add_wall (fence) + add_opening (gate) sets type door, 
   assert.strictEqual(op.h, wall.h);
   assert.strictEqual(op.sill, 0);
 });
+
+const { markerBlock, makeRng } = require('./helpers/repo');
+
+const G = new Function(`
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const wallArc = () => null;
+  ${constLineOf(src, 'wallLen')}
+  ${constLineOf(src, 'LOW_WALL')}
+  ${constLineOf(src, 'RAIL_STYLES')}
+  ${fnSrcOf(src, 'railStyle')}
+  ${constLineOf(src, 'FENCE_STYLES')}
+  ${blockOf(src, 'const FENCE_SPEC =')}
+  ${fnSrcOf(src, 'fenceStyle')}
+  ${constLineOf(src, 'fencePs')}
+  ${fnSrcOf(src, 'lowWallSolid')}
+  ${fnSrcOf(src, 'arcPiecePos')}
+  ${fnSrcOf(src, 'lowWallPosts')}
+  ${fnSrcOf(src, 'gateInset')}
+  ${fnSrcOf(src, 'gateSlideFlip')}
+  ${fnSrcOf(src, 'gateLeaves')}
+  ${fnSrcOf(src, 'gatePlanQuads')}
+  return { gateInset, gateSlideFlip, gateLeaves, gatePlanQuads };
+`)();
+
+const DXF = new Function(
+  markerBlock(src, 'DXF-EXPORT') + '\nreturn { dxfFromPlan };'
+)();
+
+const IFC = new Function(
+  markerBlock(src, 'IFC-EXPORT') + '\n' + markerBlock(src, 'IFC-IMPORT') +
+  '\nreturn { ifcFromExchange, ifcToProject };'
+)();
+
+const REVIT_FT = new Function(
+  constLineOf(src, 'REVIT_FT') + '\nreturn REVIT_FT;'
+)();
+
+function dxfEntities(text) {
+  const l = text.split(/\r?\n/), pairs = [];
+  for (let i = 0; i + 1 < l.length; i += 2) pairs.push([+l[i].trim(), l[i + 1]]);
+  const out = [];
+  let i = pairs.findIndex((q, k) => q[0] === 2 && q[1] === 'ENTITIES' && pairs[k - 1][1] === 'SECTION');
+  let cur = null;
+  for (i++; i < pairs.length; i++) {
+    const [c, val] = pairs[i];
+    if (c === 0) { if (val === 'ENDSEC') break; cur = { type: val, codes: new Map() }; out.push(cur); continue; }
+    if (!cur.codes.has(c)) cur.codes.set(c, []);
+    cur.codes.get(c).push(val);
+  }
+  return out;
+}
+const dxfVal = (e, c, i = 0) => (e.codes.get(c) || [])[i];
+
+test('(8) gateSlideFlip chooses the longer clear fence run and defaults to 0 on ties', () => {
+  assert.strictEqual(G.gateSlideFlip(900, 300, 400, []), 1);
+  assert.strictEqual(G.gateSlideFlip(900, 600, 400, []), 0);
+  assert.strictEqual(G.gateSlideFlip(900, 450, 300, [{ d: 750, w: 200 }]), 0);
+  assert.strictEqual(G.gateSlideFlip(900, 450, 300, []), 0);
+});
+
+test('(9) gateLeaves computes closed, double, open hinged 4 cm edge, and shifted slide leaves', () => {
+  const w = { id: 'w1', a: { x: 0, y: 0 }, b: { x: 600, y: 0 }, wt: 'fence', fs: 'picket', t: 8, h: 110 };
+  const L = 600;
+  const base = { id: 'o1', wall: 'w1', d: 300, w: 120, h: 110, sill: 0, type: 'door', flip: 0, side: 1, open: 0 };
+  const ops = [base];
+  const ins = G.gateInset(w, L, ops);
+  const s = base.d - base.w / 2 + ins;
+  const e = base.d + base.w / 2 - ins;
+  const sp = e - s;
+
+  assert.deepStrictEqual(G.gateLeaves(w, L, ops, base), [{ a: s, b: e }]);
+  assert.deepStrictEqual(G.gateLeaves(w, L, ops, { ...base, type: 'double' }), [
+    { a: s, b: s + sp / 2 },
+    { a: s + sp / 2, b: e },
+  ]);
+  assert.deepStrictEqual(G.gateLeaves(w, L, ops, { ...base, open: 1, flip: 0 }), [
+    { a: s, b: s + 4, edge: true },
+  ]);
+  assert.deepStrictEqual(G.gateLeaves(w, L, ops, { ...base, open: 1, flip: 1 }), [
+    { a: e - 4, b: e, edge: true },
+  ]);
+  assert.deepStrictEqual(G.gateLeaves(w, L, ops, { ...base, type: 'slide', open: 1, flip: 0 }), [
+    { a: s - sp, b: e - sp, side: true },
+  ]);
+  assert.deepStrictEqual(G.gateLeaves(w, L, ops, { ...base, type: 'slide', open: 1, flip: 1 }), [
+    { a: s + sp, b: e + sp, side: true },
+  ]);
+});
+
+test('(10) gatePlanQuads produces 4 cm centreline quad when closed and normal-aligned quad when open', () => {
+  const w = { id: 'w1', a: { x: 0, y: 0 }, b: { x: 600, y: 0 }, wt: 'fence', fs: 'picket', t: 8, h: 110 };
+  const L = 600;
+  const base = { id: 'o1', wall: 'w1', d: 300, w: 120, h: 110, sill: 0, type: 'door', flip: 0, side: 1, open: 0 };
+  const ops = [base];
+  const ins = G.gateInset(w, L, ops);
+  const s = base.d - base.w / 2 + ins;
+  const e = base.d + base.w / 2 - ins;
+  const sp = e - s;
+
+  const closed = G.gatePlanQuads(w, L, ops, base);
+  assert.strictEqual(closed.length, 1);
+  assert.strictEqual(closed[0].length, 4);
+  const cxs = closed[0].map(p => p.x), cys = closed[0].map(p => p.y);
+  assert.strictEqual(Math.min(...cxs), s);
+  assert.strictEqual(Math.max(...cxs), e);
+  assert.strictEqual(Math.min(...cys), -2);
+  assert.strictEqual(Math.max(...cys), 2);
+
+  const openPos = G.gatePlanQuads(w, L, ops, { ...base, open: 1, side: 1 });
+  assert.strictEqual(openPos.length, 1);
+  const opxs = openPos[0].map(p => p.x), opys = openPos[0].map(p => p.y);
+  assert.strictEqual(Math.min(...opxs), s);
+  assert.strictEqual(Math.max(...opxs), s + 4);
+  assert.strictEqual(Math.min(...opys), 0);
+  assert.strictEqual(Math.max(...opys), sp);
+
+  const openNeg = G.gatePlanQuads(w, L, ops, { ...base, open: 1, side: -1 });
+  assert.strictEqual(openNeg.length, 1);
+  const onxs = openNeg[0].map(p => p.x), onys = openNeg[0].map(p => p.y);
+  assert.strictEqual(Math.min(...onxs), s);
+  assert.strictEqual(Math.max(...onxs), s + 4);
+  assert.strictEqual(Math.min(...onys), -sp);
+  assert.strictEqual(Math.max(...onys), 0);
+});
+
+test('(11) DXF: fence splits into runs on A-RAIL, gate draws swing on A-DOOR, arch emits nothing on A-DOOR, slide gate writes one closed LWPOLYLINE', () => {
+  const fence = { id: 'w1', a: { x: 0, y: 0 }, b: { x: 600, y: 0 }, t: 8, h: 110, wt: 'fence' };
+  const f1 = {
+    id: 'f1', name: 'F1',
+    walls: [fence],
+    ops: [
+      { id: 'g1', wall: 'w1', d: 300, w: 100, h: 110, sill: 0, type: 'door', flip: 0, side: 1 },
+      { id: 'a1', wall: 'w1', d: 500, w: 60, h: 110, sill: 0, type: 'arch', flip: 0, side: 1 },
+    ],
+  };
+  const es1 = dxfEntities(DXF.dxfFromPlan({ name: 'T' }, [f1]).text);
+  const on1 = (t, ly) => es1.filter(e => e.type === t && dxfVal(e, 8) === ly);
+
+  const rails = on1('LWPOLYLINE', 'A-RAIL');
+  assert.strictEqual(rails.length, 3, 'fence split by gate and arch into 3 runs');
+  for (const r of rails) assert.strictEqual(dxfVal(r, 70), '1', 'each fence run is closed');
+  assert.strictEqual(on1('ARC', 'A-DOOR').length, 1, 'gate emits swing arc on A-DOOR');
+  assert.strictEqual(on1('LINE', 'A-DOOR').length, 1, 'only gate leaf line on A-DOOR, nothing for arch');
+  assert.strictEqual(on1('LWPOLYLINE', 'A-DOOR').length, 0);
+
+  const f2 = {
+    id: 'f2', name: 'F2',
+    walls: [fence],
+    ops: [
+      { id: 's1', wall: 'w1', d: 300, w: 200, h: 110, sill: 0, type: 'slide', flip: 0, side: 1, open: 0 },
+    ],
+  };
+  const es2 = dxfEntities(DXF.dxfFromPlan({ name: 'T' }, [f2]).text);
+  const slidePolys = es2.filter(e => e.type === 'LWPOLYLINE' && dxfVal(e, 8) === 'A-DOOR');
+  assert.strictEqual(slidePolys.length, 1, 'sliding gate on fence writes one LWPOLYLINE on A-DOOR');
+  assert.strictEqual(dxfVal(slidePolys[0], 70), '1', 'sliding gate LWPOLYLINE is closed');
+});
+
+test('(12) IFC: gate writes .GATE. while normal door writes .DOOR., and ifcToProject imports railing wall with door-type opening', () => {
+  const ft = cm => cm / REVIT_FT;
+  const pt = (x, y) => [ft(x), ft(-y)];
+  const exchange = {
+    format: 'floorplanner-revit', v: 1, units: 'ft', name: 'Gate Test',
+    levels: [{ id: 'L0', name: 'Ground', elev: 0, height: 8.858 }],
+    walls: [
+      { id: 'wr', level: 'L0', a: pt(0, 0), b: pt(300, 0), t: ft(6), h: ft(100), base: 0, kind: 'railing' },
+      { id: 'ws', level: 'L0', a: pt(0, 300), b: pt(400, 300), t: ft(20), h: ft(270), base: 0, kind: 'solid' },
+    ],
+    openings: [
+      { id: 'g1', wall: 'wr', level: 'L0', kind: 'door', gate: true, at: pt(150, 0), w: ft(100), h: ft(100), sill: 0, hinge: [-1, 0], swing: [0, -1] },
+      { id: 'd1', wall: 'ws', level: 'L0', kind: 'door', at: pt(200, 300), w: ft(90), h: ft(210), sill: 0, hinge: [-1, 0], swing: [0, -1] },
+    ],
+    floors: [],
+    rooms: [],
+    items: [],
+  };
+
+  const text = IFC.ifcFromExchange(exchange, { random: makeRng(42), date: '2026-01-15T10:30:00.000Z' });
+  const ifcDoors = text.split('\n').filter(l => /=IFCDOOR\(/.test(l));
+  assert.strictEqual(ifcDoors.length, 2);
+  const gateLine = ifcDoors.find(l => l.includes("'Gate'"));
+  const doorLine = ifcDoors.find(l => l.includes("'Door'"));
+  assert.ok(gateLine && gateLine.includes('.GATE.'), 'gate writes IFCDOOR with .GATE.');
+  assert.ok(doorLine && doorLine.includes('.DOOR.') && !doorLine.includes('.GATE.'), 'normal door writes .DOOR.');
+
+  const { project } = IFC.ifcToProject(text, { align: false });
+  const f0 = project.floors[0];
+  const rail = f0.walls.find(w => w.wt === 'railing');
+  assert.ok(rail, 'imported railing wall must exist');
+  const railOps = f0.ops.filter(o => o.wall === rail.id);
+  assert.strictEqual(railOps.length, 1, 'imported railing wall holds the gate opening');
+  assert.strictEqual(railOps[0].type, 'door');
+});

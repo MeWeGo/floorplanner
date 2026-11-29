@@ -3293,6 +3293,9 @@ check('garden gates: swing, double and sliding gates on fences and railings open
     const ty = document.querySelector('#props [data-p="type"]');
     out.panel = { types: ty ? [...ty.options].map(x => x.value).join(',') : '', mat: !!document.querySelector('#props [data-p="mat"]'), frame: !!document.querySelector('#props [data-p="frameCol"]'), sill: !!document.querySelector('#props [data-p="sill"]'), col: !!document.querySelector('#props [data-p="color"]') };
     sel = []; refresh();
+    const ep = archPrims(elevationSpec('south')).prims; out.elev = { gates: ep.filter(p => p.gate).length, picketRuns: ep.filter(p => p.rail && p.id === wP.id).length, edge: ep.filter(p => p.gate && p.edge).length };
+    const rx = revitExport(P); out.rv = { gates: rx.openings.filter(o => o.gate && o.faces.length).length, runs: (rx.walls.find(w => w.id === wP.id) || {}).runs };
+    out.rvRuns = out.rv.runs ? out.rv.runs.length : 0; delete out.rv.runs;
     document.getElementById('b3d').click();
     if (!(ui.view3d && T3 && T3.scene)) return out;
     const grp = id => { let g = null; T3.scene.traverse(o => { if (o.userData && o.userData.opId === id) g = o; }); return g; };
@@ -3309,12 +3312,14 @@ check('garden gates: swing, double and sliding gates on fences and railings open
   const want = ['door:110:0', 'double:170:0', 'slide:150:0', 'door:100:0', 'arch:110:0', 'door:150:0'];
   if (JSON.stringify(r.types) !== JSON.stringify(want)) throw new Error('gates did not take the fence height / type: ' + JSON.stringify(r.types));
   if (r.slide2d < 1 || r.bad2d) throw new Error('sliding gate 2D symbol missing or broken: ' + JSON.stringify(r));
+  if (r.elev.gates !== 6 || r.elev.picketRuns !== 3) throw new Error('elevation should show 6 gate leaves and the picket fence in 3 runs around its gate and gap: ' + JSON.stringify(r.elev));
+  if (r.rv.gates !== 5 || r.rvRuns !== 3) throw new Error('Revit exchange should carry 5 gates with faces and the picket fence as 3 runs: ' + JSON.stringify(r));
   if (r.panel.types !== 'door,double,slide,arch' || r.panel.mat || r.panel.frame || r.panel.sill || !r.panel.col) throw new Error('gate panel is not the simple gate panel: ' + JSON.stringify(r.panel));
   if (!r.mesh) return '2D and panel ok; 3D skipped: WebGL/Three.js unavailable';
   if (!(r.mesh[0] > 4 && r.mesh[1] > 8 && r.mesh[2] > 4 && r.mesh[3] > 4) || r.mesh[4] !== 0) throw new Error('3D gate leaves missing (arch must stay empty): ' + JSON.stringify(r.mesh));
   if (r.closed.rot !== 0 || r.passClosed) throw new Error('a closed gate should be shut and block walking: ' + JSON.stringify(r));
   if (Math.abs(Math.abs(r.open.rot) - 1.571) > 0.01 || r.open.flag !== 90 || !r.open.pass) throw new Error('clicking the gate did not swing it open: ' + JSON.stringify(r.open));
-  if (!(r.open.x < r.closed.x - 100)) throw new Error('the sliding gate did not slide open toward the a end: ' + JSON.stringify(r));
+  if (!(r.open.x > r.closed.x + 100)) throw new Error('the sliding gate (100 cm of fence toward a, 400 toward b) did not slide toward the longer free fence: ' + JSON.stringify(r));
   await page.evaluate(`show3D(false)`);
   return '4 gates + 1 gap: fence height, gate panel, 3D leaves ' + JSON.stringify(r.mesh) + ', swing / slide open, walk passes once open';
 });

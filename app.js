@@ -616,6 +616,33 @@ function gateInset(w, L, ops) {
   const t = Math.max(2, +w.t || LOW_WALL[w.wt].t);
   return (w.wt === 'fence' ? (fenceStyle(w) === 'picket' ? Math.max(8, t) : fencePs(w)) : Math.max(4, Math.min(t, 6))) / 2 + 1;
 }
+// sürgülü bahçe kapısı hangi yana kaysın: kapının iki yanındaki boş çit uzun olan yana (diğer açıklıklar ve duvar ucu sınır);
+// eşitse a ucuna (flip 0). ops = aynı duvardaki diğer açıklıklar. Elle ↔ Yön her zaman üstündür (yalnız yerleştirirken / türe geçerken seçilir)
+function gateSlideFlip(L, d, w, ops) {
+  const s = d - w / 2, e = d + w / 2, runs = lowWallSolid(L, ops);
+  const room = x => { const r = runs.find(r => r[0] <= x + 0.5 && r[1] >= x - 0.5); return r ? r : null; };
+  const ra = room(s), rb = room(e), A = ra ? s - ra[0] : 0, B = rb ? rb[1] - e : 0;
+  return B > A + 1 ? 1 : 0;
+}
+// kesit / görünüş için kapı kanatları, duvar boyunca cm: kapalı = boşluğu dolduran kanat(lar), açık kanat = menteşede ince kenar
+// (bakana dik döner), açık sürgü = kaydığı yer; side = kanadın duvardan hangi yana çıktığı (sürgü çitin yanında)
+function gateLeaves(w, L, ops, o) {
+  const ins = gateInset(w, L, ops), s = Math.max(0, o.d - o.w / 2) + ins, e = Math.min(L, o.d + o.w / 2) - ins, sp = e - s;
+  if (sp < 10) return [];
+  if (o.type === 'slide') { const k = o.open ? (o.flip ? 1 : -1) * sp : 0; return [{ a: s + k, b: e + k, side: true }]; }
+  if (!o.open) return o.type === 'double' ? [{ a: s, b: s + sp / 2 }, { a: s + sp / 2, b: e }] : [{ a: s, b: e }];
+  return (o.type === 'double' ? [s, e] : [o.flip ? e : s]).map(h => h === e ? { a: h - 4, b: h, edge: true } : { a: h, b: h + 4, edge: true });
+}
+// kapı kanatlarının plandaki dörtgenleri (şu anki hâli: kapalı / açık), cm: Revit dışa aktarımı DirectShape olarak kurar
+function gatePlanQuads(w, L, ops, o) {
+  const ins = gateInset(w, L, ops), s = Math.max(0, o.d - o.w / 2) + ins, e = Math.min(L, o.d + o.w / 2) - ins, sp = e - s;
+  if (sp < 10) return [];
+  const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, sd = o.side || 1;
+  const along = (a, b, k0, k1) => [[a, k0], [b, k0], [b, k1], [a, k1]].map(([d, k]) => ({ x: w.a.x + ux * d - uy * k, y: w.a.y + uy * d + ux * k }));
+  if (o.type === 'slide') { const sh = o.open ? (o.flip ? 1 : -1) * sp : 0, z = sd * (Math.max(2, +w.t || 8) / 2 + 3); return [along(s + sh, e + sh, z - 2, z + 2)]; }
+  const lw = o.type === 'double' ? sp / 2 - 0.5 : sp;
+  return (o.type === 'double' ? [[s, 1], [e, -1]] : [[o.flip ? e : s, o.flip ? -1 : 1]]).map(([h, g]) => o.open ? along(h, h + g * 4, 0, sd * lw) : along(h, h + g * lw, -2, 2));
+}
 const fencePs = w => { const sp = FENCE_SPEC[fenceStyle(w)]; return Math.max(sp.pmin || 5, (+w.t || 8) * (sp.ps || 1)); }; // 2B / 3B ayak kalınlığı
 function isSolidWall(w) { return !w.wt || w.wt === 'solid'; }
 // cam cephe bölme sayısı: mulN (ara dikme adedi) varsa o + 1, yoksa uzunluk / modül (#71)
@@ -6301,7 +6328,13 @@ function dxfFromPlan(proj, floors, opts = {}) {
       const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y); if (L < 0.5) continue;
       const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux, t = Math.max(1, +w.t || 20), ht = t / 2;
       const at = (s, o) => TT(w.a.x + ux * s + nx * o, w.a.y + uy * s + ny * o);
-      if (low(w)) { msW.pline(LY.rail, [at(0, -ht), at(L, -ht), at(L, ht), at(0, ht)], true); stats.walls++; continue; }
+      if (low(w)) { // korkuluk / çit: açıklıklarda kesilir (bahçe kapısı / boş geçit), kapı simgeleri aşağıdaki döngüde
+        let p0 = 0; const runs = [];
+        for (const o of (opsOf.get(w.id) || []).slice().sort((a, b) => a.d - b.d)) { const s = Math.max(p0, o.d - o.w / 2), e = Math.min(L, o.d + o.w / 2); if (s - p0 > 1) runs.push([p0, s]); p0 = Math.max(p0, e); }
+        if (L - p0 > 1) runs.push([p0, L]);
+        for (const [s0, s1] of runs) msW.pline(LY.rail, [at(s0, -ht), at(s1, -ht), at(s1, ht), at(s0, ht)], true);
+        stats.walls++; continue;
+      }
       const gaps = (opsOf.get(w.id) || []).map(o => [Math.max(0, o.d - o.w / 2), Math.min(L, o.d + o.w / 2), o.type === 'window' || !o.type ? LY.glaz : LY.door]).filter(g => g[1] - g[0] > 1).sort((a, b) => a[0] - b[0]);
       const pieces = []; let s = 0, prev = null; // [s0, s1, söve katmanı başta, sonda]
       for (const [g0, g1, ly] of gaps) { if (g0 > s + 0.5) pieces.push([s, g0, prev, ly]); s = Math.max(s, g1); prev = ly; }
@@ -6322,7 +6355,7 @@ function dxfFromPlan(proj, floors, opts = {}) {
     // ---- kapı / pencere: yerel x duvar boyunca (flip aynalar), yerel y duvar normali (−uy, ux)
     const byId = new Map(walls.map(w => [w.id, w]));
     for (const op of f.ops || []) {
-      const w = byId.get(op.wall); if (!w || low(w)) continue;
+      const w = byId.get(op.wall); if (!w || (low(w) && !['door', 'double', 'slide'].includes(op.type))) continue; // çitte yalnız bahçe kapıları (boşluk / pencere boş kalır)
       const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1, ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux;
       const cx = w.a.x + ux * op.d, cy = w.a.y + uy * op.d, fx = op.flip ? -1 : 1, hw = op.w / 2, ht = Math.max(1, +w.t || 20) / 2, sd = op.side < 0 ? -1 : 1;
       const lp = (x, y) => TT(cx + ux * x * fx + nx * y, cy + uy * x * fx + ny * y);
@@ -6334,7 +6367,10 @@ function dxfFromPlan(proj, floors, opts = {}) {
       };
       if (op.type === 'door') swing(-hw, op.w, hw);
       else if (op.type === 'double') { swing(-hw, hw, 0); swing(hw, hw, 0); }
-      else if (op.type === 'slide') {
+      else if (op.type === 'slide' && low(w)) { // sürgülü bahçe kapısı: çitin yanında tek kanat, şu anki konumunda
+        const k = op.open ? -op.w : 0, y0 = sd * (ht + 1), y1 = sd * (ht + 5);
+        msW.pline(LY.door, [lp(-hw + k, y0), lp(hw + k, y0), lp(hw + k, y1), lp(-hw + k, y1)], true);
+      } else if (op.type === 'slide') {
         const pw = op.w * 0.55, d = ht * 0.7;
         msW.pline(LY.door, [lp(-hw, -d), lp(-hw + pw, -d), lp(-hw + pw, 0), lp(-hw, 0)], true);
         msW.pline(LY.door, [lp(hw - pw, 0), lp(hw, 0), lp(hw, d), lp(hw - pw, d)], true);
@@ -7669,7 +7705,10 @@ function mkOp(def, wall, d) {
   const L = wallLen(wall); const w = def.w;
   const o = { id: uid(), wall: wall.id, d: L >= w ? clamp(d, w / 2, L - w / 2) : L / 2, w, h: def.h, sill: def.sill, type: opType(def.id), flip: 0, side: 1, open: 0 };
   if (def.extra) Object.assign(o, JSON.parse(JSON.stringify(def.extra))); // ön ayar alanları (#42)
-  if (isLowWall(wall) && o.type !== 'window') { o.h = Math.round(+wall.h || o.h); o.sill = 0; } // çit / korkuluk: kapı çitin boyunda, yerden
+  if (isLowWall(wall) && o.type !== 'window') { // çit / korkuluk: kapı çitin boyunda, yerden; sürgülü kapı boş çit olan yana kayar
+    o.h = Math.round(+wall.h || o.h); o.sill = 0;
+    if (o.type === 'slide') { const fl = typeof F === 'function' && F(); o.flip = gateSlideFlip(L, o.d, o.w, fl && fl.ops ? fl.ops.filter(x => x.wall === wall.id && x.id !== o.id) : []); }
+  }
   return o;
 }
 function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
@@ -10689,7 +10728,11 @@ function applyProp(t, final) {
     else if (k === 'draft' && p === 'r') { if (o.shape === 'circle') { const c = o.pts[0], q = o.pts[1], m = dist(c, q) || 1, r = Math.max(1, v); o.pts[1] = { x: c.x + (q.x - c.x) / m * r, y: c.y + (q.y - c.y) / m * r }; } }
     else if (k === 'draft' && p === 'w') { o.w = clamp(v, 0.5, 60); }
     else if (k === 'op' && p === 'open') { o.open = v ? 90 : 0; }
-    else if (k === 'op' && p === 'type') { o[p] = v; if (v === 'window' && o.sill === 0) { o.sill = 90; o.h = 120; } if (v !== 'window' && o.sill > 0) { o.sill = 0; o.h = 210; } }
+    else if (k === 'op' && p === 'type') {
+      o[p] = v; if (v === 'window' && o.sill === 0) { o.sill = 90; o.h = 120; } if (v !== 'window' && o.sill > 0) { o.sill = 0; o.h = 210; }
+      const hw = F().walls.find(x => x.id === o.wall); // çit / korkuluk: bahçe kapısı çitin boyunda; sürgülüye geçince boş çit olan yana kayar
+      if (hw && isLowWall(hw) && v !== 'window') { o.sill = 0; o.h = Math.round(+hw.h || o.h); if (v === 'slide') o.flip = gateSlideFlip(wallLen(hw), o.d, o.w, F().ops.filter(x => x.wall === hw.id && x.id !== o.id)); }
+    }
     else if (k === 'furn' && (p === 'w' || p === 'd')) { const v0 = Math.max(5, v), old = +o[p] || v0; o[p] = v0; if ((o.k === 'poly' || o.k === 'roof') && Array.isArray(o.pts) && old > 0) o.pts = o.pts.map(q => p === 'w' ? ({ x: Math.round(q.x * (v0 / old) * 10) / 10, y: q.y }) : ({ x: q.x, y: Math.round(q.y * (v0 / old) * 10) / 10 })); }
     else o[p] = v;
     if (k === 'furn' && isParamRoof(o)) cleanRoof(o); // sınırlar + yükseklik (#115)
@@ -13585,7 +13628,9 @@ function revitExport(proj = P) {
         if (wLen(w) < 1) continue;
         wById[w.id] = w;
         const kind = w.wt || 'solid';
+        const lops = isLowWall(w) ? f.ops.filter(o => o.wall === w.id) : [], Lw0 = wLen(w), at0 = d => pt({ x: w.a.x + (w.b.x - w.a.x) * d / Lw0, y: w.a.y + (w.b.y - w.a.y) * d / Lw0 });
         out.walls.push(Object.assign({ id: w.id, level: lv, a: pt(w.a), b: pt(w.b), t: rvFt(w.t), h: rvFt(w.h), base: rvFt(wallElev(w)), kind },
+          lops.length ? { runs: lowWallSolid(Lw0, lops).map(([r0, r1]) => [at0(r0), at0(r1)]) } : {}, // korkuluk / çit: açıklıklarda parçalara bölünür
           w.color ? { color: w.color } : {}, kind === 'curtain' ? { bays: curtainBays(w) } : {}, kind === 'railing' ? { rs: railStyle(w) } : {},
           Array.isArray(w.top) && w.top.length ? { sloped: true } : {}));
       }
@@ -13593,8 +13638,11 @@ function revitExport(proj = P) {
         const w = wById[op.wall]; if (!w) continue;
         const Lw = wLen(w), ux = (w.b.x - w.a.x) / Lw, uy = (w.b.y - w.a.y) / Lw, c = { x: w.a.x + ux * op.d, y: w.a.y + uy * op.d };
         const door = op.type !== 'window', sd = op.side || 1, hs = op.flip ? 1 : -1; // menteşe: flip 0 → a ucu yönü (opSvg: yaprak −hw'de)
+        const gate = isGate(op, w), gz = E + wallElev(w) + 3, gh = Math.max(30, Math.min(+op.h || w.h, w.h)) - 3;
         out.openings.push(Object.assign({ id: op.id, wall: op.wall, level: lv, kind: op.type, at: pt(c), w: rvFt(op.w), h: rvFt(op.h), sill: rvFt(op.sill || 0) },
-          door && op.type !== 'arch' ? { hinge: vec(ux * hs, uy * hs), swing: vec(-uy * sd, ux * sd), mat: doorMat(op) } : {}));
+          door && op.type !== 'arch' ? { hinge: vec(ux * hs, uy * hs), swing: vec(-uy * sd, ux * sd), mat: doorMat(op) } : {},
+          gate ? { gate: true, cat: 'gate', name: L('Bahçe kapısı', 'Garden gate'), mats: [{ c: gateCol(op, w, true) }], // bahçe kapısı: Revit'te kanat(lar) DirectShape
+            faces: gatePlanQuads(w, Lw, f.ops.filter(o => o.wall === w.id), op).flatMap((q, si) => rvPrism(q.map(p => [p.x, -p.y]), gz, gz + gh).map(fc => ({ p: fc.map(v => [rvFt(v[0]), rvFt(v[1]), rvFt(v[2])]), m: 0, s: si }))) } : {}));
       }
       for (const poly of slabPolys(f)) out.floors.push({ id: 'slab-' + i + '-' + out.floors.length, level: lv, kind: 'slab', loops: [poly, ...voidHoles(f.voids, poly)].map(l => l.map(pt)), top: 0, t: rvFt(20), finish: f0.slabFloor || 'none' });
       for (const s of f.slabs || []) if (s.pts && s.pts.length > 2) out.floors.push({ id: s.id, level: lv, kind: 'free', name: s.name || '', loops: [s.pts, ...voidHoles(f.voids, s.pts)].map(l => l.map(pt)), top: rvFt(+s.off || 0), t: rvFt(+s.t || 20), finish: s.floor || 'none' });
@@ -13741,7 +13789,8 @@ function ifcFromExchange(x, opts = {}) {
     else {
       const left = op.hinge ? op.hinge[0] * ux + op.hinge[1] * uy < 0 : true;
       const ot = op.kind === 'double' ? '.DOUBLE_DOOR_SINGLE_SWING.' : op.kind === 'slide' ? (left ? '.SLIDING_TO_LEFT.' : '.SLIDING_TO_RIGHT.') : left ? '.SINGLE_SWING_LEFT.' : '.SINGLE_SWING_RIGHT.';
-      ent = E(`IFCDOOR(${G()},$,${S(op.kind === 'slide' ? 'Sliding door' : op.kind === 'double' ? 'Double door' : 'Door')},$,$,${dpl},${dsh},$,${R(oh)},${R(ow)},.DOOR.,${ot},$)`);
+      const nm = op.gate ? (op.kind === 'slide' ? 'Sliding gate' : op.kind === 'double' ? 'Double gate' : 'Gate') : (op.kind === 'slide' ? 'Sliding door' : op.kind === 'double' ? 'Double door' : 'Door');
+      ent = E(`IFCDOOR(${G()},$,${S(nm)},$,$,${dpl},${dsh},$,${R(oh)},${R(ow)},${op.gate ? '.GATE.' : '.DOOR.'},${ot},$)`); // bahçe kapısı: IfcDoorTypeEnum GATE
     }
     E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ent})`);
     contained[s].push(ent);
@@ -16152,7 +16201,19 @@ function archPrims(spec) {
         }).filter(hh => hh.s1 - hh.s0 > 1);
         const top = wallTopOn(w) ? wallTopPts(w, t0 * L, t1 * L, 2).map(([d, hh]) => ({ s: pr(at(d / L)).s, z: WE + hh })) : null; // eğimli üst (#96, #176, #178)
         const baseMeta = { id: w.pid || w.id, po: w.po || 0, kind: 'wall', floorIdx: i, color: faceCol, t0, t1, sA: A.s, sB: B.s, uProj, L };
-        face(corners, WE, WE + H, rail ? { ...baseMeta, rail, rs: railStyle(w), fs: fenceStyle(w) } : { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, top });
+        if (rail) { // çit / korkuluk: açıklıklarda boşluk; bahçe kapıları ayrı öğe (kanat çitin stilinde)
+          const rm = { ...baseMeta, rail, rs: railStyle(w), fs: fenceStyle(w) }, cOf = (a, b) => { const q0 = at(a), q1 = at(b); return [{ x: q0.x + nx, y: q0.y + ny }, { x: q0.x - nx, y: q0.y - ny }, { x: q1.x + nx, y: q1.y + ny }, { x: q1.x - nx, y: q1.y - ny }]; };
+          for (const [r0, r1] of lowWallSolid(L, ops)) { const a = Math.max(r0 / L, t0), b = Math.min(r1 / L, t1); if (b - a > 1e-6) face(cOf(a, b), WE, WE + H, rm); }
+          for (const o of ops) {
+            if (!GATE_TYPES.has(o.type) || o.d / L < t0 || o.d / L > t1) continue;
+            const gk = gateKind(w), gcol = gateCol(o, w, true), Hg = Math.max(30, Math.min(+o.h || H, H)), sd = o.side || 1, off = sd * (1 + 6 / Math.max(2, +w.t || 8));
+            for (const lv of gateLeaves(w, L, ops, o)) {
+              const c = at((lv.a + lv.b) / 2 / L), q0 = pr(at(lv.a / L)), q1 = pr(at(lv.b / L)), dq = pr(lv.side ? { x: c.x + nx * off, y: c.y + ny * off } : c);
+              const [g0, g1] = inCrop(Math.min(q0.s, q1.s), Math.max(q0.s, q1.s)); if (g1 - g0 < 0.5) continue;
+              prims.push({ t: 'face', s0: g0, s1: g1, z0: WE + 3, z1: WE + Hg, depth: dq.d - 0.5, gate: o.type, gk, gcol, edge: !!lv.edge, id: o.id, kind: 'op', wallId: w.pid || w.id, floorIdx: i });
+            }
+          }
+        } else face(corners, WE, WE + H, { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, top });
       };
       if (cut && (A.d > 0) !== (B.d > 0)) {
         const t = A.d / (A.d - B.d), sc = A.s + (B.s - A.s) * t, sin = Math.abs(B.d - A.d) / L, cw = w.t / Math.max(sin, 0.2);
@@ -16198,6 +16259,24 @@ function archPrims(spec) {
   return { prims, levels };
 }
 // Görünüş / kesitte korkuluk ve çit (#73): üst ray, alt ray, dikmeler ve çubuk / çıtalar; arkası görünür kalır
+// bahçe kapısı kanadı (kesit / görünüş): çerçeve + çitin stilinde dolgu; açık döner kanat bakana dik = ince kenar
+function gateElevSvg(p, X, Y, st, C = pal(true), mode = '2d', attrStr = '') {
+  const x0 = X(p.s0), x1 = X(p.s1), yt = Y(p.z1), yb = Y(p.z0), wd = x1 - x0, H = yb - yt, cad = mode === 'cad', k = p.gk;
+  const see = k === 'bars' || k === 'mesh' || k === 'cable', fill = p.edge || !see ? (k === 'glass' && !p.edge ? (cad ? C.bg : C.glass) : (cad ? C.bg : (p.gcol || C.bg))) : 'none';
+  let s = `<rect x="${x0}" y="${yt}" width="${wd}" height="${H}" fill="${fill}"${k === 'glass' && !cad && !p.edge ? ' fill-opacity="0.6"' : ''}${!cad && fill !== 'none' && fill !== C.bg && k !== 'glass' ? ' fill-opacity="0.35"' : ''} stroke="${st}" stroke-width="1.4"/>`;
+  const fr = 4, ix0 = x0 + fr, ix1 = x1 - fr, iy0 = yt + fr, iy1 = yb - fr;
+  if (!p.edge && ix1 - ix0 > 2 && iy1 - iy0 > 2) {
+    let d = '';
+    if (k === 'boards') for (let x = ix0 + 11; x < ix1 - 1; x += 11) d += `M${x} ${iy0}V${iy1}`;
+    else if (k === 'bars') for (let x = ix0 + 12; x < ix1 - 1; x += 12) d += `M${x} ${iy0}V${iy1}`;
+    else if (k === 'slats') for (let y = iy1 - 15; y > iy0 + 1; y -= 15) d += `M${ix0} ${y}H${ix1}`;
+    else if (k === 'mesh') { for (let x = ix0 + 10; x < ix1; x += 10) d += `M${x} ${iy0}V${iy1}`; for (let y = iy1 - 10; y > iy0; y -= 10) d += `M${ix0} ${y}H${ix1}`; }
+    else if (k === 'cable') for (let i = 1; i <= 3; i++) { const y = iy0 + (iy1 - iy0) * i / 4; d += `M${ix0} ${y}H${ix1}`; }
+    s += `<rect x="${ix0}" y="${iy0}" width="${ix1 - ix0}" height="${iy1 - iy0}" fill="none" stroke="${st}" stroke-width="0.8"/>`;
+    if (d) s += `<path d="${d}" stroke="${st}" stroke-width="${k === 'mesh' ? 0.3 : 0.8}" fill="none"/>`;
+  }
+  return attrStr ? `<g${attrStr}>${s}</g>` : s;
+}
 function railElevSvg(p, X, Y, st, C = pal(true), mode = '2d', attrStr = '') {
   const spec = LOW_WALL[p.rail] || LOW_WALL.railing, x0 = X(p.s0), x1 = X(p.s1), yt = Y(p.z1), yb = Y(p.z0), wd = x1 - x0;
   let out = '';
@@ -16315,6 +16394,7 @@ function archSvg(spec, title, opts) {
       out += `<g${attr(p.id, 'furn')}>${p.name ? `<title>${esc(p.name)}</title>` : ''}${fsvg}</g>`;
       continue;
     }
+    if (p.gate) { out += gateElevSvg(p, X, Y, st, C, mode, attr(p.id, 'op')); continue; }
     if (p.rail) { out += railElevSvg(p, X, Y, st, C, mode, attr(p.id, 'wall')); continue; }
     const fill = mode === 'cad'
       ? C.bg
