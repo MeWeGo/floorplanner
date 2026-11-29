@@ -34,6 +34,8 @@ function makeHarness(lang = 'en') {
     const commit = () => { _commits++; };
     const refresh = () => { _refreshes++; };
     const renderProps = () => {};
+    ${lineSrc("picon")}
+    ${block('const PICON = {', '\n};')}
     const toast = () => {};
     const schedBuild3D = () => {};
     const refreshSel3D = () => {};

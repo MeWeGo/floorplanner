@@ -312,7 +312,8 @@ test('(4) normalizeProject cleans o.hidden and UI wiring + MCP update_object rou
   assert.strictEqual(p.floors[0].walls[0].hidden, true);
   assert.strictEqual('hidden' in p.floors[0].walls[1], false);
 
-  assert.match(fnSrcOf(src, 'renderProps'), /editActionsFor[\s\S]*hiddenPanelHtml\(true\)/);
+  assert.match(fnSrcOf(src, 'renderProps'), /propsBarHtml[\s\S]*hiddenPanelHtml\(true\)/);
+  assert.match(fnSrcOf(src, 'propsBarHtml'), /editActionsFor/);
   assert.match(fnSrcOf(src, 'projectPanel'), /hiddenPanelHtml\(false\)/);
   assert.match(fnSrcOf(src, 'openCtxMenu'), /editActionsFor[\s\S]*canvasActionsFor|canvasActionsFor[\s\S]*editActionsFor/);
   assert.match(src, /id:\s*'hide'[\s\S]{0,120}cmed:\s*'hide'[\s\S]{0,320}cmd:/);

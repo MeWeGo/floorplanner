@@ -190,7 +190,8 @@ test('(9) wiring checks with assert.match on app.js source', () => {
   assert.match(src, /id:\s*'flipV'[\s\S]{0,80}cmxf:\s*'flipV'/);
   assert.match(src, /id:\s*'mirror'[\s\S]{0,80}cmxf:\s*'mirror'/);
   assert.match(src, /id:\s*'scale'[\s\S]{0,80}cmxf:\s*'scale'/);
-  assert.match(fnSrcOf(src, 'renderProps'), /xformActionsFor/);
+  assert.match(fnSrcOf(src, 'renderProps'), /propsBarHtml/);
+  assert.match(fnSrcOf(src, 'propsBarHtml'), /xformActionsFor/); // panel: the ⋯ menu
   assert.match(fnSrcOf(src, 'openCtxMenu'), /xformActionsFor/);
   assert.match(fnSrcOf(src, 'ctxBtnHtml'), /data-cmxf=/);
   assert.match(src, /scaleObjs\(selObjs\(\)/);

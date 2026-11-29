@@ -983,15 +983,76 @@ main {
 #props .props-adv { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 #props .props-adv > summary { cursor: pointer; padding: 6px 2px; font-weight: 600; font-size: 12px; color: var(--muted); list-style-position: inside; }
 #props .props-adv > summary:hover, #props .props-adv[open] > summary { color: var(--text); }
+/* Diğer ayarlar içindeki grup alt başlıkları */
+#props .props-adv > h4.psub { margin: 12px 0 6px; }
+#props .props-adv > h4.psub:first-of-type { margin-top: 4px; }
+
+/* Panel yenileme: başlık + simge araç çubuğu, sade eylem çipleri, katlanır bölümler, anahtar kutucuklar */
+#props h3 { justify-content: space-between; flex-wrap: wrap; row-gap: 4px; }
+#props h3 .ptitle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+#props .pbar { display: inline-flex; gap: 1px; margin-left: auto; }
+#props .pib {
+  width: 26px; height: 26px; padding: 0; justify-content: center;
+  background: transparent; border-color: transparent; color: var(--muted);
+}
+#props .pib:hover:not(:disabled) { background: var(--panel-hover); border-color: transparent; color: var(--text); }
+#props .pib.on, #props .pib[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+#props .pib[data-danger]:hover:not(:disabled) { color: var(--danger); background: rgba(244, 63, 94, 0.12); }
+#props .acts-pin:empty { display: none; }
+#props .pchips { gap: 4px; margin: 0 0 4px; }
+#props .row .btn.sm { background: transparent; border-color: var(--line); font-weight: 500; }
+#props .row .btn.sm:hover:not(:disabled) { background: var(--panel-hover); border-color: var(--line-strong); }
+#props .row .btn.sm.primary, #props .row .btn.sm.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
+
+#props details.psec, #props details.wfaces, #props details.slope, #props details.hidden-items { border-bottom: 1px solid var(--line); }
+#props details.psec > summary, #props details.wfaces > summary, #props details.slope > summary, #props details.hidden-items > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  padding: 9px 2px; font-size: 12.5px; font-weight: 600; color: var(--text); user-select: none;
+}
+#props details > summary::-webkit-details-marker { display: none; }
+#props details.psec > summary::before, #props details.wfaces > summary::before, #props details.slope > summary::before, #props details.hidden-items > summary::before, #props .props-adv > summary::before {
+  content: ''; width: 6px; height: 6px; flex: none; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); transition: transform 0.15s ease; margin: 0 3px 0 1px;
+}
+#props details[open] > summary::before { transform: rotate(45deg); }
+#props details.psec > summary:hover { color: var(--accent); }
+#props details.psec[open] { padding-bottom: 8px; }
+#props details.psec > :first-child + * { margin-top: 2px; }
+#props .props-adv > summary { list-style: none; display: flex; align-items: center; gap: 8px; }
+#props .muted { line-height: 1.45; }
+#props details.psec p.muted { font-size: 11.5px; }
+
+#props .f input[type=checkbox] {
+  appearance: none; -webkit-appearance: none; flex: none;
+  width: 30px; height: 17px; border-radius: 9px; margin: 0;
+  border: 1px solid var(--line-strong);
+  background: radial-gradient(circle at 8px 50%, var(--muted) 5px, transparent 5.5px), var(--panel2);
+  transition: background 0.15s ease;
+}
+#props .f input[type=checkbox]:checked {
+  border-color: var(--accent);
+  background: radial-gradient(circle at 21px 50%, var(--accent-ink) 5px, transparent 5.5px), var(--accent);
+}
+#props .f input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#props .fgrid { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; margin: 2px 0 9px; }
+#props .fg { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#props .fgl { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#props .fgi { position: relative; display: block; }
+#props .fgrid .fgi input { width: 100%; box-sizing: border-box; }
+#props .fgrid .fgi.u input { padding-right: 24px; }
+#props .fgi input::-webkit-inner-spin-button, #props .fgi input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#props .fgi input[type=number] { -moz-appearance: textfield; }
+#props .fgi i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+#props .pkinds { margin: 0 0 6px; }
+#props .pkinds b { font-family: var(--font-mono); font-weight: 600; color: var(--muted); }
+#props .btn svg { flex: none; }
 
 #props h4 {
-  margin: 16px 0 8px;
-  padding-left: 8px;
-  border-left: 2px solid var(--accent);
-  font-size: 12px;
+  margin: 14px 0 6px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--text);
-  letter-spacing: -0.01em;
+  color: var(--muted);
+  letter-spacing: 0;
 }
 
 .f {
@@ -1008,7 +1069,8 @@ main {
 }
 
 .f input,
-.f select {
+.f select,
+#props .fgi input {
   width: 128px;
   background: var(--panel2);
   border: 1px solid var(--line);
@@ -1110,13 +1172,15 @@ main {
   flex: none;
 }
 
-.f input[type=number] {
+.f input[type=number],
+#props .fgi input {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .f input:focus,
 .f select:focus,
+#props .fgi input:focus,
 .lyr input[type=text]:focus,
 .tex-row input:focus {
   border-color: var(--accent);
