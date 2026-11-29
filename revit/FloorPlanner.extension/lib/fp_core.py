@@ -30,6 +30,7 @@ CATEGORY = {
     'stairs': 'OST_Stairs',
     'ramp': 'OST_Ramps',
     'roof': 'OST_Roofs',
+    'gate': 'OST_Doors',
 }
 
 DEFAULT_MAP = {
@@ -225,7 +226,7 @@ class Report(object):
             self.notes.append(msg)
 
     def text(self):
-        order = ['levels', 'levels reused', 'walls', 'curtain walls', 'railings', 'doors', 'windows',
+        order = ['levels', 'levels reused', 'walls', 'curtain walls', 'railings', 'gates', 'doors', 'windows',
                  'wall openings', 'floors', 'rooms', 'furniture (families)', 'furniture (DirectShape)', 'skipped']
         keys = [k for k in order if k in self.counts] + sorted(k for k in self.counts if k not in order)
         lines = ['{0}: {1}'.format(k, self.counts[k]) for k in keys]

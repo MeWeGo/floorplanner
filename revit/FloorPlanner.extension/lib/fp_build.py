@@ -78,6 +78,7 @@ class Importer(object):
         self.elev = {}     # exchange level id -> elevation (ft)
         self.views = {}    # exchange level id -> ViewPlan
         self.walls = {}    # exchange wall id -> Wall
+        self.rails = set()  # exchange ids of railings / fences built as Revit railings (openings on them are gaps or gates)
         self._wtypes = {}
         self._ftypes = {}
         self._mats = {}
@@ -226,10 +227,16 @@ class Importer(object):
                     raise ValueError('too short')
                 kind = w.get('kind') or 'solid'
                 if kind in ('railing', 'fence') and Railing is not None and rail_t is not None:
-                    loop = CurveLoop()
-                    loop.Append(Line.CreateBound(a, b))
-                    r = Railing.Create(self.doc, loop, rail_t.Id, level.Id)
-                    _set(r, BuiltInParameter.STAIRS_RAILING_BASE_OFFSET, float(w.get('base') or 0))
+                    # one Revit railing per solid run: openings (gates, gaps) stay open
+                    for ra, rb in (w.get('runs') or [[w['a'], w['b']]]):
+                        pa, pb = self._xyz(ra, z), self._xyz(rb, z)
+                        if pa.DistanceTo(pb) < fp_core.MIN_SEG_FT:
+                            continue
+                        loop = CurveLoop()
+                        loop.Append(Line.CreateBound(pa, pb))
+                        r = Railing.Create(self.doc, loop, rail_t.Id, level.Id)
+                        _set(r, BuiltInParameter.STAIRS_RAILING_BASE_OFFSET, float(w.get('base') or 0))
+                    self.rails.add(w['id'])
                     self.rep.add('railings')
                     continue
                 if kind == 'curtain' and curtain is not None:
@@ -273,6 +280,16 @@ class Importer(object):
     def build_openings(self):
         for op in self.data['openings']:
             wall, kind = self.walls.get(op.get('wall')), op.get('kind') or 'door'
+            if op.get('gate') and op.get('faces'):
+                # garden gate: Revit railings cannot host doors, so the leaf is a DirectShape in the gap
+                try:
+                    self._direct_shape(op)
+                    self.rep.add('gates')
+                except Exception as ex:
+                    self._skip('Gate ' + op.get('id', '?'), ex)
+                continue
+            if wall is None and op.get('wall') in self.rails:
+                continue  # a gap in a railing: the railing is already split there
             if wall is None:
                 self._skip('Opening ' + op.get('id', '?'), 'its wall was not created')
                 continue
