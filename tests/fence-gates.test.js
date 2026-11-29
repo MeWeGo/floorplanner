@@ -50,6 +50,10 @@ const H = new Function('THREE', `
   ${blockOf(src, 'const FENCE_SPEC =')}
   ${fnSrcOf(src, 'fenceStyle')}
   ${constLineOf(src, 'GATE_TYPES')}
+  ${constLineOf(src, 'GATE_STYLES')}
+  ${constLineOf(src, 'GATE_STYLE_KIND')}
+  ${constLineOf(src, 'GATE_STYLE_COL')}
+  ${constLineOf(src, 'gateStyle')}
   ${constLineOf(src, 'isGate')}
   ${fnSrcOf(src, 'gateKind')}
   ${fnSrcOf(src, 'gateCol')}
@@ -441,4 +445,127 @@ test('(12) IFC: gate writes .GATE. while normal door writes .DOOR., and ifcToPro
   const railOps = f0.ops.filter(o => o.wall === rail.id);
   assert.strictEqual(railOps.length, 1, 'imported railing wall holds the gate opening');
   assert.strictEqual(railOps[0].type, 'door');
+});
+
+test('(13) GATE_PRESET keys exist in OPENINGS, opType maps new gate cards, and app/MCP OPENINGS agree', () => {
+  const appById = Object.fromEntries(H.OPENINGS.map(o => [o.id, o]));
+  const mcpById = Object.fromEntries(MCP_OPENINGS.map(o => [o.id, o]));
+
+  for (const id of Object.keys(H.GATE_PRESET)) {
+    assert.ok(appById[id], `app.js OPENINGS must include GATE_PRESET key ${id}`);
+    assert.ok(mcpById[id], `mcp/server.js OPENINGS must include gate card ${id}`);
+    assert.strictEqual(mcpById[id].w, appById[id].w, `${id} width must match between app and MCP`);
+    assert.strictEqual(mcpById[id].h, appById[id].h, `${id} height must match between app and MCP`);
+    assert.strictEqual(
+      mcpById[id].extra && mcpById[id].extra.gs,
+      appById[id].extra && appById[id].extra.gs,
+      `${id} extra.gs must match between app and MCP`
+    );
+  }
+
+  for (const id of ['gatewood', 'gatepicket', 'gateiron', 'gateslats', 'gatemesh']) {
+    assert.strictEqual(H.opType(id), 'door', `${id} -> door`);
+  }
+  assert.strictEqual(H.opType('gate2iron'), 'double');
+  assert.strictEqual(H.opType('gateslidemetal'), 'slide');
+  assert.strictEqual(H.opType('gap'), 'arch');
+});
+
+test('(14) gateKind: o.gs overrides fence style and unknown gs falls back; gateCol: o.color > style colour > fence colour', () => {
+  const picketFence = { wt: 'fence', fs: 'picket', color: '#112233' };
+  assert.strictEqual(H.gateKind(picketFence, { gs: 'iron' }), 'bars');
+  assert.strictEqual(H.gateKind(picketFence, { gs: 'picket' }), 'picket');
+  assert.strictEqual(H.gateKind(picketFence, { gs: 'metal' }), 'solid');
+  assert.strictEqual(H.gateKind(picketFence, { gs: 'glass' }), 'glass');
+  assert.strictEqual(H.gateKind(picketFence, { gs: 'bogus' }), 'boards');
+
+  assert.strictEqual(H.gateCol({ color: '#abcdef', gs: 'iron' }, picketFence), '#abcdef');
+  assert.strictEqual(H.gateCol({ gs: 'iron' }, picketFence), '#2b2d31');
+  assert.strictEqual(H.gateCol({}, picketFence), '#112233');
+});
+
+test('(15) mkOp with OPDEF.gateiron on fence sets gs iron, type door, h = fence height; OPDEF.gap sets type arch and no gs', () => {
+  const fence = { id: 'w1', a: { x: 0, y: 0 }, b: { x: 600, y: 0 }, wt: 'fence', h: 135, t: 8 };
+  const ironGate = H.mkOp(H.OPDEF.gateiron, fence, 200);
+  assert.strictEqual(ironGate.gs, 'iron');
+  assert.strictEqual(ironGate.type, 'door');
+  assert.strictEqual(ironGate.h, 135);
+  assert.strictEqual(ironGate.sill, 0);
+
+  const gap = H.mkOp(H.OPDEF.gap, fence, 400);
+  assert.strictEqual(gap.type, 'arch');
+  assert.strictEqual(gap.gs, undefined);
+});
+
+test('(16) gateLeaf3D: picket pushes spaced bars narrower than pitch; metal draws a solid panel box', () => {
+  const w = { id: 'w1', a: { x: 0, y: 0 }, b: { x: 600, y: 0 }, wt: 'fence', fs: 'picket', h: 110, t: 8 };
+  const lw = 100, Hg = 110;
+  const fr = Math.min(5, lw / 8);
+  const iw = lw - 2 * fr;
+  const ih = (Hg - 3) - 2 * fr;
+
+  const picketCalls = [];
+  const recPicket = (...args) => picketCalls.push(args);
+  H.gateLeaf3D(new FakeGroup(), w, { gs: 'picket' }, lw, Hg, 1, '#a47148', recPicket, false, true, null, null);
+  const nBars = Math.max(2, Math.round(iw / 13));
+  const pitch = iw / nBars;
+  // 4 frame boxes + nBars picket bars (det=false omits latch)
+  assert.strictEqual(picketCalls.length, 4 + nBars);
+  const barBoxes = picketCalls.slice(4);
+  for (const [, bw, bh, bd] of barBoxes) {
+    assert.ok(bw < pitch, `picket bar width (${bw}) must be narrower than pitch (${pitch})`);
+    assert.strictEqual(bh, ih + fr);
+    assert.strictEqual(bd, 2.2);
+  }
+
+  const metalCalls = [];
+  const recMetal = (...args) => metalCalls.push(args);
+  H.gateLeaf3D(new FakeGroup(), w, { gs: 'metal' }, lw, Hg, 1, '#374151', recMetal, false, true, null, null);
+  // 4 frame boxes + 1 solid panel box
+  assert.strictEqual(metalCalls.length, 5);
+  const [, pw, ph, pd] = metalCalls[4];
+  assert.strictEqual(pw, iw);
+  assert.strictEqual(ph, ih);
+  assert.strictEqual(pd, 2.5);
+});
+
+test('(17) MCP over stdio: gate2iron sets type double + gs iron; gate + gateStyle slats sets gs slats; invalid gateStyle is ignored', async t => {
+  const c = mcpClient();
+  t.after(() => c.stop());
+
+  await c.call('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'fence-gates-styles-test', version: '1' },
+  });
+
+  const np = await c.tool('new_project', { name: 'Gate Styles MCP Test' });
+  assert.notStrictEqual(np.err, true);
+
+  const rw = await c.tool('add_wall', { x1: 0, y1: 0, x2: 1200, y2: 0, wt: 'fence', fs: 'picket' });
+  assert.notStrictEqual(rw.err, true);
+  const wallId = /Added wall ([a-z0-9]{7})/.exec(rw.text)[1];
+
+  const r1 = await c.tool('add_opening', { wallId, opening: 'gate2iron', d: 200 });
+  assert.notStrictEqual(r1.err, true);
+  const r2 = await c.tool('add_opening', { wallId, opening: 'gate', gateStyle: 'slats', d: 600 });
+  assert.notStrictEqual(r2.err, true);
+  const r3 = await c.tool('add_opening', { wallId, opening: 'gate', gateStyle: 'invalid_style', d: 900 });
+  assert.notStrictEqual(r3.err, true);
+
+  const proj = JSON.parse((await c.tool('get_project', {})).text);
+  const ops = proj.floors[0].ops.filter(o => o.wall === wallId);
+  assert.strictEqual(ops.length, 3);
+
+  const opIron = ops.find(o => Math.round(o.d) === 200);
+  assert.strictEqual(opIron.type, 'double');
+  assert.strictEqual(opIron.gs, 'iron');
+
+  const opSlats = ops.find(o => Math.round(o.d) === 600);
+  assert.strictEqual(opSlats.type, 'door');
+  assert.strictEqual(opSlats.gs, 'slats');
+
+  const opInvalid = ops.find(o => Math.round(o.d) === 900);
+  assert.strictEqual(opInvalid.type, 'door');
+  assert.strictEqual(opInvalid.gs, undefined);
 });

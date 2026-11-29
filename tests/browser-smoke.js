@@ -3324,6 +3324,39 @@ check('garden gates: swing, double and sliding gates on fences and railings open
   return '4 gates + 1 gap: fence height, gate panel, 3D leaves ' + JSON.stringify(r.mesh) + ', swing / slide open, walk passes once open';
 });
 
+check('garden gate cards: styled gates and a fence gap from Structure & Outdoor, placed on a fence or standing on their own', async page => {
+  const setup = await page.evaluate(`(() => {
+    show3D(false); closeModal(); loadProject(newProject());
+    const w = mkWall({ x: 0, y: 0 }, { x: 800, y: 0 }); setWallType(w, 'fence'); F().walls.push(w); commit(); refresh(); fit();
+    ui.cat = CATS_EN.indexOf('Structure & Outdoor') + 1; buildLib();
+    const outdoor = [...document.querySelectorAll('#items [data-type="op"]')].map(b => b.dataset.id);
+    ui.cat = 0; buildLib();
+    const doors = [...document.querySelectorAll('#items [data-type="op"]')].map(b => b.dataset.id);
+    ui.cat = CATS_EN.indexOf('Structure & Outdoor') + 1; buildLib();
+    const r = document.getElementById('cv').getBoundingClientRect(), at = p => { const s = w2s(p); return { x: r.left + s.x, y: r.top + s.y }; };
+    return { outdoor, doors, onFence: at({ x: 200, y: 0 }), gapAt: at({ x: 600, y: 0 }), free: at({ x: 400, y: 300 }) };
+  })()`);
+  const clickAt = async p => { for (const [t, x] of [['mouseMoved', {}], ['mouseMoved', {}], ['mousePressed', { button: 'left', clickCount: 1 }], ['mouseReleased', { button: 'left', clickCount: 1 }]]) { await page.send('Input.dispatchMouseEvent', Object.assign({ type: t, x: p.x, y: p.y + (t === 'mouseMoved' ? 1 : 0) }, x)); await sleep(80); } };
+  const pick = async id => { await page.evaluate(`(() => { document.querySelector('#items [data-type="op"][data-id="${id}"]').click(); return true; })()`); await sleep(100); };
+  await pick('gateiron'); await clickAt(setup.onFence);
+  await pick('gatepicket'); await clickAt(setup.free);
+  await pick('gap'); await clickAt(setup.gapAt);
+  await pick('gap'); await clickAt({ x: setup.free.x, y: setup.free.y + 150 });
+  const r = await page.evaluate(`(() => { escTool(); const f = F(); return {
+    walls: f.walls.map(w => w.wt + ':' + (w.fs || 'picket') + ':' + Math.round(wallLen(w))),
+    ops: f.ops.map(o => o.type + ':' + (o.gs || '-') + ':' + (f.walls.find(w => w.id === o.wall) || {}).wt),
+    gates: f.ops.filter(o => isGate(o, f.walls.find(w => w.id === o.wall))).length }; })()`);
+  const want = ['gateiron', 'gatepicket', 'gap'];
+  if (!want.every(id => setup.outdoor.includes(id)) || setup.doors.some(id => /^gate|^gap$/.test(id))) throw new Error('gate cards should be in Structure & Outdoor, not Doors & Windows: ' + JSON.stringify(setup));
+  if (JSON.stringify(r.ops) !== JSON.stringify(['door:iron:fence', 'door:picket:fence', 'arch:-:fence'])) throw new Error('cards did not place an iron gate on the fence, a picket gate on its own fence and a gap: ' + JSON.stringify(r));
+  if (r.walls.length !== 2 || r.walls[1] !== 'fence:picket:150') throw new Error('a picket gate placed away from fences should bring a 150 cm picket fence: ' + JSON.stringify(r.walls));
+  await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`); await sleep(1200);
+  const m = await page.evaluate(`(() => { if (!(ui.view3d && T3 && T3.scene)) return null; const n = []; for (const o of F().ops) { let k = 0; T3.scene.traverse(g => { if (g.userData && g.userData.opId === o.id) g.traverse(x => { if (x.isMesh) k++; }); }); n.push(k); } return n; })()`);
+  await page.evaluate(`show3D(false)`);
+  if (m && !(m[0] > 4 && m[1] > 4 && m[2] === 0)) throw new Error('3D gate leaves missing or the gap got a leaf: ' + JSON.stringify(m));
+  return 'cards in Structure & Outdoor; ' + r.ops.join(', ') + '; freestanding fence ' + r.walls[1] + (m ? '; 3D meshes ' + JSON.stringify(m) : '');
+});
+
 check('night render: more lights and spot shadows during the render, glow on the image, everything restored (#123)', async page => {
   await page.evaluate(`(() => {
     show3D(false); closeModal(); setLive3D(false);
