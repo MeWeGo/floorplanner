@@ -275,6 +275,9 @@ const OPENINGS = [
   { id: 'double', name: 'Çift Kanatlı Kapı', en: 'Double Door', w: 160, h: 210, sill: 0 },
   { id: 'slide', name: 'Sürgülü Kapı', en: 'Sliding Door', w: 180, h: 210, sill: 0 },
   { id: 'arch', name: 'Açıklık / Kemer', en: 'Archway / Opening', w: 120, h: 210, sill: 0 },
+  { id: 'gate', name: 'Bahçe Kapısı', en: 'Garden Gate', w: 100, h: 110, sill: 0 },
+  { id: 'gate2', name: 'Çift Kanatlı Bahçe Kapısı', en: 'Double Garden Gate', w: 300, h: 110, sill: 0 },
+  { id: 'gateslide', name: 'Sürgülü Bahçe Kapısı', en: 'Sliding Garden Gate', w: 400, h: 110, sill: 0 },
   { id: 'window', name: 'Pencere', en: 'Window', w: 120, h: 120, sill: 90 },
   { id: 'window2', name: 'Geniş Pencere', en: 'Wide Window', w: 200, h: 140, sill: 70 },
   { id: 'wsmall', name: 'Küçük Pencere', en: 'Small Window', w: 60, h: 60, sill: 130 },
@@ -406,7 +409,8 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const wLen = w => dist(w.a, w.b);
-const opType = id => (id.startsWith('window') || id === 'wsmall') ? 'window' : id;
+const GATE_PRESET = { gate: 'door', gate2: 'double', gateslide: 'slide' }; // bahçe kapısı ön ayarları (app.js ile aynı)
+const opType = id => GATE_PRESET[id] || ((id.startsWith('window') || id === 'wsmall') ? 'window' : id);
 const fmtArea = c2 => (c2 / 10000).toFixed(2) + ' m²';
 const fmtLen = cm => (cm / 100).toFixed(2) + ' m';
 function polyArea(pts) { let a = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y); return Math.abs(a / 2); }
@@ -3282,6 +3286,10 @@ function mkOp(f, a) {
     w, h: num(a.h, def.h, 'h'), sill: num(a.sill, def.sill, 'sill'),
     type: opType(def.id), flip: a.flip ? 1 : 0, side: num(a.side, 1, 'side') < 0 ? -1 : 1, open: a.open ? 1 : 0,
   };
+  if ((wall.wt === 'railing' || wall.wt === 'fence') && o.type !== 'window') { // çit / korkuluk: bahçe kapısı, çitin boyunda, yerden
+    if (a.h === undefined || a.h === null) o.h = wall.h;
+    if (a.sill === undefined || a.sill === null) o.sill = 0;
+  }
   if (DOOR_MATS.includes(a.material)) o.mat = a.material;
   if (a.glass === 'frosted' || a.glass === 'clear') o.glass = a.glass;
   if (typeof a.color === 'string' && a.color) o.color = a.color;

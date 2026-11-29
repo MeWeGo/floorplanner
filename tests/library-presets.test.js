@@ -29,6 +29,9 @@ const api = new Function(`
   const CAT_PARTS = {}, CAT_ELEV = {}, LIGHT_DEFS = {}, PARTS_V = 1, cleanParts = o => o; // multi-part catalogue items (furniture-parts.test.js covers them)
   ${openings}
   ${lineSrc('OPDEF')}
+  ${lineSrc('LOW_WALL')}
+  ${fnSrc('isLowWall')}
+  ${lineSrc('GATE_PRESET')}
   ${fnSrc('opType')}
   ${fnSrc('mkOp')}
   ${fnSrc('mkFurn')}

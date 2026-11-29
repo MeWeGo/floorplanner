@@ -345,6 +345,9 @@ const OPENINGS = [
   { id: 'double', name: 'Çift Kanatlı Kapı', en: 'Double Door', w: 160, h: 210, sill: 0, icon: '🚪' },
   { id: 'slide', name: 'Sürgülü Kapı', en: 'Sliding Door', w: 180, h: 210, sill: 0, icon: '↔️' },
   { id: 'arch', name: 'Açıklık / Kemer', en: 'Archway / Opening', w: 120, h: 210, sill: 0, icon: '⛩️' },
+  { id: 'gate', name: 'Bahçe Kapısı', en: 'Garden Gate', w: 100, h: 110, sill: 0, icon: '🏡' },
+  { id: 'gate2', name: 'Çift Kanatlı Bahçe Kapısı', en: 'Double Garden Gate', w: 300, h: 110, sill: 0, icon: '🏡' },
+  { id: 'gateslide', name: 'Sürgülü Bahçe Kapısı', en: 'Sliding Garden Gate', w: 400, h: 110, sill: 0, icon: '↔️' },
   { id: 'window', name: 'Pencere', en: 'Window', w: 120, h: 120, sill: 90, icon: '🪟' },
   { id: 'window2', name: 'Geniş Pencere', en: 'Wide Window', w: 200, h: 140, sill: 70, icon: '🪟' },
   { id: 'wsmall', name: 'Küçük Pencere', en: 'Small Window', w: 60, h: 60, sill: 130, icon: '🪟' },
@@ -590,6 +593,29 @@ function setFenceStyle(w, v) {
   if (k === 'picket') delete w.fs; else w.fs = k;
 }
 function cleanFence(w) { if (w && w.fs != null && (w.wt !== 'fence' || !FENCE_STYLES[w.fs] || w.fs === 'picket')) delete w.fs; }
+/* Bahçe kapıları: çit / korkuluk üstündeki door / double / slide açıklığı açılıp kapanan bir kanattır (2B, 3B, yürüme modu tıklaması
+   kapı gibi açar), arch boş geçittir. Kanat çitin stilini izler (gateKind), rengi op.color ya da çitin rengi (gateCol). */
+const GATE_TYPES = new Set(['door', 'double', 'slide']);
+const isGate = (o, w) => !!o && !!w && isLowWall(w) && GATE_TYPES.has(o.type);
+function gateKind(w) {
+  if (w.wt === 'railing') return railStyle(w);
+  const s = fenceStyle(w); return s === 'iron' ? 'bars' : s === 'slats' ? 'slats' : s === 'mesh' ? 'mesh' : 'boards';
+}
+function gateCol(o, w, lt = true) {
+  if (o && o.color) return o.color;
+  if (w.wt === 'railing') return w.color || (railStyle(w) === 'solid' ? (lt ? '#faf8f5' : '#e2e8f0') : (lt ? '#6b7280' : '#9ca3af'));
+  const s = fenceStyle(w);
+  if (s === 'iron') return '#2b2d31';
+  if (s === 'mesh') return w.color || '#4b5563';
+  if (s === 'picket') return w.color || (lt ? '#a47148' : '#8b5e3c');
+  return s === 'slats' ? (w.color || '#8b5e3c') : '#8b5e3c';
+}
+// kanadın kapı ayaklarından iç payı (ayak yarısı + 1 cm); ayaksız taş duvar / yeşil çit / dolu parapette 1 cm
+function gateInset(w, L, ops) {
+  if (!lowWallPosts(w, L, ops).length || (w.wt === 'railing' && railStyle(w) === 'solid')) return 1;
+  const t = Math.max(2, +w.t || LOW_WALL[w.wt].t);
+  return (w.wt === 'fence' ? (fenceStyle(w) === 'picket' ? Math.max(8, t) : fencePs(w)) : Math.max(4, Math.min(t, 6))) / 2 + 1;
+}
 const fencePs = w => { const sp = FENCE_SPEC[fenceStyle(w)]; return Math.max(sp.pmin || 5, (+w.t || 8) * (sp.ps || 1)); }; // 2B / 3B ayak kalınlığı
 function isSolidWall(w) { return !w.wt || w.wt === 'solid'; }
 // cam cephe bölme sayısı: mulN (ara dikme adedi) varsa o + 1, yoksa uzunluk / modül (#71)
@@ -2617,7 +2643,8 @@ function opSvg(op, live, f) {
   const C = pal(), w = op.w, t = p.t, hw = w / 2, ht = t / 2, sd = op.side || 1, sw = sd > 0 ? 1 : 0;
   const stk = `stroke="${C.stroke}" fill="none" stroke-width="2"`;
   // kapı malzemesi (#41): cam kanat = cam dolgulu kalın çizgi + ince kenar, cam bölmeli = çerçeve içinde cam, metal = kalın
-  const dm = isDoorOp(op) ? doorMat(op) : 'wood';
+  const host = f && f.walls ? f.walls.find(x => x.id === op.wall) : null, gate = isGate(op, host);
+  const dm = isDoorOp(op) && !gate ? doorMat(op) : 'wood';
   const leafLn = (x1, y1, x2, y2) => {
     const xy = `x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"`;
     if (C.outline) return `<line ${xy} stroke="${C.wall}" fill="none" stroke-width="${dm === 'metal' ? 2.6 : 1.8}"/>`;
@@ -2637,6 +2664,9 @@ function opSvg(op, live, f) {
     if (op.open) s += leafLn(-hw, 0, -hw, sd * l) + leafLn(hw, 0, hw, sd * l);
     else s += leafLn(-hw, 0, 0, 0) + leafLn(0, 0, hw, 0);
     s += `<path d="M0 0A${l} ${l} 0 0 ${sw} ${-hw} ${sd * l}M0 0A${l} ${l} 0 0 ${1 - sw} ${hw} ${sd * l}" stroke="${C.swing}" fill="none" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+  } else if (op.type === 'slide' && gate) { // sürgülü bahçe kapısı: çitin yanında tek kanat, kesikli = kayacağı / kaydığı yer
+    const y = sd * (ht + 3), x0 = op.open ? -hw - w : -hw, xg = op.open ? -hw : -hw - w;
+    s += `<rect x="${xg}" y="${y - 2}" width="${w}" height="4" stroke="${C.swing}" fill="none" stroke-width="1" stroke-dasharray="4 3"/><rect x="${x0}" y="${y - 2}" width="${w}" height="4" ${C.outline ? `stroke="${C.wall}" fill="${C.bg}" stroke-width="1.4"` : stk}/>`;
   } else if (op.type === 'slide') {
     const sx = op.open ? -hw : -hw + w * 0.45;
     const sf = C.outline ? ` fill="${C.bg}"` : (dm === 'glass' || dm === 'paneled' ? ` fill="${C.glass}" fill-opacity="${C.lt ? 1 : 0.6}"` : '');
@@ -7632,11 +7662,14 @@ function setWallType(w, v) {
 // çizim aracından yeni duvar: korkuluk aracında korkuluk (son seçilen stil korunur)
 function toolWall(a, b) { const w = mkWall(a, b); if (ui.btn === 'railing') { setWallType(w, 'railing'); if (ui.railRs && ui.railRs !== 'bars') w.rs = ui.railRs; } return w; }
 function mkWall(a, b) { return { id: uid(), a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, t: P.wallT, h: curFloorH(), wt: 'solid' }; }
-function opType(id) { return id.startsWith('window') || id === 'wsmall' ? 'window' : id; }
+// bahçe kapısı ön ayarları sıradan kapı türleriyle saklanır: çit / korkuluk üstünde kapı = bahçe kapısı (gateKind, gates3D)
+const GATE_PRESET = { gate: 'door', gate2: 'double', gateslide: 'slide' };
+function opType(id) { return GATE_PRESET[id] || (id.startsWith('window') || id === 'wsmall' ? 'window' : id); }
 function mkOp(def, wall, d) {
   const L = wallLen(wall); const w = def.w;
   const o = { id: uid(), wall: wall.id, d: L >= w ? clamp(d, w / 2, L - w / 2) : L / 2, w, h: def.h, sill: def.sill, type: opType(def.id), flip: 0, side: 1, open: 0 };
   if (def.extra) Object.assign(o, JSON.parse(JSON.stringify(def.extra))); // ön ayar alanları (#42)
+  if (isLowWall(wall) && o.type !== 'window') { o.h = Math.round(+wall.h || o.h); o.sill = 0; } // çit / korkuluk: kapı çitin boyunda, yerden
   return o;
 }
 function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
@@ -9819,7 +9852,7 @@ function cvUp(e) {
       if (fd && fd.kind === 'op' && (fd.o.type === 'door' || fd.o.type === 'double' || fd.o.type === 'slide')) {
         fd.o.open = fd.o.open ? 0 : 90;
         commit(); refresh();
-        toast(fd.o.open ? (fd.o.type === 'slide' ? L('Sürgülü kapı açıldı', 'Sliding door opened') : L('Kapı açıldı (90°)', 'Door opened (90°)')) : (fd.o.type === 'slide' ? L('Sürgülü kapı kapandı', 'Sliding door closed') : L('Kapı kapandı', 'Door closed')));
+        toast(doorToast(fd.o));
         return;
       }
       if (d.badgeClick) {
@@ -10169,17 +10202,24 @@ function renderProps() {
     }
     h += acts();
   } else if (k === 'op') {
-    h += fld(L('Tür', 'Type'), 'op', 'type', o.type, { sel: isEN() ? { door: 'Door', double: 'Double door', slide: 'Sliding', arch: 'Archway', window: 'Window' } : { door: 'Kapı', double: 'Çift kapı', slide: 'Sürgülü', arch: 'Açıklık', window: 'Pencere' } });
-    h += fld(L('Genişlik (cm)', 'Width (cm)'), 'op', 'w', o.w, { min: 20, max: 500 }) + fld(L('Yükseklik (cm)', 'Height (cm)'), 'op', 'h', o.h, { min: 20, max: 400 }) + fld(L('Denizlik (cm)', 'Sill height (cm)'), 'op', 'sill', o.sill, { min: 0, max: 300 });
+    const hostW = F().walls.find(x => x.id === o.wall), onLow = !!hostW && isLowWall(hostW), gate = isGate(o, hostW);
+    const tSel = onLow ? (isEN() ? { door: 'Single gate', double: 'Double gate', slide: 'Sliding gate', arch: 'Open gap (no gate)' } : { door: 'Tek kanatlı bahçe kapısı', double: 'Çift kanatlı bahçe kapısı', slide: 'Sürgülü bahçe kapısı', arch: 'Boş geçit (kapısız)' })
+      : (isEN() ? { door: 'Door', double: 'Double door', slide: 'Sliding', arch: 'Archway', window: 'Window' } : { door: 'Kapı', double: 'Çift kapı', slide: 'Sürgülü', arch: 'Açıklık', window: 'Pencere' });
+    if (onLow && o.type === 'window') tSel.window = L('Pencere', 'Window');
+    h += fld(L('Tür', 'Type'), 'op', 'type', o.type, { sel: tSel });
+    h += fld(L('Genişlik (cm)', 'Width (cm)'), 'op', 'w', o.w, { min: 20, max: 500 }) + fld(L('Yükseklik (cm)', 'Height (cm)'), 'op', 'h', o.h, { min: 20, max: 400 }) + (onLow && o.type !== 'window' ? '' : fld(L('Denizlik (cm)', 'Sill height (cm)'), 'op', 'sill', o.sill, { min: 0, max: 300 }));
     if (o.type === 'door' || o.type === 'double') h += `<label class="f"><span>${L('Açık (90°)', 'Open (90°)')}</span><input type="checkbox" data-k="op" data-p="open" ${o.open ? 'checked' : ''}></label>`;
     else if (o.type === 'slide') h += `<label class="f"><span>${L('Açık', 'Open')}</span><input type="checkbox" data-k="op" data-p="open" ${o.open ? 'checked' : ''}></label>`;
-    if (isDoorOp(o)) {
+    if (gate) {
+      h += fld(L('Kapı rengi', 'Gate colour'), 'op', 'color', gateCol(o, hostW), { type: 'color' });
+      h += `<div class="stat">${L('Kanat çitin stiline uyar. Açmak / kapatmak için kapıya tıklayın.', 'The gate matches the fence style. Click it to open or close it.')}</div>`;
+    } else if (isDoorOp(o)) {
       const dm = doorMat(o);
       h += fld(L('Malzeme', 'Material'), 'op', 'mat', dm, { sel: biOpts(DOOR_MATS) });
       if (dm === 'glass' || dm === 'paneled') h += fld(L('Cam', 'Glass'), 'op', 'glass', o.glass === 'frosted' ? 'frosted' : 'clear', { sel: biOpts(GLASS_KINDS) });
       if (dm !== 'glass') h += fld(L('Kanat rengi', 'Leaf colour'), 'op', 'color', doorLeafCol(o), { type: 'color' });
     }
-    if (o.type !== 'arch') h += fld(L('Kasa rengi', 'Frame colour'), 'op', 'frameCol', o.frameCol || '#c3c1bf', { type: 'color' });
+    if (o.type !== 'arch' && !onLow) h += fld(L('Kasa rengi', 'Frame colour'), 'op', 'frameCol', o.frameCol || '#c3c1bf', { type: 'color' });
     if (o.color || o.frameCol) h += `<div class="row"><button class="btn sm" data-act="opcolreset">${L('↺ Varsayılan renkler', '↺ Default colours')}</button></div>`;
     h += acts();
   } else if (k === 'furn') {
@@ -20232,9 +20272,14 @@ function walkStep(dt) {
   }
   applyWalkCam();
 }
+// kapı aç / kapat bildirimi; çit / korkuluk üstündeyse "bahçe kapısı" (kapı başka katta olabilir: 3B)
+function doorToast(o) {
+  if (P.floors.some(fl => fl.walls.some(w => w.id === o.wall && isGate(o, w)))) return o.open ? L('Bahçe kapısı açıldı', 'Gate opened') : L('Bahçe kapısı kapandı', 'Gate closed');
+  return o.open ? (o.type === 'slide' ? L('Sürgülü kapı açıldı', 'Sliding door opened') : L('Kapı açıldı (90°)', 'Door opened (90°)')) : (o.type === 'slide' ? L('Sürgülü kapı kapandı', 'Sliding door closed') : L('Kapı kapandı', 'Door closed'));
+}
 function toggleDoor3D(o) {
   o.open = o.open ? 0 : 90; commit(); refresh(); build3D(true);
-  toast(o.open ? (o.type === 'slide' ? L('Sürgülü kapı açıldı', 'Sliding door opened') : L('Kapı açıldı (90°)', 'Door opened (90°)')) : (o.type === 'slide' ? L('Sürgülü kapı kapandı', 'Sliding door closed') : L('Kapı kapandı', 'Door closed')));
+  toast(doorToast(o));
 }
 // yürürken tık: kapı aç/kapa (Alt: yalnızca seç), mobilya / duvar / pencere seç, boşluk seçimi bırakır
 function walkClick(obj, alt) {
@@ -22136,6 +22181,46 @@ function lowBars3D(g, bars, bCol, box, mat, unitBox) {
     im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; im.castShadow = false; g.add(im);
   } else for (const [bw, bh, bd, bx, by, bz] of bars) box(g, bw, bh, bd, bCol, bx, by, bz, 0, undefined, false, false);
 }
+// Bahçe kapıları 3B: her kapı kendi grubunda (opId: tıklayınca açılır / kapanır, seçilir, sürüklenir), menteşe ve açılış yönü kapılarla aynı
+function gates3D(g, w, L, H, ops, box, det, lt, mat, unitBox, we) {
+  const ins = gateInset(w, L, ops), X = x => x - L / 2, a90 = Math.PI / 2;
+  for (const o of ops) {
+    if (!GATE_TYPES.has(o.type)) continue;
+    const s = Math.max(0, o.d - o.w / 2) + ins, e = Math.min(L, o.d + o.w / 2) - ins, span = e - s;
+    if (span < 10) continue;
+    const og = new THREE.Group(); og.userData = { opId: o.id, elev: we }; g.add(og);
+    const Hg = Math.max(30, Math.min(+o.h || H, H)), col = gateCol(o, w, lt), sd = o.side || 1;
+    const leaf = (hx, z, ry, sgn, lw) => { const lg = new THREE.Group(); lg.position.set(hx, 0, z); lg.rotation.y = ry; og.add(lg); gateLeaf3D(lg, w, lw, Hg, sgn, col, box, det, lt, mat, unitBox); };
+    if (o.type === 'double') { const lw = span / 2 - 0.5; leaf(X(s), 0, o.open ? -sd * a90 : 0, 1, lw); leaf(X(e), 0, o.open ? sd * a90 : 0, -1, lw); }
+    else if (o.type === 'door') { if (o.flip) leaf(X(e), 0, o.open ? sd * a90 : 0, -1, span); else leaf(X(s), 0, o.open ? -sd * a90 : 0, 1, span); }
+    else { // sürgülü: kanat çitin yanında, açılınca çit boyunca kayar (flip yok = a ucuna doğru, 2B ile aynı)
+      const dir = o.flip ? 1 : -1, z = sd * (Math.max(2, +w.t || 8) / 2 + 3);
+      leaf(X(s) + (o.open ? dir * span : 0), z, 0, 1, span);
+      if (det) box(og, span * 2, 2, 5, sf('metal', '#4b5563'), X(s) + span / 2 + dir * span / 2, 1, z, 0, undefined, false, false); // yer rayı
+    }
+  }
+}
+// bir kanat: menteşe yerel 0'da, kanat sgn yönünde lw boyunda; çerçeve + çitin stilinde dolgu + mandal
+function gateLeaf3D(lg, w, lw, Hg, sgn, col, box, det, lt, mat, unitBox) {
+  const k = gateKind(w), xc = sgn * lw / 2, y0 = 3, hh = Hg - y0, fr = Math.min(5, lw / 8), dp = 4;
+  const c = k === 'boards' || k === 'slats' ? sf('wood', col) : k === 'solid' ? col : sf('metal', col), bars = [];
+  box(lg, fr, hh, dp, c, sgn * fr / 2, y0 + hh / 2, 0, 0, undefined, det, true);
+  box(lg, fr, hh, dp, c, sgn * (lw - fr / 2), y0 + hh / 2, 0, 0, undefined, det, true);
+  box(lg, lw, fr, dp, c, xc, y0 + fr / 2, 0, 0, undefined, det, true);
+  box(lg, lw, fr, dp, c, xc, Hg - fr / 2, 0, 0, undefined, det, true);
+  const iw = lw - 2 * fr, ih = hh - 2 * fr, ym = y0 + hh / 2;
+  if (iw > 1 && ih > 1) {
+    if (k === 'boards') { const n = Math.max(2, Math.round(iw / 11)), p = iw / n; for (let i = 0; i < n; i++) bars.push([p - 1.5, ih, 2.2, sgn * (fr + p * (i + 0.5)), ym, 0]); }
+    else if (k === 'slats') { const n = Math.max(2, Math.round(ih / 15)), p = ih / n; for (let i = 0; i < n; i++) bars.push([iw, p - 2.5, 2.2, xc, y0 + fr + p * (i + 0.5), 0]); }
+    else if (k === 'bars') { const n = Math.max(2, Math.round(iw / 12)); for (let i = 1; i < n; i++) bars.push([1.8, ih, 1.8, sgn * (fr + iw * i / n), ym, 0]); }
+    else if (k === 'cable') for (let i = 1; i <= 3; i++) bars.push([iw, 1.2, 1.2, xc, y0 + fr + ih * i / 4, 0]);
+    else if (k === 'mesh') box(lg, iw, ih, 0.6, 0x8b95a1, xc, ym, 0, 0, lt ? 0.42 : 0.34, false, false);
+    else if (k === 'glass') box(lg, iw, ih, 1.6, 0x9fd3ee, xc, ym, 0, 0, lt ? 0.38 : 0.30, false, false);
+    else box(lg, iw, ih, 2.5, col, xc, ym, 0, 0, undefined, det, true); // dolu
+  }
+  lowBars3D(lg, bars, c, box, mat, unitBox);
+  if (det) box(lg, 2.5, 10, dp + 3, sf('metal', '#3f3f46'), sgn * (lw - fr - 2), y0 + hh * 0.55, 0, 0, undefined, false, false); // mandal
+}
 /* Bahçe çiti stilleri 3B (#215): yüzeyler sf() türleriyle (moloz taş, tuğla, taş harpuşta, ahşap, metal, bitki), w.color tonlar.
    Açıklıklar (bahçe kapısı) lowWallSolid ile boş kalır, ayaklar lowWallPosts konumlarında (uçlar dahil: kapı ayakları). */
 const FENCE_COL = { stone: '#a8a29e', brick: '#b5523b', iron: '#b8b2a7', slats: '#8b5e3c', mesh: '#4b5563', hedge: '#3f6b35' };
@@ -22494,7 +22579,7 @@ function build3D(keepCam = false) {
       const wCol = w.color || (hasPos ? (lt ? 0xdbeafe : 0xfde68a) : (lt ? 0xfaf8f5 : 0xe2e8f0));
       const curt = w.wt === 'curtain', rail = 5, frameCol = lt ? 0x8fa3b8 : 0x7c8a9c;
       const pin3 = () => { if (!hasPos) return; const pv = w[wallPivot(w)], pin = new THREE.Mesh(new THREE.CylinderGeometry(w.t * 0.55, w.t * 0.55, H + 4, 20), mat(lt ? 0x1d4ed8 : 0xd99b26)); pin.position.set(pv.x, we + H / 2, pv.y); pin.userData = { wallId: w.id }; S.add(pin); };
-      if (isLowWall(w)) { lowWall3D(g, w, L, H, f.ops.filter(o => o.wall === w.id), box, det, lt, mat, unitBox); pin3(); return; } // korkuluk / çit (#73)
+      if (isLowWall(w)) { const lops = f.ops.filter(o => o.wall === w.id); lowWall3D(g, w, L, H, lops, box, det, lt, mat, unitBox); gates3D(g, w, L, H, lops, box, det, lt, mat, unitBox, we); pin3(); return; } // korkuluk / çit (#73) + bahçe kapıları
       const sloped = wallTopOn(w); // eğimli üst (#96): en üst parça profili izleyen prizma
       if (curt) {
         box(g, L, rail, w.t, frameCol, 0, rail / 2, 0);
