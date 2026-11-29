@@ -1031,6 +1031,18 @@ main {
   background: radial-gradient(circle at 21px 50%, var(--accent-ink) 5px, transparent 5.5px), var(--accent);
 }
 #props .f input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#props .fgrid { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; margin: 2px 0 9px; }
+#props .fg { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#props .fgl { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#props .fgi { position: relative; display: block; }
+#props .fgrid .fgi input { width: 100%; box-sizing: border-box; }
+#props .fgrid .fgi.u input { padding-right: 24px; }
+#props .fgi input::-webkit-inner-spin-button, #props .fgi input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#props .fgi input[type=number] { -moz-appearance: textfield; }
+#props .fgi i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+#props .pkinds { margin: 0 0 6px; }
+#props .pkinds b { font-family: var(--font-mono); font-weight: 600; color: var(--muted); }
+#props .btn svg { flex: none; }
 
 #props h4 {
   margin: 14px 0 6px;
@@ -1054,7 +1066,8 @@ main {
 }
 
 .f input,
-.f select {
+.f select,
+#props .fgi input {
   width: 128px;
   background: var(--panel2);
   border: 1px solid var(--line);
@@ -1156,13 +1169,15 @@ main {
   flex: none;
 }
 
-.f input[type=number] {
+.f input[type=number],
+#props .fgi input {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .f input:focus,
 .f select:focus,
+#props .fgi input:focus,
 .lyr input[type=text]:focus,
 .tex-row input:focus {
   border-color: var(--accent);

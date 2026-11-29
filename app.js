@@ -9234,7 +9234,7 @@ const layerActionsFor = (ctx, surface = 'ctx') => actionsFor('layer', ctx, surfa
 const canvasActionsFor = (ctx, surface = 'ctx') => actionsFor('canvas', ctx, surface);
 function panelBtnHtml(a, ctx, iconOnly = false) {
   const act = a.act || a.id, icon = actVal(a.icon, ctx) || '', lbl = actLabel(a, ctx, 'panel');
-  const text = iconOnly ? (PICON[a.id === 'lock' && ctx.allLk ? 'unlock' : a.id] || icon || esc(lbl)) : icon ? `${icon} ${esc(lbl)}` : esc(lbl);
+  const text = iconOnly ? (PICON[a.id === 'lock' && ctx.allLk ? 'unlock' : a.id] || icon || esc(lbl)) : PICON[a.id] ? `${PICON[a.id]} ${esc(lbl)}` : icon ? `${icon} ${esc(lbl)}` : esc(lbl);
   const cls = [iconOnly ? 'btn sm pib' : 'btn sm'];
   if (a.primary && a.primary(ctx)) cls.push('primary');
   if (a.active && a.active(ctx)) cls.push('on');
@@ -9261,6 +9261,12 @@ const PICON = {
   paste: picon('<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2"/>'),
   dup: picon('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11M14 11v6M11 14h6"/>'),
   del: picon('<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'),
+  savepreset: picon('<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>'),
+  roomwb: picon('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+  secdraw: picon('<path d="M3 17L17 3l4 4L7 21H3z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>'),
+  group: picon('<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'),
+  ungroup: picon('<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M8 10l8 6M16 10l-8 6"/>'),
+  varInit: picon('<path d="M20 11a8 8 0 0 0-14-5l-2 2M4 13a8 8 0 0 0 14 5l2-2"/><path d="M4 4v4h4M20 20v-4h-4"/>'),
   more: picon('<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>'),
 };
 function propsBarHtml(ctx) {
@@ -10215,7 +10221,8 @@ function renderProps() {
     const gs = os.filter(x => GROUPABLE[x.kind]);
     const grp = gs.length >= 2 ? groupBtnHtml(gs) : '';
     const ungrp = gs.some(x => x.o.grp) ? `<div class="row"><button class="btn sm" data-act="ungroup">📦✕ ${L('Grubu çöz', 'Ungroup')}</button></div>` : '';
-    el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><p class="muted">${L('Taşımak için sürükle, silmek için Del.', 'Drag to move, press Del to delete.')}</p>${grp}${ungrp}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; propsTidy(el, 'multi'); return;
+    const kc = kinds.map(kk => `<button class="btn sm" data-selkind="${kk}" title="${L('Yalnız bunları seç', 'Select only these')}">${(isEN() ? KIND_EN : KIND_TR)[kk] || kk} <b>${os.filter(x => x.kind === kk).length}</b></button>`).join('');
+    el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><div class="row pkinds">${kc}</div><p class="muted">${L('Taşımak için sürükle, silmek için Del. Bir türe tıkla: yalnız onları seç.', 'Drag to move, press Del to delete. Click a kind to select only those.')}</p>${grp}${ungrp}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; propsTidy(el, 'multi'); return;
   }
   const k = kinds[0], o = os[0].o, n = os.length;
   let h = `<h3>${(isEN() ? KIND_EN : KIND_TR)[k]}${n > 1 ? ` <span class="muted">(${n})</span>` : ''}</h3>`;
@@ -10464,6 +10471,7 @@ function renderProps() {
   h += hiddenPanelHtml(true);
   el.innerHTML = h;
   propsTidy(el, k);
+  propsGrid(el, k);
 }
 /* Daha kısa özellik paneli (#198): ortak eylemler (kopyala, çoğalt, sil, kilit, aynala…) başlığın hemen altında sabit
    durur; sonra o tür için temel alanlar (PROPS_BASIC: ölçü, tip, renk …) ve ölçüm satırları; geri kalan her şey sırası
@@ -10504,6 +10512,25 @@ function propsSections(el) {
       continue;
     }
     if (cur && n.tagName !== 'H3') cur.append(n);
+  }
+}
+/* Ölçü satırı: G × D × Y gibi birlikte düşünülen sayı alanları tek satırda, kısa etiket üstte, birim alanın içinde.
+   Yalnız panelin üst düzeyindeki (temel) alanlara uygulanır; input düğümleri taşınır, işleyiciler aynen çalışır. */
+const PROPS_GRID = { wall: [['len', 't', 'h']], op: [['w', 'h', 'sill']], furn: [['w', 'd', 'h']], slab: [['t', 'off']], text: [['size', 'rot']] };
+function propsGrid(el, k) {
+  for (const grp of PROPS_GRID[k] || []) {
+    const rows = grp.map(p => [...el.children].find(n => n.matches('label.f') && n.querySelector(`input[data-p="${p}"]:not([type=checkbox]):not([type=color])`))).filter(Boolean);
+    if (rows.length < 2) continue;
+    const g = document.createElement('div'); g.className = 'fgrid'; g.style.setProperty('--n', rows.length);
+    rows[0].before(g);
+    for (const r of rows) {
+      const full = r.querySelector('span').textContent.trim(), m = full.match(/\(([^)]+)\)\s*$/);
+      const c = document.createElement('label'); c.className = 'fg'; c.title = full;
+      const t = document.createElement('span'); t.className = 'fgl'; t.textContent = full.replace(/\s*\([^)]*\)\s*$/, '').replace(/^[^\p{L}\p{N}]+/u, '');
+      const w = document.createElement('span'); w.className = 'fgi'; w.append(r.querySelector('input'));
+      if (m && m[1] !== 'ft-in') { const u = document.createElement('i'); u.textContent = m[1]; w.append(u); w.classList.add('u'); } // fit-inç değeri birimini zaten taşır
+      c.append(t, w); g.append(c); r.remove();
+    }
   }
 }
 function propsAdvState() { try { return JSON.parse(localStorage.getItem('fp_props_adv') || '{}') || {}; } catch (e) { return {}; } }
@@ -10836,6 +10863,8 @@ $('#props').addEventListener('change', e => { if (e.target.dataset.p) { applyPro
 $('#props').addEventListener('click', e => onPropsClick(e));
 function onPropsClick(e) {
   const s = e.target.closest('[data-sel]'); if (s) { sel = [s.dataset.sel]; refresh(); return; }
+  const sk = e.target.closest('[data-selkind]');
+  if (sk) { sel = selObjs().filter(x => x.kind === sk.dataset.selkind).map(x => x.o.id); refresh(); if (ui.view3d && typeof refreshSel3D === 'function') refreshSel3D(); return; }
   const pm = e.target.closest('[data-pmore]');
   if (pm) { const r = pm.getBoundingClientRect(); openCtxMenu({ clientX: r.right, clientY: r.bottom + 2 }, { panel: true, ids: sel.slice() }); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
