@@ -51,6 +51,12 @@ function presenceDevId(raw) {
   return /^[A-Za-z0-9_-]{8,40}$/.test(v) ? v : '';
 }
 
+// A tab pings every 45 s. One that has not pinged for this long is gone (lid closed, network lost)
+// even if Cloudflare never saw the connection close, so it no longer counts.
+const PRESENCE_STALE_MS = 150000;
+// How often an alarm sweeps out such sockets while anyone is connected.
+const PRESENCE_SWEEP_MS = 60000;
+
 /**
  * Singleton Durable Object tracking active WebSocket tabs using the Hibernation API.
  * Tabs of the same browser (same random `?d=` id) count once. The id lives only in the
@@ -71,7 +77,62 @@ export class PresenceRoom extends DurableObject {
    * @returns {WebSocket[]}
    */
   liveSockets(exclude) {
-    return this.ctx.getWebSockets().filter(s => s !== exclude && (s.readyState === undefined || s.readyState === 1));
+    const now = Date.now();
+    return this.ctx.getWebSockets().filter(s => {
+      if (s === exclude || !(s.readyState === undefined || s.readyState === 1)) return false;
+      if (now - this.seenOf(s) <= PRESENCE_STALE_MS) return true;
+      try { s.close(1000, 'idle'); } catch (_) { }
+      return false;
+    });
+  }
+
+  /**
+   * Socket attachment ({ d: browser id, t: connect time, p: last ping }) or {}.
+   * @param {WebSocket} s
+   */
+  attOf(s) {
+    try {
+      const a = typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null;
+      if (a && typeof a === 'object') return a;
+    } catch (_) { }
+    return s.fpAtt || {};
+  }
+
+  /**
+   * Last sign of life of a socket: connect time, a ping the edge auto-answered, or a ping we answered.
+   * A socket with no known time (accepted by an older worker) counts as just seen.
+   * @param {WebSocket} s
+   * @returns {number}
+   */
+  seenOf(s) {
+    const a = this.attOf(s);
+    let t = Math.max(Number(a.t) || 0, Number(a.p) || 0);
+    try {
+      const auto = typeof this.ctx.getWebSocketAutoResponseTimestamp === 'function' ? this.ctx.getWebSocketAutoResponseTimestamp(s) : null;
+      if (auto) t = Math.max(t, +auto);
+    } catch (_) { }
+    return t || Date.now();
+  }
+
+  /** @param {WebSocket} s @param {object} a */
+  setAtt(s, a) {
+    s.fpAtt = a;
+    try { if (typeof s.serializeAttachment === 'function') s.serializeAttachment(a); } catch (_) { }
+  }
+
+  /** Keep one sweep alarm pending while sockets are open. */
+  async sweepSoon() {
+    const st = this.ctx.storage;
+    if (!st || typeof st.setAlarm !== 'function') return;
+    try { if ((await st.getAlarm()) == null) await st.setAlarm(Date.now() + PRESENCE_SWEEP_MS); } catch (_) { }
+  }
+
+  /** Alarm: drop sockets that stopped pinging, tell the rest the new count, re-arm while anyone is left. */
+  async alarm() {
+    const before = this.ctx.getWebSockets().filter(s => s.readyState === undefined || s.readyState === 1).length;
+    const live = this.liveSockets();
+    if (live.length !== before) this.broadcast();
+    if (live.length) await this.sweepSoon();
   }
 
   /**
@@ -80,11 +141,8 @@ export class PresenceRoom extends DurableObject {
    * @returns {string}
    */
   devOf(s) {
-    try {
-      const a = typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null;
-      if (a && typeof a.d === 'string') return a.d;
-    } catch (_) { }
-    return typeof s.fpDev === 'string' ? s.fpDev : '';
+    const a = this.attOf(s);
+    return typeof a.d === 'string' ? a.d : '';
   }
 
   /**
@@ -146,17 +204,18 @@ export class PresenceRoom extends DurableObject {
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
     const dev = presenceDevId(url.searchParams.get('d'));
-    if (dev) {
-      // The attachment survives hibernation; the property is the fallback for runtimes without it.
-      try { if (typeof server.serializeAttachment === 'function') server.serializeAttachment({ d: dev }); } catch (_) { }
-      server.fpDev = dev;
-    }
+    // The attachment survives hibernation; the property is the fallback for runtimes without it.
+    const att = { t: Date.now() };
+    if (dev) att.d = dev;
+    this.setAtt(server, att);
     this.broadcast();
+    await this.sweepSoon();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, message) {
     if (message === 'ping') {
+      this.setAtt(ws, Object.assign({}, this.attOf(ws), { p: Date.now() }));
       try { ws.send('pong'); } catch (_) { }
       return;
     }

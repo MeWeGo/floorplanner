@@ -14732,7 +14732,9 @@ function sanitizePlan(o, depth = 0) {
 // presence/worker.mjs dağıtıldıktan sonra alınan adres (ör. 'wss://floorplanner-presence.<alt-alan>.workers.dev/ws' veya 'https://...')
 // ?presence=off sekmeyi kapatır; ?presence=ws://... yerel test için uç noktayı geçersiz kılar
 const PRESENCE_URL = 'wss://floorplanner-presence.alieferdinc.workers.dev/ws';
-const pres = { ws: null, count: null, delay: 2000, retry: null, ping: null, closed: false };
+// A tab hidden this long (background tab, minimised window, phone screen off) stops counting until it is shown again.
+const PRESENCE_IDLE_MS = 5 * 60000;
+const pres = { ws: null, count: null, delay: 2000, retry: null, ping: null, closed: false, idle: false, hideT: null };
 function presenceEndpoint(base = PRESENCE_URL, loc = location) {
   let q = '';
   try { q = new URLSearchParams(loc.search || '').get('presence') || ''; } catch (e) { }
@@ -14800,7 +14802,7 @@ function presenceSchedule(url) {
   pres.retry = setTimeout(() => presenceConnect(url), wait);
 }
 function presenceConnect(url) {
-  if (pres.closed || pres.ws || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  if (pres.closed || pres.idle || pres.ws || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
   clearTimeout(pres.retry); pres.retry = null;
   let ws;
   try { ws = new WebSocket(url); } catch (e) { presenceSchedule(url); return; }
@@ -14849,12 +14851,24 @@ function presenceBoot() {
     if (!pres.closed && !pres.ws) { pres.delay = 2000; presenceConnect(url); }
   });
   window.addEventListener('offline', () => presenceDrop(false));
+  // Hidden for PRESENCE_IDLE_MS -> disconnect (nobody is looking); shown again -> reconnect at once.
+  const idleSoon = () => {
+    clearTimeout(pres.hideT);
+    pres.hideT = setTimeout(() => {
+      pres.hideT = null;
+      if (document.hidden && !pres.closed) { pres.idle = true; presenceDrop(true); }
+    }, PRESENCE_IDLE_MS);
+  };
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !pres.closed && !pres.ws && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    if (document.hidden) { idleSoon(); return; }
+    clearTimeout(pres.hideT); pres.hideT = null;
+    pres.idle = false;
+    if (!pres.closed && !pres.ws && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       pres.delay = 2000;
       presenceConnect(url);
     }
   });
+  if (document.hidden) idleSoon();
   window.addEventListener('pagehide', () => {
     pres.closed = true;
     presenceDrop(true);
