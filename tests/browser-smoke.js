@@ -1886,6 +1886,35 @@ check('properties panel: icon toolbar in the header, ⋯ menu, collapsible proje
   return `${r.icons.length} toolbar icons, ⋯ menu ${r.menu.length} actions, ${r.secs.length} project sections, panel ${r.panelH}px`;
 });
 
+check('properties panel: size row, grouped More settings, kind chips for a mixed selection', async page => {
+  const r = await page.evaluate(`(() => {
+    closeModal(); P = newProject(); fi = 0; TEMPLATES[2].build(); loadProject(P);
+    const f = F(), out = {}, so = f.furn.find(o => /sofa/.test(o.type)) || f.furn[0];
+    sel = [so.id]; refresh();
+    const g = document.querySelector('#props > .fgrid');
+    out.grid = g ? [...g.querySelectorAll('input[data-p]')].map(i => i.dataset.p) : [];
+    out.unit = g && g.querySelector('.fgi i') ? g.querySelector('.fgi i').textContent : '';
+    const wIn = g && g.querySelector('input[data-p="w"]');
+    if (wIn) { wIn.value = 150; wIn.dispatchEvent(new Event('input', { bubbles: true })); wIn.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.w = so.w; undo();
+    const w = f.walls[0]; sel = [w.id]; refresh();
+    out.heads = [...document.querySelectorAll('#props .props-adv > h4.psub')].map(h => h.textContent);
+    out.pivotInPos = (() => { const hs = [...document.querySelectorAll('#props .props-adv > *')]; const i = hs.findIndex(n => n.matches('h4.psub')); const pv = document.querySelector('#props .props-adv [data-p="pivot"]'); return !!pv && i >= 0; })();
+    sel = [f.walls[0].id, so.id]; refresh();
+    const kb = [...document.querySelectorAll('#props [data-selkind]')];
+    out.kinds = kb.map(b => b.dataset.selkind);
+    const fb = kb.find(b => b.dataset.selkind === 'furn'); if (fb) fb.click();
+    out.after = sel.slice(); out.so = so.id;
+    sel = []; refresh();
+    return out;
+  })()`);
+  if (r.grid.join(',') !== 'w,d,h' || r.unit !== 'cm') throw new Error('size row: ' + JSON.stringify(r));
+  if (r.w !== 150) throw new Error('size row field did not edit the item: ' + JSON.stringify(r));
+  if (r.heads.length < 2 || new Set(r.heads).size !== r.heads.length) throw new Error('More settings groups: ' + JSON.stringify(r.heads));
+  if (r.kinds.join(',') !== 'wall,furn' || r.after.join() !== r.so) throw new Error('kind chips: ' + JSON.stringify(r));
+  return `size row ${r.grid.join(' × ')}, ${r.heads.length} groups (${r.heads.join(', ')}), kind chips narrow the selection`;
+});
+
 check('overlap picker asks which object; locked objects are not dragged, nudged, resized or deleted', async page => {
   const info = await page.evaluate(`(() => {
     loadProject(newProject()); closeModal();

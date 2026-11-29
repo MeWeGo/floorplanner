@@ -983,6 +983,9 @@ main {
 #props .props-adv { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 #props .props-adv > summary { cursor: pointer; padding: 6px 2px; font-weight: 600; font-size: 12px; color: var(--muted); list-style-position: inside; }
 #props .props-adv > summary:hover, #props .props-adv[open] > summary { color: var(--text); }
+/* Diğer ayarlar içindeki grup alt başlıkları */
+#props .props-adv > h4.psub { margin: 12px 0 6px; }
+#props .props-adv > h4.psub:first-of-type { margin-top: 4px; }
 
 /* Panel yenileme: başlık + simge araç çubuğu, sade eylem çipleri, katlanır bölümler, anahtar kutucuklar */
 #props h3 { justify-content: space-between; flex-wrap: wrap; row-gap: 4px; }

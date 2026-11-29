@@ -10485,6 +10485,46 @@ const PROPS_BASIC = {
   slab: ['floor', 't', 'off'],
   text: ['text', 'size', 'color', 'rot'],
 };
+/* "Diğer ayarlar" bölümündeki alanları sırasını bozmadan alt başlıklarla gruplar: yalnız ilk geçişte
+   değişen grup başına bir <h4 class="psub"> eklenir, tek grup varsa başlık konmaz. */
+const PROPS_ADV_TITLES = {
+  pos: ['Konum', 'Position'],
+  look: ['Görünüm', 'Look'],
+  struct: ['Yapı', 'Structure'],
+  light: ['Işık', 'Light'],
+  move: ['Hareket & düzenler', 'Movement & layouts'],
+  slope: ['Eğim', 'Slope'],
+  lib: ['Kütüphane', 'Library'],
+};
+const PROPS_ADV_GROUPS = {
+  elev: 'pos', x: 'pos', y: 'pos', rot: 'pos', rx: 'pos', ry: 'pos', rw: 'pos', rd: 'pos',
+  mount: 'pos', oneSidedResize: 'pos', bulge: 'pos', deg: 'pos', pivot: 'pos', off: 'pos', bub: 'pos',
+  tiltx: 'pos', tilty: 'pos', upright: 'pos', wallstraight: 'pos', rot90: 'pos', swapwd: 'pos',
+  bgsel: 'pos', bgreset: 'pos', calib: 'pos', layer: 'pos',
+  color: 'look', mat: 'look', glass: 'look', frameCol: 'look', gs: 'look', floor: 'look',
+  paint: 'look', c1: 'look', c2: 'look', f1: 'look', f2: 'look', wfaces: 'look',
+  walltex: 'look', wallfaceswap: 'look', wallfacereset: 'look',
+  texadd: 'look', opcolreset: 'look', slabcolreset: 'look', zonecolreset: 'look',
+  rmat: 'look', belMat: 'look', belCol: 'look', belcolreset: 'look', fs: 'look', rs: 'look',
+  w: 'look', dash: 'look', fill: 'look', fillCol: 'look', op: 'look',
+  wt: 'struct', t: 'struct', len: 'struct', h: 'struct', wallhfloor: 'struct', walldetach: 'struct',
+  mul: 'struct', mulN: 'struct',
+  stairType: 'struct', stepN: 'struct', railing: 'struct', stairwmode: 'struct',
+  stairalign: 'struct', stairfit: 'struct', stairup: 'struct', stairvoid: 'struct',
+  roofType: 'struct', pitch: 'struct', ridge: 'struct', ridgeDir: 'struct', hip: 'struct', over: 'struct', th: 'struct',
+  rooffit: 'struct', roofhipauto: 'struct',
+  rampType: 'struct', rampfit: 'struct',
+  slabT: 'struct', dep: 'struct', curb: 'struct', setback: 'struct', sb: 'struct', zt: 'struct',
+  open: 'struct', type: 'struct', sill: 'struct', opflip: 'struct', opside: 'struct', closed: 'struct', r: 'struct',
+  lon: 'light', lm: 'light', lk: 'light', lcol: 'light', beam: 'light',
+  lmset: 'light', lightcolreset: 'light', roomlights: 'light',
+  acc: 'move', accFill: 'move', bel: 'move', belRoof: 'move', belFloor: 'move', belhome: 'move',
+  wallposGo: 'move', wallposSetCur: 'move', wallposDel: 'move', wallposAdd: 'move', wallposClear: 'move', wallposInit: 'move', wallposNext: 'move',
+  group: 'move', ungroup: 'move', grpJoin: 'move', grpEdit: 'move', grpUnlink: 'move', gid: 'move',
+  varInit: 'move', varGo: 'move', varSave: 'move', varNew: 'move', varNext: 'move', varDel: 'move',
+  slope: 'slope', hp: 'slope', z: 'slope', hpadd: 'slope', hpcorners: 'slope', hpflat: 'slope', hpdel: 'slope',
+  parts: 'lib', savepreset: 'lib', storepub: 'lib', saveshape: 'lib',
+};
 /* Proje paneli: her <h4> bölümü (katmanlar, çizgi kalınlıkları, kat, döşeme, zemin, odalar…) katlanır bir bölüm olur,
    başlıktaki baştaki simge atılır; açık / kapalı hâli bölüm başına hatırlanır (localStorage['fp_props_sec']). Hiçbir alan
    kaldırılmaz; tıklama / değişiklik işleyicileri panele bağlı olduğu için alanlar aynen çalışır. */
@@ -10556,6 +10596,39 @@ function propsTidy(el, k) {
   d.append(sm, ...rest);
   el.append(d);
   d.addEventListener('toggle', () => { const s = propsAdvState(); if (d.open) s[k] = 1; else delete s[k]; try { localStorage.setItem('fp_props_adv', JSON.stringify(s)); } catch (e) { } });
+  propsAdvGroups(d);
+}
+/* "Diğer ayarlar": alanlar parçalara bölünür (anahtarlı bir alan + ardından gelen anahtarsız not / satırlar; bir <h4> sonraki
+   parçaya başlık olarak yapışır), parçalar grup sırasına göre dizilir (grup içinde ilk sıra korunur) ve her gruba bir alt
+   başlık konur. Kendi <h4> başlığıyla başlayan parçaya ikinci başlık eklenmez. Tek grup varsa hiçbir şey değişmez. */
+function propsAdvGroups(d) {
+  const keyOf = c => {
+    const pEl = c.matches('[data-p]') ? c : c.querySelector('[data-p]'), aEl = c.matches('[data-act]') ? c : c.querySelector('[data-act]');
+    const dc = c.tagName === 'DETAILS' ? [...c.classList].find(cl => PROPS_ADV_GROUPS[cl]) : null;
+    const dp = pEl && PROPS_ADV_GROUPS[pEl.dataset.p] ? pEl.dataset.p : null, da = aEl && PROPS_ADV_GROUPS[aEl.dataset.act] ? aEl.dataset.act : null;
+    return dc || dp || da;
+  };
+  const chunks = []; let pre = [], cur = null;
+  for (const c of [...d.children]) {
+    if (c.tagName === 'SUMMARY') continue;
+    if (c.tagName === 'H4') { pre.push(c); continue; }
+    const k = keyOf(c), g = k ? PROPS_ADV_GROUPS[k] : null;
+    if (pre.length) { cur = { g, els: [...pre, c], open: !g }; chunks.push(cur); pre = []; continue; } // başlıklı parça: grubu ilk anahtarlı alandan
+    if (g) { if (cur && cur.open) { cur.g = g; cur.open = false; cur.els.push(c); } else { cur = { g, els: [c] }; chunks.push(cur); } }
+    else if (!cur) { cur = { g: null, els: [c], open: true }; chunks.push(cur); }
+    else cur.els.push(c);
+  }
+  if (pre.length) chunks.push({ g: null, els: pre });
+  const order = Object.keys(PROPS_ADV_TITLES);
+  for (const c of chunks) if (!c.g) c.g = 'other';
+  const groups = [...new Set(chunks.map(c => c.g))];
+  if (groups.filter(g => g !== 'other').length < 2) return; // tek grup: başlık gereksiz
+  groups.sort((a, b) => (a === 'other' ? 99 : order.indexOf(a)) - (b === 'other' ? 99 : order.indexOf(b)));
+  for (const g of groups) {
+    const cs = chunks.filter(c => c.g === g), t = PROPS_ADV_TITLES[g];
+    if (t && cs[0].els[0].tagName !== 'H4') { const h = document.createElement('h4'); h.className = 'psub'; h.textContent = L(t[0], t[1]); d.append(h); }
+    for (const c of cs) d.append(...c.els);
+  }
 }
 // cam döşeme (#57): şeffaf / buzlu seçimi yalnızca zemin 'glass' iken görünür
 // duvar alçalınca kapı / pencere duvarın üstünden taşmasın (#59): önce yükseklik, gerekirse denizlik düşer
