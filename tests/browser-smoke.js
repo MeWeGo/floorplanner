@@ -3278,6 +3278,47 @@ check('garden fence styles (#215): every style draws in 2D, 3D and the elevation
   return '7 styles in 2D / 3D / elevation, field switches size, 3D meshes ' + JSON.stringify(r.mesh);
 });
 
+check('garden gates: swing, double and sliding gates on fences and railings open and close in 2D, 3D and walk mode', async page => {
+  const r = await page.evaluate(`(() => {
+    show3D(false); closeModal(); loadProject(newProject());
+    const f = F(), out = {};
+    const fence = (y, fs, wt = 'fence') => { const w = mkWall({ x: 0, y }, { x: 900, y }); setWallType(w, wt); if (wt === 'fence') setFenceStyle(w, fs); else if (fs) w.rs = fs; f.walls.push(w); return w; };
+    const wP = fence(0, 'picket'), wI = fence(300, 'iron'), wS = fence(600, 'stone'), wR = fence(900, 'glass', 'railing');
+    const put = (id, w, d) => { const o = mkOp(OPDEF[id], w, d); f.ops.push(o); return o; };
+    const g1 = put('gate', wP, 150), g2 = put('gate2', wI, 450), g3 = put('gateslide', wS, 300), g4 = put('gate', wR, 450), gap = put('arch', wP, 700), dr = put('door', wS, 750);
+    commit(); refresh();
+    out.types = [g1, g2, g3, g4, gap, dr].map(o => o.type + ':' + o.h + ':' + o.sill);
+    const m = opSvg(g3, true, f); out.slide2d = (m.match(/stroke-dasharray/g) || []).length; out.bad2d = /undefined|NaN/.test(layerStrings(f, true).ops || '');
+    sel = [g1.id]; refresh();
+    const ty = document.querySelector('#props [data-p="type"]');
+    out.panel = { types: ty ? [...ty.options].map(x => x.value).join(',') : '', mat: !!document.querySelector('#props [data-p="mat"]'), frame: !!document.querySelector('#props [data-p="frameCol"]'), sill: !!document.querySelector('#props [data-p="sill"]'), col: !!document.querySelector('#props [data-p="color"]') };
+    sel = []; refresh();
+    document.getElementById('b3d').click();
+    if (!(ui.view3d && T3 && T3.scene)) return out;
+    const grp = id => { let g = null; T3.scene.traverse(o => { if (o.userData && o.userData.opId === id) g = o; }); return g; };
+    const meshes = g => { let n = 0; if (g) g.traverse(o => { if (o.isMesh) n++; }); return n; };
+    out.mesh = [g1, g2, g3, g4, gap].map(o => meshes(grp(o.id)));
+    const leafY = o => { const g = grp(o.id); return g && g.children[0] ? +g.children[0].rotation.y.toFixed(3) : null; };
+    const leafX = o => { const g = grp(o.id); return g && g.children[0] ? Math.round(g.children[0].position.x) : null; };
+    out.closed = { rot: leafY(g1), x: leafX(g3) };
+    out.passClosed = walkPassable(g1);
+    toggleDoor3D(F().ops.find(o => o.id === g1.id)); toggleDoor3D(F().ops.find(o => o.id === g3.id));
+    out.open = { rot: leafY(g1), x: leafX(g3), flag: F().ops.find(o => o.id === g1.id).open, pass: walkPassable(F().ops.find(o => o.id === g1.id)) };
+    return out;
+  })()`);
+  const want = ['door:110:0', 'double:170:0', 'slide:150:0', 'door:100:0', 'arch:110:0', 'door:150:0'];
+  if (JSON.stringify(r.types) !== JSON.stringify(want)) throw new Error('gates did not take the fence height / type: ' + JSON.stringify(r.types));
+  if (r.slide2d < 1 || r.bad2d) throw new Error('sliding gate 2D symbol missing or broken: ' + JSON.stringify(r));
+  if (r.panel.types !== 'door,double,slide,arch' || r.panel.mat || r.panel.frame || r.panel.sill || !r.panel.col) throw new Error('gate panel is not the simple gate panel: ' + JSON.stringify(r.panel));
+  if (!r.mesh) return '2D and panel ok; 3D skipped: WebGL/Three.js unavailable';
+  if (!(r.mesh[0] > 4 && r.mesh[1] > 8 && r.mesh[2] > 4 && r.mesh[3] > 4) || r.mesh[4] !== 0) throw new Error('3D gate leaves missing (arch must stay empty): ' + JSON.stringify(r.mesh));
+  if (r.closed.rot !== 0 || r.passClosed) throw new Error('a closed gate should be shut and block walking: ' + JSON.stringify(r));
+  if (Math.abs(Math.abs(r.open.rot) - 1.571) > 0.01 || r.open.flag !== 90 || !r.open.pass) throw new Error('clicking the gate did not swing it open: ' + JSON.stringify(r.open));
+  if (!(r.open.x < r.closed.x - 100)) throw new Error('the sliding gate did not slide open toward the a end: ' + JSON.stringify(r));
+  await page.evaluate(`show3D(false)`);
+  return '4 gates + 1 gap: fence height, gate panel, 3D leaves ' + JSON.stringify(r.mesh) + ', swing / slide open, walk passes once open';
+});
+
 check('night render: more lights and spot shadows during the render, glow on the image, everything restored (#123)', async page => {
   await page.evaluate(`(() => {
     show3D(false); closeModal(); setLive3D(false);

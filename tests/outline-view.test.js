@@ -66,6 +66,7 @@ const env = new Function(`
   const draftSvg = () => '';
   const opPos = op => op.wall ? { x: op.d, y: 0, ang: 0, t: 20 } : null;
   const isDoorOp = op => op.type !== 'window';
+  const isGate = (op, w) => !!w && isLowWall(w) && op.type !== 'window' && op.type !== 'arch';
   const doorMat = op => op.mat || 'wood';
   const partTilted = p => !!(p && (+p.rx || +p.ry));
   const partR = v => Math.round(v * 100) / 100;

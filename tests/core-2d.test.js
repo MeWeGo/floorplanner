@@ -298,6 +298,9 @@ function makeTemplateSandbox() {
     ];
 
     ${fnSrc('mkWall')}
+    ${constSrc('LOW_WALL')}
+    ${fnSrc('isLowWall')}
+    ${constSrc('GATE_PRESET')}
     ${fnSrc('opType')}
     ${fnSrc('mkOp')}
     ${fnSrc('mkFurn')}
