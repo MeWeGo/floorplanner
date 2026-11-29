@@ -851,7 +851,7 @@ check('right-click kind actions (#217): shared actions with panel, collapsible s
       const pActs = [...document.querySelectorAll('#props .acts-pin > .row:first-of-type [data-act]')].map(b => b.dataset.act);
       openCtxMenu({ clientX: 300, clientY: 300 });
       const m = document.getElementById('ctxMenu');
-      const mTopActs = [...m.querySelectorAll(':scope > button[data-act]:not([data-cmed])')].map(b => b.dataset.act);
+      const mTopActs = [...m.querySelectorAll(':scope > button[data-act]:not([data-cmed])')].map(b => b.dataset.act).filter(a => !(OBJ_ACTION_MAP[a] || {}).panelMore); // rare ones live in the panel's ⋯ menu
       const hasSub = !!m.querySelector('.cm-sub');
       const subHidden = !!m.querySelector('.cm-sub-menu') && getComputedStyle(m.querySelector('.cm-sub-menu')).display === 'none';
       const subBtn = m.querySelector('.cm-sub-btn'); if (subBtn) subBtn.click();
@@ -1847,6 +1847,45 @@ check('furniture studio: copy look onto clicked parts, recolour a selection, add
   return 'copy look by click, Esc, undo, finish for a selection, texture dialog over the studio, placed with the texture';
 });
 
+check('properties panel: icon toolbar in the header, ⋯ menu, collapsible project sections', async page => {
+  const r = await page.evaluate(`(() => {
+    closeModal(); P = newProject(); fi = 0; TEMPLATES[2].build(); loadProject(P);
+    const f = F(), w = f.walls[0], out = {};
+    sel = [w.id]; refresh();
+    const h3 = document.querySelector('#props > h3');
+    out.barInTitle = !!h3.querySelector('.pbar');
+    out.icons = [...h3.querySelectorAll('.pbar [data-act]')].map(b => b.dataset.act);
+    out.named = [...h3.querySelectorAll('.pbar button')].every(b => b.getAttribute('aria-label'));
+    out.noXformInPanel = !document.querySelector('#props [data-act="flipH"]');
+    document.querySelector('#props [data-pmore]').click();
+    const m = document.getElementById('ctxMenu');
+    out.menu = m ? [...m.querySelectorAll('[data-act]')].map(b => b.dataset.act) : [];
+    const fh = m && m.querySelector('[data-act="flipH"]'); const a0 = { ...w.a };
+    if (fh) fh.click();
+    out.flipped = w.a.x !== a0.x || w.a.y !== a0.y || !!document.getElementById('ctxMenu') === false;
+    undo();
+    sel = []; refresh();
+    const secs = [...document.querySelectorAll('#props > details.psec')];
+    out.secs = secs.map(d => d.dataset.sk);
+    out.closed = secs.every(d => !d.open);
+    out.noLooseH4 = !document.querySelector('#props > h4');
+    out.panelH = document.getElementById('props').scrollHeight;
+    const fl = secs.find(d => d.dataset.sk === 'floor'); fl.open = true; fl.dispatchEvent(new Event('toggle'));
+    refresh();
+    out.remembered = document.querySelector('#props > details.psec[data-sk="floor"]').open;
+    out.floorField = !!document.querySelector('#props details.psec[data-sk="floor"] [data-k="floor"][data-p="name"]');
+    try { localStorage.removeItem('fp_props_sec'); } catch (e) { }
+    refresh();
+    return out;
+  })()`);
+  for (const a of ['lock', 'hide', 'copy', 'dup', 'del']) if (!r.icons.includes(a)) throw new Error('toolbar is missing ' + a + ': ' + JSON.stringify(r));
+  if (!r.barInTitle || !r.named || !r.noXformInPanel) throw new Error('header toolbar: ' + JSON.stringify(r));
+  if (!r.menu.includes('flipH') || !r.menu.includes('scale')) throw new Error('⋯ menu lacks transforms: ' + JSON.stringify(r.menu));
+  for (const k of ['disp', 'floor', 'mat', 'qty']) if (!r.secs.includes(k)) throw new Error('project section ' + k + ' missing: ' + JSON.stringify(r.secs));
+  if (!r.closed || !r.noLooseH4 || !r.remembered || !r.floorField) throw new Error('project sections: ' + JSON.stringify(r));
+  return `${r.icons.length} toolbar icons, ⋯ menu ${r.menu.length} actions, ${r.secs.length} project sections, panel ${r.panelH}px`;
+});
+
 check('overlap picker asks which object; locked objects are not dragged, nudged, resized or deleted', async page => {
   const info = await page.evaluate(`(() => {
     loadProject(newProject()); closeModal();
@@ -1878,7 +1917,7 @@ check('overlap picker asks which object; locked objects are not dragged, nudged,
     // 4) lock the sofa from the panel
     sel = [sofa.id]; refresh();
     document.querySelector('#props [data-act="lock"]').click();
-    out.locked = sofa.lock === true && /Unlock|Kilidi/.test(document.querySelector('#props [data-act="lock"]').textContent);
+    out.locked = sofa.lock === true && /Unlock|Kilidi/.test(document.querySelector('#props [data-act="lock"]').getAttribute('aria-label'));
     out.noHandles = !document.querySelector('#gSel [data-h]') && document.getElementById('gSel').innerHTML.includes('🔒');
     const x0 = sofa.x, h0 = hist.length;
     sel = [sofa.id]; drag(P0, at({ x: 500, y: 300 }));

@@ -1837,7 +1837,7 @@ function texPatterns() {
 }
 function texturesPanelHtml() {
   const ts = P.textures || [];
-  let h = `<h4>${L('Özel dokular', 'Custom textures')}</h4>`;
+  let h = `<h4 data-g="mat">${L('Özel dokular', 'Custom textures')}</h4>`;
   if (!ts.length) h += `<p class="muted" style="margin:0 0 6px">${L('Karo / parke / tuğla deseni oluştur, kendi görselini yükle ya da AI’dan iste; oda, döşeme ve kat döşemesi kaplama listesinde çıkar.', 'Create a tile / parquet / brick pattern, upload your own image or ask the AI; it shows up in the finish list of rooms, slabs and the floor slab.')}</p>`;
   for (const t of ts) {
     const e = TEX.get(t.id), thumb = e ? `<img src="${e.url}" alt="" style="width:26px;height:26px;object-fit:cover;border-radius:4px;flex:none">` : `<span style="width:26px;flex:none;text-align:center" title="${L('Görsel bu tarayıcıda yok', 'Image not in this browser')}">⚠</span>`;
@@ -6906,7 +6906,7 @@ function terrainPad() {
 function groundPanelHtml() {
   const g = groundP(P), sel = Object.fromEntries(GROUND_KINDS.map(k => [k, L(...GROUND_NAMES[k])]));
   for (const t of P.textures || []) sel['tex:' + t.id] = '🖼 ' + t.name;
-  let h = `<h4>🌍 ${L('3B zemin (çevre)', '3D ground (surroundings)')}</h4>` + fld(L('Yüzey', 'Surface'), 'ground', 'kind', g.kind, { sel });
+  let h = `<h4 data-g="mat">🌍 ${L('3B zemin (çevre)', '3D ground (surroundings)')}</h4>` + fld(L('Yüzey', 'Surface'), 'ground', 'kind', g.kind, { sel });
   if (g.kind !== 'auto' && g.kind !== 'none') {
     const def = g.kind.startsWith('tex:') ? '#ffffff' : GROUND_COL[g.kind], tile = g.kind.startsWith('tex:') ? (texMeta(g.kind.slice(4)) || {}).w || 100 : GROUND_TILE[g.kind];
     h += fld(L('Ton rengi', 'Tint colour'), 'ground', 'color', g.color || def, { type: 'color' })
@@ -6921,7 +6921,7 @@ function groundPanelHtml() {
 function lwPanelHtml() {
   const lbl = { 0.5: L('Çok ince', 'Very thin'), 0.75: L('İnce', 'Thin'), 1: L('Normal', 'Normal'), 1.5: L('Kalın', 'Thick'), 2: L('Çok kalın', 'Very thick'), 3: L('En kalın', 'Heaviest') };
   const sel = Object.fromEntries(LW_STEPS.map(v => [String(v), `${lbl[v]} ×${v}`]));
-  let h = `<h4>✒ ${L('Çizgi kalınlıkları', 'Line weights')}</h4>`;
+  let h = `<h4 data-g="disp">✒ ${L('Çizgi kalınlıkları', 'Line weights')}</h4>`;
   for (const [c, tr, en] of LW_CATS) h += fld(L(tr, en), 'lw', c, String(lwK(c)), { sel });
   h += `<p class="muted" style="margin:0 0 6px">${L('Plan, CAD görünümü ve çıktılar (PNG / SVG / PDF) bu kalınlıkları kullanır. 2B çizim çizgilerinin kalınlığı çizim aracı çubuğundan ya da çizginin panelinden seçilir.', 'The plan, the CAD view and the exports (PNG / SVG / PDF) use these weights. 2D drafting lines take their own weight from the drafting toolbar or the line’s panel.')}</p>`;
   return h;
@@ -8812,7 +8812,7 @@ const OBJ_ACTIONS = [
     }
   },
   {
-    id: 'tiltx', group: 'kind', icon: '⤾',
+    id: 'tiltx', group: 'kind', panelMore: true, icon: '⤾',
     label: ['X 90°', 'X 90°'],
     tip: ['X ekseninde 90° yatır (ör. dolabı sırtüstü yatır)', 'Tilt 90° about X (e.g. lay a cabinet on its back)'],
     when: c => c.k === 'furn' && c.o && !NO_TILT_K.has(c.o.k),
@@ -8822,7 +8822,7 @@ const OBJ_ACTIONS = [
     }
   },
   {
-    id: 'tilty', group: 'kind', icon: '⤿',
+    id: 'tilty', group: 'kind', panelMore: true, icon: '⤿',
     label: ['Y 90°', 'Y 90°'],
     tip: ['Y ekseninde 90° yatır (yan yatır)', 'Tilt 90° about Y (lay it on its side)'],
     when: c => c.k === 'furn' && c.o && !NO_TILT_K.has(c.o.k),
@@ -8832,7 +8832,7 @@ const OBJ_ACTIONS = [
     }
   },
   {
-    id: 'upright', group: 'kind', icon: '↺',
+    id: 'upright', group: 'kind', panelMore: true, icon: '↺',
     label: ['Dik', 'Upright'],
     when: c => c.k === 'furn' && c.o && !NO_TILT_K.has(c.o.k) && c.os.some(x => furnTilted(x.o)),
     run: c => {
@@ -9232,21 +9232,42 @@ const editActionsFor = (ctx, surface = 'ctx') => actionsFor('edit', ctx, surface
 const xformActionsFor = (ctx, surface = 'ctx') => actionsFor('xform', ctx, surface);
 const layerActionsFor = (ctx, surface = 'ctx') => actionsFor('layer', ctx, surface);
 const canvasActionsFor = (ctx, surface = 'ctx') => actionsFor('canvas', ctx, surface);
-function panelBtnHtml(a, ctx) {
+function panelBtnHtml(a, ctx, iconOnly = false) {
   const act = a.act || a.id, icon = actVal(a.icon, ctx) || '', lbl = actLabel(a, ctx, 'panel');
-  const text = icon ? `${icon} ${esc(lbl)}` : esc(lbl);
-  const cls = ['btn sm'];
+  const text = iconOnly ? (PICON[a.id === 'lock' && ctx.allLk ? 'unlock' : a.id] || icon || esc(lbl)) : icon ? `${icon} ${esc(lbl)}` : esc(lbl);
+  const cls = [iconOnly ? 'btn sm pib' : 'btn sm'];
   if (a.primary && a.primary(ctx)) cls.push('primary');
   if (a.active && a.active(ctx)) cls.push('on');
   const tipRaw = actVal(a.tip, ctx), tip = Array.isArray(tipRaw) ? L(tipRaw[0], tipRaw[1]) : (tipRaw || '');
-  const title = a.key ? (tip ? `${tip} (${a.key})` : a.key) : tip;
-  const titleAttr = title ? ` title="${esc(title)}"` : '';
-  const styleAttr = a.danger ? ' style="color:var(--danger)"' : '';
+  const title0 = iconOnly ? (tip ? `${lbl}: ${tip}` : lbl) : tip;
+  const title = a.key ? (title0 ? `${title0} (${a.key})` : a.key) : title0;
+  const titleAttr = title ? ` title="${esc(title)}"${iconOnly ? ` aria-label="${esc(lbl)}"` : ''}` : '';
+  const styleAttr = a.danger ? (iconOnly ? ' data-danger="1"' : ' style="color:var(--danger)"') : '';
   const pressedAttr = a.ariaPressed ? ` aria-pressed="${!!a.ariaPressed(ctx)}"` : '';
   const data = a.data ? actVal(a.data, ctx) : null;
   const dataAttrs = data ? Object.entries(data).map(([k, v]) => ` data-${k}="${esc(String(v))}"`).join('') : '';
   const disAttr = a.disabled && a.disabled(ctx) ? ' disabled' : '';
   return `<button class="${cls.join(' ')}" data-act="${esc(act)}"${dataAttrs}${titleAttr}${styleAttr}${pressedAttr}${disAttr}>${text}</button>`;
+}
+/* Özellik paneli araç çubuğu: sık kullanılan düzenleme eylemleri (kilit, gizle, kopyala, çoğalt, sil) başlığın yanında
+   yalnız simgeli düğmeler; dönüştürme ve katman sırası "⋯" menüsünde (sağ tık menüsüyle aynı eylem kaydı). Simgeler
+   tek renkli çizgi SVG'ler (currentColor), böylece iki temada da sade görünür. */
+const picon = d => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const PICON = {
+  lock: picon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  unlock: picon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>'),
+  hide: picon('<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-2.6 3.2M6.3 7.6C4.2 9.1 3 12 3 12s4 6 9 6c1.6 0 3-.4 4.2-1.1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
+  copy: picon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>'),
+  paste: picon('<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2"/>'),
+  dup: picon('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11M14 11v6M11 14h6"/>'),
+  del: picon('<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'),
+  more: picon('<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>'),
+};
+function propsBarHtml(ctx) {
+  const ed = editActionsFor(ctx, 'panel'), more = xformActionsFor(ctx, 'panel').length + layerActionsFor(ctx, 'panel').length + kindActionsFor(ctx, 'panel').filter(a => a.panelMore).length;
+  if (!ed.length && !more) return '';
+  return '<div class="pbar">' + ed.map(a => panelBtnHtml(a, ctx, true)).join('')
+    + (more ? `<button class="btn sm pib" data-pmore title="${L('Daha fazla: aynala, ölçekle, katman sırası', 'More: flip, mirror, scale, layer order')}" aria-label="${L('Daha fazla', 'More')}" aria-haspopup="menu">${PICON.more}</button>` : '') + '</div>';
 }
 function ctxBtnHtml(a, ctx) {
   const act = a.act || a.id, icon = actVal(a.icon, ctx) || '', lbl = actLabel(a, ctx, 'ctx');
@@ -9390,13 +9411,17 @@ function openPickMenu(e, ids) {
 }
 function openCtxMenu(e, opts = {}) {
   closeCtxMenu();
-  const in3d = !!(opts && opts.in3d);
-  const ids = in3d ? (opts.ids || []) : idsAt(e.clientX, e.clientY);
-  const worldPt = !in3d && typeof wpos === 'function' ? wpos(e) : null;
+  const in3d = !!(opts && opts.in3d), panel = !!(opts && opts.panel);
+  const ids = in3d || panel ? (opts.ids || []) : idsAt(e.clientX, e.clientY);
+  const worldPt = !in3d && !panel && typeof wpos === 'function' ? wpos(e) : null;
   const ctx = actionCtx({ ids, in3d, worldPt });
   const m = document.createElement('div'); m.id = 'ctxMenu'; m.className = 'ctxmenu';
   let h = '';
-  if (!ctx.hasSel && !ids.length) {
+  if (panel) { // özellik paneli "⋯": yalnız panelde görünmeyen dönüştürme + katman sırası eylemleri
+    const xf = [...kindActionsFor(ctx, 'ctx').filter(a => a.panelMore), ...xformActionsFor(ctx, 'ctx')], ly = layerActionsFor(ctx, 'ctx');
+    if (xf.length) h += `<div class="cm-h">${L('Dönüştür', 'Transform')}</div>` + xf.map(a => ctxBtnHtml(a, ctx)).join('');
+    if (ly.length) h += (xf.length ? '<div class="cm-sep"></div>' : '') + `<div class="cm-h">${L('Katman sırası', 'Layer order')}</div>` + ly.map(a => ctxBtnHtml(a, ctx)).join('');
+  } else if (!ctx.hasSel && !ids.length) {
     const cActs = canvasActionsFor(ctx, 'ctx');
     if (!cActs.length) return;
     h += `<div class="cm-h">${in3d ? L('3B Görünüm', '3D View') : L('Tuval', 'Canvas')}</div>`;
@@ -10143,7 +10168,7 @@ function doHandle(raw, e) {
 function floorLevelHtml(f) {
   const e = floorElev(fi), top = e + floorH(f), m = cm => (cm / 100).toFixed(2), dn = P.floors[fi - 1];
   const gap = dn ? e - (floorElev(fi - 1) + floorH(dn)) : null; // alt katın tavanı ile bu katın tabanı arası (normalde 20 cm döşeme)
-  return `<h4>📏 ${L('Kat kotu', 'Floor level')} – ${esc(f.name)}</h4>`
+  return `<h4 data-g="floor">📏 ${L('Kat kotu', 'Floor level')} – ${esc(f.name)}</h4>`
     + fld(L('Taban kotu (m)', 'Floor level (m)'), 'floor', 'lvlB', m(e), { step: 0.05 })
     + fld(L('Tavan kotu (m)', 'Ceiling level (m)'), 'floor', 'lvlT', m(top), { step: 0.05 })
     + `<p class="muted" style="margin:0 0 6px">${L(`Bu kat ${fmtLevel(e)} ile ${fmtLevel(top)} arasında (±0.00 = zemin; eksi kot = toprak altı, bodrum).`, `This floor runs from ${fmtLevel(e)} to ${fmtLevel(top)} (±0.00 = ground; a negative level is underground, a basement).`)}</p>`
@@ -10177,21 +10202,20 @@ function renderProps() {
   if (tool === 'terrain') { el.innerHTML = terrainPanelHtml(); return; } // arazi düzenleme (#149)
   if (!os.length) { // kopyalanmış nesne varsa (başka sekmeden de) seçim olmadan yapıştırılabilsin: klavyesiz cihazlar
     const pc = ui.clip && ui.clip.length ? `<div class="row clipRow"><button class="btn sm primary" data-act="paste" title="Ctrl+V">📥 ${L('Yapıştır', 'Paste')} <span class="muted">(${ui.clip.length} ${L('nesne', ui.clip.length > 1 ? 'objects' : 'object')})</span></button></div>` : '';
-    el.innerHTML = pc + projectPanel(); return;
+    el.innerHTML = pc + projectPanel(); propsSections(el); return;
   }
   const kinds = [...new Set(os.map(x => x.kind))];
   const pCtx = actionCtx({ os, f: F() });
   const lockNote = pCtx.allLk ? `<p class="muted lockline">🔒 ${L('Kilitli: sürüklenmez, boyutlanmaz, silinmez. Alanlar yine düzenlenebilir.', 'Locked: no dragging, resizing or deleting. The fields below still edit it.')}</p>` : '';
   const actRow = list => list.length ? `<div class="row">${list.map(a => panelBtnHtml(a, pCtx)).join('')}</div>` : '';
-  const acts = () => '<div class="acts-pin">' + floorBadgeHtml() + lockNote + selLayerHtml(os)
-    + actRow(kindActionsFor(pCtx, 'panel'))
-    + actRow(xformActionsFor(pCtx, 'panel'))
-    + actRow(editActionsFor(pCtx, 'panel')) + '</div>';
+  const acts = () => '<div class="acts-pin">' + propsBarHtml(pCtx) + floorBadgeHtml() + lockNote + selLayerHtml(os)
+    + (kChips.length ? `<div class="row pchips">${kChips.map(a => panelBtnHtml(a, pCtx)).join('')}</div>` : '') + '</div>';
+  const kChips = kindActionsFor(pCtx, 'panel').filter(a => !a.panelMore); // seyrek eylemler (devir 90°…) "⋯" menüsünde
   if (kinds.length > 1) {
     const gs = os.filter(x => GROUPABLE[x.kind]);
     const grp = gs.length >= 2 ? groupBtnHtml(gs) : '';
     const ungrp = gs.some(x => x.o.grp) ? `<div class="row"><button class="btn sm" data-act="ungroup">📦✕ ${L('Grubu çöz', 'Ungroup')}</button></div>` : '';
-    el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><p class="muted">${L('Taşımak için sürükle, silmek için Del.', 'Drag to move, press Del to delete.')}</p>${grp}${ungrp}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; return;
+    el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><p class="muted">${L('Taşımak için sürükle, silmek için Del.', 'Drag to move, press Del to delete.')}</p>${grp}${ungrp}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; propsTidy(el, 'multi'); return;
   }
   const k = kinds[0], o = os[0].o, n = os.length;
   let h = `<h3>${(isEN() ? KIND_EN : KIND_TR)[k]}${n > 1 ? ` <span class="muted">(${n})</span>` : ''}</h3>`;
@@ -10453,10 +10477,42 @@ const PROPS_BASIC = {
   slab: ['floor', 't', 'off'],
   text: ['text', 'size', 'color', 'rot'],
 };
+/* Proje paneli: her <h4> bölümü (katmanlar, çizgi kalınlıkları, kat, döşeme, zemin, odalar…) katlanır bir bölüm olur,
+   başlıktaki baştaki simge atılır; açık / kapalı hâli bölüm başına hatırlanır (localStorage['fp_props_sec']). Hiçbir alan
+   kaldırılmaz; tıklama / değişiklik işleyicileri panele bağlı olduğu için alanlar aynen çalışır. */
+function propsSecState() { try { return JSON.parse(localStorage.getItem('fp_props_sec') || '{}') || {}; } catch (e) { return {}; } }
+const PSEC_G = {
+  disp: () => L('Görünüm', 'Display'),
+  floor: () => L('Kat', 'Floor') + ' – ' + F().name,
+  mat: () => L('Dokular & 3B zemin', 'Textures & 3D ground'),
+  qty: () => L('Odalar & liste', 'Rooms & schedule'),
+};
+function propsSections(el) {
+  const st = propsSecState();
+  let cur = null;
+  for (const n of [...el.children]) {
+    if (n.tagName === 'H4') {
+      const g = n.dataset.g;
+      if (g && cur && cur.dataset.g === g) { n.className = 'psub'; n.textContent = n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s[–-]\s.*$/, '').trim(); cur.append(n); continue; }
+      const txt = g && PSEC_G[g] ? PSEC_G[g]() : n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').trim(), key = g || txt.split(/\s[–-]\s/)[0].trim();
+      let sub = null; // grubun ilk alt başlığı da bölümün içinde kalır
+      if (g) { sub = document.createElement('h4'); sub.className = 'psub'; sub.textContent = n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s[–-]\s.*$/, '').trim(); }
+      cur = document.createElement('details'); cur.className = 'psec'; cur.dataset.sk = key; if (g) cur.dataset.g = g; cur.open = !!st[key];
+      const sm = document.createElement('summary'); sm.textContent = txt; cur.append(sm); if (sub) cur.append(sub);
+      n.replaceWith(cur);
+      const d = cur; d.addEventListener('toggle', () => { const s = propsSecState(); if (d.open) s[key] = 1; else delete s[key]; try { localStorage.setItem('fp_props_sec', JSON.stringify(s)); } catch (e) { } });
+      continue;
+    }
+    if (cur && n.tagName !== 'H3') cur.append(n);
+  }
+}
 function propsAdvState() { try { return JSON.parse(localStorage.getItem('fp_props_adv') || '{}') || {}; } catch (e) { return {}; } }
 function propsTidy(el, k) {
   const pin = el.querySelector('.acts-pin'), h3 = el.querySelector(':scope > h3');
   if (pin && h3) h3.after(pin);
+  const bar = pin && pin.querySelector(':scope > .pbar');
+  if (bar && h3) { const t = document.createElement('span'); t.className = 'ptitle'; t.append(...h3.childNodes); h3.append(t, bar); }
+  if (pin && !pin.querySelector(':scope > :not(.pbar)')) pin.remove(); // yalnız araç çubuğu vardı: boş çizgi kalmasın
   const basic = PROPS_BASIC[k]; if (!basic) return;
   const isBasic = n => {
     if (n === h3 || n === pin || n.tagName === 'H3') return true;
@@ -10469,7 +10525,7 @@ function propsTidy(el, k) {
   const st = propsAdvState(), d = document.createElement('details');
   d.className = 'props-adv'; d.dataset.advk = k; d.open = !!st[k];
   const sm = document.createElement('summary');
-  sm.textContent = '⚙ ' + L('Diğer ayarlar', 'More settings');
+  sm.textContent = L('Diğer ayarlar', 'More settings');
   d.append(sm, ...rest);
   el.append(d);
   d.addEventListener('toggle', () => { const s = propsAdvState(); if (d.open) s[k] = 1; else delete s[k]; try { localStorage.setItem('fp_props_adv', JSON.stringify(s)); } catch (e) { } });
@@ -10534,7 +10590,7 @@ function projectPanel() {
   h += layersPanelHtml();
   h += hiddenPanelHtml(false);
   h += lwPanelHtml();
-  h += `<h4>${L('Katmanlar', 'Layers')}</h4>` + [['bg', L('Arka plan görseli', 'Background image')], ['rooms', L('Odalar', 'Rooms')], ['walls', L('Duvarlar & açıklıklar', 'Walls & openings')], ['furn', L('Mobilya', 'Furniture')], ['furnLabel', L('　↳ Mobilya yazıları', '　↳ Furniture labels')], ['furnIcon', L('　↳ Mobilya simgeleri (emoji)', '　↳ Furniture icons (emoji)')], ['lightArea', L('　↳ Işık alanları', '　↳ Light areas')], ['dims', L('Ölçüler', 'Dimensions')], ['sketch', L('Çizimler (kalem & 2B çizim)', 'Sketches & 2D drafting')], ['site', L('Arsa & dış zeminler', 'Site parcel & outdoor zones')], ...(groundP(P).tp.length ? [['terrain', L('Arazi: eş yükselti eğrileri & kotlar', 'Terrain: contours & spot heights')]] : [])].map(([k, l]) => `<label class="f"><span>${l}</span><input type="checkbox" data-k="layer" data-p="${k}" ${layersVis[k] ? 'checked' : ''}></label>`).join('');
+  h += `<h4 data-g="disp">${L('Planda göster', 'Show on the plan')}</h4>` + [['bg', L('Arka plan görseli', 'Background image')], ['rooms', L('Odalar', 'Rooms')], ['walls', L('Duvarlar & açıklıklar', 'Walls & openings')], ['furn', L('Mobilya', 'Furniture')], ['furnLabel', L('　↳ Mobilya yazıları', '　↳ Furniture labels')], ['furnIcon', L('　↳ Mobilya simgeleri (emoji)', '　↳ Furniture icons (emoji)')], ['lightArea', L('　↳ Işık alanları', '　↳ Light areas')], ['dims', L('Ölçüler', 'Dimensions')], ['sketch', L('Çizimler (kalem & 2B çizim)', 'Sketches & 2D drafting')], ['site', L('Arsa & dış zeminler', 'Site parcel & outdoor zones')], ...(groundP(P).tp.length ? [['terrain', L('Arazi: eş yükselti eğrileri & kotlar', 'Terrain: contours & spot heights')]] : [])].map(([k, l]) => `<label class="f"><span>${l}</span><input type="checkbox" data-k="layer" data-p="${k}" ${layersVis[k] ? 'checked' : ''}></label>`).join('');
   if (P.floors.length > 1) {
     // Kat izdüşümü (issue #26): aç/kapa, referans kat, opaklık
     const opts = [['prev', L('Bir alt kat', 'Floor below')], ...P.floors.filter(x => x !== f).map(x => [x.id, x.name])];
@@ -10545,16 +10601,16 @@ function projectPanel() {
       if (!underlayFloor()) h += `<p class="muted" style="margin:0 0 6px">${L('Zemin katın altında kat yok — başka bir referans kat seç.', 'There is no floor below the ground floor — pick another reference floor.')}</p>`;
     }
   }
-  h += `<h4>${L('Arka plan görseli', 'Background image')}</h4>`;
+  h += `<h4 data-g="disp">${L('Arka plan görseli', 'Background image')}</h4>`;
   if (P.bg) h += bgFields(false);
   else h += `<p class="muted" style="margin:0 0 6px">${L('Kroki / mevcut plan görselini altlık olarak ekleyip üzerinden çizebilirsin.', 'Import a blueprint or floor plan image as an underlay to trace over.')}</p><div class="row"><button class="btn sm" data-act="bgadd">${L('🖼 Görsel ekle', '🖼 Add image')}</button></div>`;
   h += `<h4>${L('Kesit & görünüş', 'Sections & elevations')}</h4><div class="row"><button class="btn sm" data-act="archview">${L('📐 Görünüşler ve kesitler', '📐 Elevations & sections')}</button></div><p class="muted" style="margin:0 0 6px">${L('Dört cephe görünüşü kat kotlarıyla; kesit eklemek için 🔪 Kesit aracı (L).', 'Four facade elevations with floor levels; add a section with the 🔪 Section tool (L).')}</p>`;
-  h += `<h4>🏷 ${L('Kat adı', 'Floor name')}</h4>` + fld(L('Ad', 'Name'), 'floor', 'name', f.name, { type: 'text' });
+  h += `<h4 data-g="floor">🏷 ${L('Kat adı', 'Floor name')}</h4>` + fld(L('Ad', 'Name'), 'floor', 'name', f.name, { type: 'text' });
   h += floorLevelHtml(f);
-  h += `<h4>${L('Kat yüksekliği', 'Floor height')} – ${esc(f.name)}</h4>` + fld(L('Duvar yüksekliği (cm)', 'Wall height (cm)'), 'floor', 'wallH', floorH(f), { min: FLOOR_H_MIN, max: FLOOR_H_MAX })
+  h += `<h4 data-g="floor">${L('Kat yüksekliği', 'Floor height')} – ${esc(f.name)}</h4>` + fld(L('Duvar yüksekliği (cm)', 'Wall height (cm)'), 'floor', 'wallH', floorH(f), { min: FLOOR_H_MIN, max: FLOOR_H_MAX })
     + `<div class="row"><button class="btn sm" data-act="wallhfloor">⬆ ${L('Bu kattaki duvarlara uygula', 'Apply to walls on this floor')}</button>${f.wallH ? `<button class="btn sm" data-act="floorhreset" title="${L('Proje varsayılanına dön', 'Back to the project default')}">↺ ${P.wallH} cm</button>` : ''}</div>`
     + `<p class="muted" style="margin:0 0 6px">${L('Yeni duvarlar bu yüksekliği alır; 3B’de üst katlar bu yüksekliğe göre dizilir.', 'New walls get this height; in 3D the floors above stack on it.')}</p>`;
-  h += `<h4>${L('Kat döşemesi', 'Floor slab')} – ${esc(f.name)}</h4>`;
+  h += `<h4 data-g="floor">${L('Kat döşemesi', 'Floor slab')} – ${esc(f.name)}</h4>`;
   h += `<label class="f"><span>${L('Döşemeyi göster', 'Show floor slab')}</span><input type="checkbox" data-k="floor" data-p="slabOn" ${f.noSlab ? '' : 'checked'}></label>`;
   if (f.noSlab) h += `<p class="muted" style="margin:0 0 6px">${L('Bu katın otomatik döşemesi 3B’de ve kesitlerde çizilmez; serbest döşemeler ve oda zeminleri kalır.', 'This floor’s automatic slab is not drawn in 3D or in sections; free slabs and room floors stay.')}</p>`;
   else h += fld(L('Malzeme', 'Material'), 'floor', 'slabFloor', f.slabFloor || 'none', { sel: floorOpts() }) + (f.slabFloor === 'glass' ? glassFld('floor', f) : '')
@@ -10564,14 +10620,14 @@ function projectPanel() {
   h += texturesPanelHtml();
   h += groundPanelHtml();
   const rooms = f.rooms; let tot = 0;
-  h += `<h4>${L('Odalar', 'Rooms')} – ${esc(f.name)}</h4>`;
+  h += `<h4 data-g="qty">${L('Odalar', 'Rooms')} – ${esc(f.name)}</h4>`;
   if (!rooms.length) h += `<p class="muted" style="margin:0">${L('Henüz oda yok. “Oda algıla” aracı ile kapalı alanlara tıkla.', 'No rooms yet. Click inside enclosed areas with the “Auto Room” tool.')}</p>`;
   rooms.forEach(r => { const a = polyArea(r.pts); tot += a; h += `<div class="stat" style="cursor:pointer" data-sel="${r.id}"><span>${esc(r.name)}</span><b>${fmtArea(a)}</b></div>`; });
   if (rooms.length) h += `<div class="stat"><span><b>${L('Toplam', 'Total')}</b></span><b>${fmtArea(tot)}</b></div>`;
   const wl = f.walls.reduce((s, w) => s + wLen(w), 0);
-  h += `<h4>${L('Özet', 'Summary')}</h4><div class="stat"><span>${L('Duvar sayısı / uzunluk', 'Walls / total length')}</span><b>${f.walls.length} / ${fmtLen(wl)}</b></div><div class="stat"><span>${L('Kapı', 'Doors')}</span><b>${f.ops.filter(o => o.type !== 'window').length}</b></div><div class="stat"><span>${L('Pencere', 'Windows')}</span><b>${f.ops.filter(o => o.type === 'window').length}</b></div>`;
+  h += `<h4 data-g="qty">${L('Özet', 'Summary')}</h4><div class="stat"><span>${L('Duvar sayısı / uzunluk', 'Walls / total length')}</span><b>${f.walls.length} / ${fmtLen(wl)}</b></div><div class="stat"><span>${L('Kapı', 'Doors')}</span><b>${f.ops.filter(o => o.type !== 'window').length}</b></div><div class="stat"><span>${L('Pencere', 'Windows')}</span><b>${f.ops.filter(o => o.type === 'window').length}</b></div>`;
   const cnt = {}; f.furn.forEach(x => { const nm = BYID[x.type] ? itemName(BYID[x.type]) : x.name; cnt[nm] = (cnt[nm] || 0) + 1; });
-  if (Object.keys(cnt).length) h += `<h4>${L('Mobilya listesi', 'Furniture list')}</h4>` + Object.entries(cnt).map(([k, v]) => `<div class="stat"><span>${esc(k)}</span><b>× ${v}</b></div>`).join('');
+  if (Object.keys(cnt).length) h += `<h4 data-g="qty">${L('Mobilya listesi', 'Furniture list')}</h4>` + Object.entries(cnt).map(([k, v]) => `<div class="stat"><span>${esc(k)}</span><b>× ${v}</b></div>`).join('');
   return h;
 }
 // ışık ayarları (#120): aç / kapa, parlaklık (lümen + Loş / Normal / Parlak), renk sıcaklığı ya da özel renk, spot açısı
@@ -10780,6 +10836,8 @@ $('#props').addEventListener('change', e => { if (e.target.dataset.p) { applyPro
 $('#props').addEventListener('click', e => onPropsClick(e));
 function onPropsClick(e) {
   const s = e.target.closest('[data-sel]'); if (s) { sel = [s.dataset.sel]; refresh(); return; }
+  const pm = e.target.closest('[data-pmore]');
+  if (pm) { const r = pm.getBoundingClientRect(); openCtxMenu({ clientX: r.right, clientY: r.bottom + 2 }, { panel: true, ids: sel.slice() }); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, os = selObjs(), f = F();
   if (runObjAction(a, { os, f, data: b.dataset })) return;
