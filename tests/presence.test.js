@@ -79,6 +79,13 @@ function makeWorkerEnv(allowedOrigins = 'https://mewego.github.io') {
     setWebSocketAutoResponse(pair) { this.autoResponse = pair; },
     acceptWebSocket(ws) { sockets.push(ws); },
     getWebSockets() { return sockets.slice(); },
+    autoTs: new Map(),
+    getWebSocketAutoResponseTimestamp(ws) { return this.autoTs.get(ws) || null; },
+    storage: {
+      alarmAt: null,
+      async getAlarm() { return this.alarmAt; },
+      async setAlarm(t) { this.alarmAt = t; },
+    },
   };
   let room = null;
   let idNames = [];
@@ -298,6 +305,9 @@ function makeClientEnv(initialLang = 'en', loc = { protocol: 'https:', hostname:
   assert.ok(presLine, 'const pres missing from app.js');
   const presUrlLine = /^const\s+PRESENCE_URL\s*=\s*.*$/m.exec(appSrc);
   assert.ok(presUrlLine, 'const PRESENCE_URL missing from app.js');
+  const idleLine = /^const\s+PRESENCE_IDLE_MS\s*=\s*.*$/m.exec(appSrc);
+  assert.ok(idleLine, 'const PRESENCE_IDLE_MS missing from app.js');
+  const doc = { hidden: false, addEventListener(ev, fn) { (listeners.doc[ev] = listeners.doc[ev] || []).push(fn); } };
 
   const api = new Function(
     'location', 'navigator', 'window', 'document', 'WebSocket', '$', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'initialLang', 'localStorage',
@@ -306,6 +316,7 @@ function makeClientEnv(initialLang = 'en', loc = { protocol: 'https:', hostname:
     let lang = initialLang;
     const L = (tr, en) => (lang === 'en' ? en : tr);
     ${presUrlLine[0].replace(/\r$/, '')}
+    ${idleLine[0].replace(/\r$/, '')}
     ${presLine[0].replace(/\r$/, '')}
     ${fnSrcOf(appSrc, 'presenceEndpoint')}
     ${fnSrcOf(appSrc, 'presenceParseCount')}
@@ -337,7 +348,7 @@ function makeClientEnv(initialLang = 'en', loc = { protocol: 'https:', hostname:
     loc,
     { onLine: true },
     { addEventListener(ev, fn) { (listeners.win[ev] = listeners.win[ev] || []).push(fn); } },
-    { hidden: false, addEventListener(ev, fn) { (listeners.doc[ev] = listeners.doc[ev] || []).push(fn); } },
+    doc,
     StubWebSocket,
     sel => nodes[sel] || null,
     (fn, ms) => { const id = nextId++; timers.push({ id, fn, ms, cleared: false }); return id; },
@@ -348,7 +359,7 @@ function makeClientEnv(initialLang = 'en', loc = { protocol: 'https:', hostname:
     store,
   );
 
-  return { api, nodes, openedSockets, timers, intervals, listeners, store };
+  return { api, nodes, openedSockets, timers, intervals, listeners, store, doc };
 }
 
 test('presenceEndpoint resolves production URLs, local skips, and ?presence overrides', () => {
@@ -481,4 +492,92 @@ test('PresenceRoom counts tabs of the same browser once', async () => {
   assert.strictEqual(sockets[1].sent.at(-1), '{"online":4}');
   await room.webSocketClose(sockets[1], 1000, '');
   assert.strictEqual(sockets[2].sent.at(-1), '{"online":3}');
+});
+
+test('PresenceRoom drops sockets that stopped pinging and sweeps them with an alarm', async () => {
+  const { worker, env, ctx, sockets, ensureRoom } = makeWorkerEnv();
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const open = d => worker.fetch(new Request('https://presence.example/ws?d=' + d, {
+      headers: { Upgrade: 'websocket', Origin: 'https://mewego.github.io' },
+    }), env);
+    await open('browserAAAA1');
+    await open('browserBBBB2');
+    await open('browserCCCC3');
+    assert.strictEqual(sockets[0].sent.at(-1), '{"online":3}');
+    assert.strictEqual(ctx.storage.alarmAt, now + 60000, 'a sweep is scheduled while sockets are open');
+    const room = ensureRoom();
+
+    // A keeps pinging through the edge auto-response, B through a woken DO, C goes silent.
+    now += 100000;
+    ctx.autoTs.set(sockets[0], new Date(now));
+    await room.webSocketMessage(sockets[1], 'ping');
+    now += 100000; // C silent for 200 s, A / B last seen 100 s ago
+    ctx.storage.alarmAt = null;
+    await room.alarm();
+    assert.ok(sockets[2].closed, 'the silent socket is closed');
+    assert.strictEqual(sockets[0].sent.at(-1), '{"online":2}', 'the others are told at once');
+    assert.strictEqual(ctx.storage.alarmAt, now + 60000, 'the sweep re-arms');
+    const res = await worker.fetch(new Request('https://presence.example/count'), env);
+    assert.deepStrictEqual(JSON.parse(await res.text()), { online: 2 });
+
+    // Nothing stale: no broadcast. Everyone gone: no new alarm.
+    const sent = sockets[0].sent.length;
+    ctx.autoTs.set(sockets[0], new Date(now));
+    await room.webSocketMessage(sockets[1], 'ping');
+    ctx.storage.alarmAt = null;
+    await room.alarm();
+    assert.strictEqual(sockets[0].sent.length, sent);
+    sockets[0].close(1000); sockets[1].close(1000);
+    ctx.storage.alarmAt = null;
+    await room.alarm();
+    assert.strictEqual(ctx.storage.alarmAt, null);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('presence client disconnects a tab hidden for 5 minutes and reconnects when shown', () => {
+  const env = makeClientEnv('en', { protocol: 'http:', hostname: '127.0.0.1', search: '?presence=ws://127.0.0.1:8787/ws' });
+  env.api.presenceBoot();
+  const ws1 = env.openedSockets[0];
+  ws1.onopen();
+  ws1.onmessage({ data: '{"online":3}' });
+
+  // Hidden briefly, then shown: the timer is cancelled and the socket stays.
+  env.doc.hidden = true;
+  env.listeners.doc.visibilitychange.forEach(fn => fn());
+  const t1 = env.timers.at(-1);
+  assert.strictEqual(t1.ms, 5 * 60000);
+  env.doc.hidden = false;
+  env.listeners.doc.visibilitychange.forEach(fn => fn());
+  assert.ok(t1.cleared);
+  assert.strictEqual(ws1.readyState, 1);
+
+  // Hidden for 5 minutes: disconnected, no retry, the online event does not reconnect it.
+  env.doc.hidden = true;
+  env.listeners.doc.visibilitychange.forEach(fn => fn());
+  const timersBefore = env.timers.length;
+  env.timers.at(-1).fn();
+  assert.strictEqual(ws1.readyState, 3);
+  assert.strictEqual(env.api.pres.idle, true);
+  assert.strictEqual(env.timers.length, timersBefore, 'no reconnect scheduled while hidden');
+  env.listeners.win.online.forEach(fn => fn());
+  assert.strictEqual(env.openedSockets.length, 1);
+
+  // Shown again: reconnects immediately.
+  env.doc.hidden = false;
+  env.listeners.doc.visibilitychange.forEach(fn => fn());
+  assert.strictEqual(env.api.pres.idle, false);
+  assert.strictEqual(env.openedSockets.length, 2);
+});
+
+test('presence client opened in a background tab starts the idle timer', () => {
+  const env = makeClientEnv('en', { protocol: 'http:', hostname: '127.0.0.1', search: '?presence=ws://127.0.0.1:8787/ws' });
+  env.doc.hidden = true;
+  env.api.presenceBoot();
+  assert.strictEqual(env.openedSockets.length, 1);
+  assert.strictEqual(env.timers.at(-1).ms, 5 * 60000);
 });
