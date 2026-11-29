@@ -278,6 +278,14 @@ const OPENINGS = [
   { id: 'gate', name: 'Bahçe Kapısı', en: 'Garden Gate', w: 100, h: 110, sill: 0 },
   { id: 'gate2', name: 'Çift Kanatlı Bahçe Kapısı', en: 'Double Garden Gate', w: 300, h: 110, sill: 0 },
   { id: 'gateslide', name: 'Sürgülü Bahçe Kapısı', en: 'Sliding Garden Gate', w: 400, h: 110, sill: 0 },
+  { id: 'gatewood', name: 'Ahşap Bahçe Kapısı', en: 'Wooden Garden Gate', w: 100, h: 120, sill: 0, extra: { gs: 'wood' } },
+  { id: 'gatepicket', name: 'Çıtalı Bahçe Kapısı', en: 'Picket Garden Gate', w: 100, h: 110, sill: 0, extra: { gs: 'picket' } },
+  { id: 'gateiron', name: 'Ferforje Bahçe Kapısı', en: 'Wrought-Iron Gate', w: 110, h: 150, sill: 0, extra: { gs: 'iron' } },
+  { id: 'gate2iron', name: 'Çift Kanatlı Ferforje Kapı', en: 'Double Wrought-Iron Gate', w: 320, h: 170, sill: 0, extra: { gs: 'iron' } },
+  { id: 'gateslats', name: 'Modern Çıtalı Kapı', en: 'Modern Slatted Gate', w: 110, h: 180, sill: 0, extra: { gs: 'slats' } },
+  { id: 'gatemesh', name: 'Tel Bahçe Kapısı', en: 'Wire Mesh Gate', w: 100, h: 150, sill: 0, extra: { gs: 'mesh' } },
+  { id: 'gateslidemetal', name: 'Sürgülü Araç Kapısı', en: 'Sliding Driveway Gate', w: 450, h: 160, sill: 0, extra: { gs: 'metal' } },
+  { id: 'gap', name: 'Çit Boşluğu (Geçit)', en: 'Fence Gap (Opening)', w: 100, h: 110, sill: 0 },
   { id: 'window', name: 'Pencere', en: 'Window', w: 120, h: 120, sill: 90 },
   { id: 'window2', name: 'Geniş Pencere', en: 'Wide Window', w: 200, h: 140, sill: 70 },
   { id: 'wsmall', name: 'Küçük Pencere', en: 'Small Window', w: 60, h: 60, sill: 130 },
@@ -409,7 +417,8 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const wLen = w => dist(w.a, w.b);
-const GATE_PRESET = { gate: 'door', gate2: 'double', gateslide: 'slide' }; // bahçe kapısı ön ayarları (app.js ile aynı)
+const GATE_PRESET = { gate: 'door', gate2: 'double', gateslide: 'slide', gatewood: 'door', gatepicket: 'door', gateiron: 'door', gate2iron: 'double', gateslats: 'door', gatemesh: 'door', gateslidemetal: 'slide', gap: 'arch' }; // bahçe kapısı ön ayarları (app.js ile aynı)
+const GATE_STYLES = ['wood', 'picket', 'iron', 'slats', 'mesh', 'metal', 'glass']; // op.gs (app.js GATE_STYLES)
 const opType = id => GATE_PRESET[id] || ((id.startsWith('window') || id === 'wsmall') ? 'window' : id);
 const fmtArea = c2 => (c2 / 10000).toFixed(2) + ' m²';
 const fmtLen = cm => (cm / 100).toFixed(2) + ' m';
@@ -3296,6 +3305,8 @@ function mkOp(f, a) {
       o.flip = hi - e > s - lo + 1 ? 1 : 0;
     }
   }
+  if (def.extra && def.extra.gs) o.gs = def.extra.gs; // kapı stili kartı
+  if (GATE_STYLES.includes(a.gateStyle)) o.gs = a.gateStyle;
   if (DOOR_MATS.includes(a.material)) o.mat = a.material;
   if (a.glass === 'frosted' || a.glass === 'clear') o.glass = a.glass;
   if (typeof a.color === 'string' && a.color) o.color = a.color;
@@ -4183,6 +4194,7 @@ tool('add_opening',
   {
     wallId: { type: 'string', description: 'Target wall id (see summarize).' },
     opening: { type: 'string', enum: OPENINGS.map(o => o.id), description: 'Preset id. Default "door".' },
+    gateStyle: { type: 'string', enum: GATE_STYLES, description: 'Garden gate leaf style on a fence / railing (wood, picket, iron, slats, mesh, metal, glass). Omit to match the fence. Gate presets (gatewood, gateiron, ...) set it.' },
     d: { type: 'number', description: 'Distance in cm from the wall\'s a-end to the opening centre. Default: wall centre.' },
     w: { type: 'number', description: 'Override width in cm.' },
     h: { type: 'number', description: 'Override height in cm.' },

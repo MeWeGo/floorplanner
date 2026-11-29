@@ -348,6 +348,14 @@ const OPENINGS = [
   { id: 'gate', name: 'Bahçe Kapısı', en: 'Garden Gate', w: 100, h: 110, sill: 0, icon: '🏡' },
   { id: 'gate2', name: 'Çift Kanatlı Bahçe Kapısı', en: 'Double Garden Gate', w: 300, h: 110, sill: 0, icon: '🏡' },
   { id: 'gateslide', name: 'Sürgülü Bahçe Kapısı', en: 'Sliding Garden Gate', w: 400, h: 110, sill: 0, icon: '↔️' },
+  { id: 'gatewood', name: 'Ahşap Bahçe Kapısı', en: 'Wooden Garden Gate', w: 100, h: 120, sill: 0, icon: '🚪', extra: { gs: 'wood' } },
+  { id: 'gatepicket', name: 'Çıtalı Bahçe Kapısı', en: 'Picket Garden Gate', w: 100, h: 110, sill: 0, icon: '🏡', extra: { gs: 'picket' } },
+  { id: 'gateiron', name: 'Ferforje Bahçe Kapısı', en: 'Wrought-Iron Gate', w: 110, h: 150, sill: 0, icon: '⚜️', extra: { gs: 'iron' } },
+  { id: 'gate2iron', name: 'Çift Kanatlı Ferforje Kapı', en: 'Double Wrought-Iron Gate', w: 320, h: 170, sill: 0, icon: '⚜️', extra: { gs: 'iron' } },
+  { id: 'gateslats', name: 'Modern Çıtalı Kapı', en: 'Modern Slatted Gate', w: 110, h: 180, sill: 0, icon: '▤', extra: { gs: 'slats' } },
+  { id: 'gatemesh', name: 'Tel Bahçe Kapısı', en: 'Wire Mesh Gate', w: 100, h: 150, sill: 0, icon: '🕸️', extra: { gs: 'mesh' } },
+  { id: 'gateslidemetal', name: 'Sürgülü Araç Kapısı', en: 'Sliding Driveway Gate', w: 450, h: 160, sill: 0, icon: '🚗', extra: { gs: 'metal' } },
+  { id: 'gap', name: 'Çit Boşluğu (Geçit)', en: 'Fence Gap (Opening)', w: 100, h: 110, sill: 0, icon: '⬚' },
   { id: 'window', name: 'Pencere', en: 'Window', w: 120, h: 120, sill: 90, icon: '🪟' },
   { id: 'window2', name: 'Geniş Pencere', en: 'Wide Window', w: 200, h: 140, sill: 70, icon: '🪟' },
   { id: 'wsmall', name: 'Küçük Pencere', en: 'Small Window', w: 60, h: 60, sill: 130, icon: '🪟' },
@@ -597,12 +605,19 @@ function cleanFence(w) { if (w && w.fs != null && (w.wt !== 'fence' || !FENCE_ST
    kapı gibi açar), arch boş geçittir. Kanat çitin stilini izler (gateKind), rengi op.color ya da çitin rengi (gateCol). */
 const GATE_TYPES = new Set(['door', 'double', 'slide']);
 const isGate = (o, w) => !!o && !!w && isLowWall(w) && GATE_TYPES.has(o.type);
-function gateKind(w) {
+// kapı stili (op.gs, isteğe bağlı; yok = çitin stiline uyar): kanadın dolgusu ve varsayılan rengi
+const GATE_STYLES = { wood: ['Ahşap tahta', 'Wood planks'], picket: ['Ahşap çıtalı', 'Wood pickets'], iron: ['Ferforje', 'Wrought iron'], slats: ['Modern yatay çıta', 'Modern horizontal slats'], mesh: ['Tel', 'Wire mesh'], metal: ['Dolu metal', 'Solid metal'], glass: ['Cam', 'Glass'] };
+const GATE_STYLE_KIND = { wood: 'boards', picket: 'picket', iron: 'bars', slats: 'slats', mesh: 'mesh', metal: 'solid', glass: 'glass' };
+const GATE_STYLE_COL = { wood: '#8b5e3c', picket: '#a47148', iron: '#2b2d31', slats: '#6b4a2f', mesh: '#4b5563', metal: '#374151', glass: '#6b7280' };
+const gateStyle = o => o && Object.prototype.hasOwnProperty.call(GATE_STYLES, o.gs) ? o.gs : '';
+function gateKind(w, o) {
+  if (gateStyle(o)) return GATE_STYLE_KIND[o.gs];
   if (w.wt === 'railing') return railStyle(w);
   const s = fenceStyle(w); return s === 'iron' ? 'bars' : s === 'slats' ? 'slats' : s === 'mesh' ? 'mesh' : 'boards';
 }
 function gateCol(o, w, lt = true) {
   if (o && o.color) return o.color;
+  if (gateStyle(o)) return GATE_STYLE_COL[o.gs];
   if (w.wt === 'railing') return w.color || (railStyle(w) === 'solid' ? (lt ? '#faf8f5' : '#e2e8f0') : (lt ? '#6b7280' : '#9ca3af'));
   const s = fenceStyle(w);
   if (s === 'iron') return '#2b2d31';
@@ -7249,10 +7264,10 @@ function snapPt(p, from, e, ignore) {
   if (by) { q.y = by.y; guides.push({ from: by, axis: 'y' }); }
   return { ...q, hit: null, guides };
 }
-function wallNear(p, maxD = 40) {
+function wallNear(p, maxD = 40, ok = null) {
   let best = null;
   for (const w of F().walls) {
-    if (w.hidden) continue;
+    if (w.hidden || (ok && !ok(w))) continue;
     const A = wallArc(w); // #202: eğri duvarda izdüşüm yay üstünde, t yay boyunun oranı, u teğet
     if (A) { const ap = arcProject(A, p), an = ap.ang * Math.PI / 180; if (ap.dist < maxD && (!best || ap.dist < best.pr.d)) best = { w, pr: { t: ap.t, q: ap.q, d: ap.dist }, u: { x: Math.cos(an), y: Math.sin(an) } }; continue; }
     const pr = segProj(p, w.a, w.b); if (pr.d < maxD && (!best || pr.d < best.pr.d)) best = { w, pr };
@@ -7699,7 +7714,11 @@ function setWallType(w, v) {
 function toolWall(a, b) { const w = mkWall(a, b); if (ui.btn === 'railing') { setWallType(w, 'railing'); if (ui.railRs && ui.railRs !== 'bars') w.rs = ui.railRs; } return w; }
 function mkWall(a, b) { return { id: uid(), a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, t: P.wallT, h: curFloorH(), wt: 'solid' }; }
 // bahçe kapısı ön ayarları sıradan kapı türleriyle saklanır: çit / korkuluk üstünde kapı = bahçe kapısı (gateKind, gates3D)
-const GATE_PRESET = { gate: 'door', gate2: 'double', gateslide: 'slide' };
+const GATE_PRESET = { gate: 'door', gate2: 'double', gateslide: 'slide', gatewood: 'door', gatepicket: 'door', gateiron: 'door', gate2iron: 'double', gateslats: 'door', gatemesh: 'door', gateslidemetal: 'slide', gap: 'arch' };
+// bahçe kapısı / çit boşluğu kartları: kütüphanede Yapı & Dış'ta; yalnız çit / korkuluğa oturur, çitten uzağa tıklanınca kendi kısa çitiyle kurulur
+const isGateCard = def => !!def && !def.preset && Object.prototype.hasOwnProperty.call(GATE_PRESET, def.id);
+// serbest bahçe kapısı: kapı stiline uyan kısa çit (iki yanda 25 cm), kapı ortada
+const GATE_FENCE = { wood: 'picket', picket: 'picket', iron: 'iron', slats: 'slats', mesh: 'mesh', metal: 'brick', glass: 'picket' };
 function opType(id) { return GATE_PRESET[id] || (id.startsWith('window') || id === 'wsmall' ? 'window' : id); }
 function mkOp(def, wall, d) {
   const L = wallLen(wall); const w = def.w;
@@ -8509,7 +8528,7 @@ function updateGhost() {
     else if (!ui.shift) magnet(f);
     ui.ghost = f;
   } else {
-    const n = wallNear(p, 45); if (!n) return;
+    const n = wallNear(p, 45, isGateCard(placing.def) ? isLowWall : null); if (!n) return;
     const { w, pr } = n, L = wallLen(w), u = n.u || { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
     const op = mkOp(placing.def, w, pr.t * L); op.id = 'ghost';
     const side = ((p.x - pr.q.x) * -u.y + (p.y - pr.q.y) * u.x) >= 0 ? 1 : -1; op.side = placing.side || side;
@@ -9781,7 +9800,14 @@ function finishShapeDrag(d, e) {
 }
 function placeAt(raw) {
   const f = F();
-  if (!ui.ghost) { if (placing.type === 'op') toast(L('Kapı/pencere için bir duvarın yakınına tıkla', 'Click near a wall to place a door/window')); return; }
+  if (!ui.ghost && placing.type === 'op' && isGateCard(placing.def) && placing.def.id !== 'gap' && raw) { // çitten uzakta: kapı kendi kısa çitiyle kurulur
+    const d = placing.def, gs = (d.extra && d.extra.gs) || 'wood', half = d.w / 2 + 25, p = ui.snap ? snapToGrid(raw) : raw;
+    const w = mkWall({ x: p.x - half, y: p.y }, { x: p.x + half, y: p.y }); setWallType(w, 'fence'); setFenceStyle(w, GATE_FENCE[gs] || 'picket'); w.h = d.h;
+    f.walls.push(w); const o = mkOp(d, w, half); f.ops.push(o); sel = [o.id]; ui.opSrc[o.id] = d.id;
+    commit(); refresh(); toast(L('🚪 Bahçe kapısı kendi çitiyle kuruldu — çiti uzatabilir ya da döndürebilirsin', '🚪 Gate placed with its own short fence — you can extend or turn the fence'));
+    return;
+  }
+  if (!ui.ghost) { if (placing.type === 'op') toast(isGateCard(placing.def) ? L('Çit boşluğu için bir çite ya da korkuluğa tıkla', 'Click a fence or railing to make a gap') : L('Kapı/pencere için bir duvarın yakınına tıkla', 'Click near a wall to place a door/window')); return; }
   if (placing.type === 'furn') {
     const o = { ...ui.ghost, id: uid() }; f.furn.push(o); sel = [o.id];
     if (o.k === 'stairs' && stairReachesUp(o, f)) { // üst kata ulaşan merdiven: üst katta merdivenle birlikte hareket eden boşluk
@@ -10250,6 +10276,7 @@ function renderProps() {
     if (o.type === 'door' || o.type === 'double') h += `<label class="f"><span>${L('Açık (90°)', 'Open (90°)')}</span><input type="checkbox" data-k="op" data-p="open" ${o.open ? 'checked' : ''}></label>`;
     else if (o.type === 'slide') h += `<label class="f"><span>${L('Açık', 'Open')}</span><input type="checkbox" data-k="op" data-p="open" ${o.open ? 'checked' : ''}></label>`;
     if (gate) {
+      h += fld(L('Kapı stili', 'Gate style'), 'op', 'gs', gateStyle(o), { sel: Object.assign({ '': L('Çite uysun', 'Match the fence') }, biOpts(GATE_STYLES)) });
       h += fld(L('Kapı rengi', 'Gate colour'), 'op', 'color', gateCol(o, hostW), { type: 'color' });
       h += `<div class="stat">${L('Kanat çitin stiline uyar. Açmak / kapatmak için kapıya tıklayın.', 'The gate matches the fence style. Click it to open or close it.')}</div>`;
     } else if (isDoorOp(o)) {
@@ -10728,6 +10755,7 @@ function applyProp(t, final) {
     else if (k === 'draft' && p === 'r') { if (o.shape === 'circle') { const c = o.pts[0], q = o.pts[1], m = dist(c, q) || 1, r = Math.max(1, v); o.pts[1] = { x: c.x + (q.x - c.x) / m * r, y: c.y + (q.y - c.y) / m * r }; } }
     else if (k === 'draft' && p === 'w') { o.w = clamp(v, 0.5, 60); }
     else if (k === 'op' && p === 'open') { o.open = v ? 90 : 0; }
+    else if (k === 'op' && p === 'gs') { if (GATE_STYLES[v]) { o.gs = v; delete o.color; } else delete o.gs; } // kapı stili: renk stilin rengine döner
     else if (k === 'op' && p === 'type') {
       o[p] = v; if (v === 'window' && o.sill === 0) { o.sill = 90; o.h = 120; } if (v !== 'window' && o.sill > 0) { o.sill = 0; o.h = 210; }
       const hw = F().walls.find(x => x.id === o.wall); // çit / korkuluk: bahçe kapısı çitin boyunda; sürgülüye geçince boş çit olan yana kayar
@@ -11082,10 +11110,11 @@ function buildLib() {
     items += OPENINGS.filter(o => matches(o) && opFits(opDefLast(o))).map(opCard).join('');
     items += CATALOG.filter(c => matches(c) && fits(c)).map(c => card('furn', c, libSz(c.w, c.d))).join('');
     items += shapes.filter(s => matches(s) && fits(s)).map(shapeCard).join('');
-  } else if (ui.cat === 0) items = OPENINGS.filter(o => opFits(opDefLast(o))).map(opCard).join('') + presets.filter(p => p.kind === 'op' && preFits(p)).map(presetCard).join('');
+  } else if (ui.cat === 0) items = OPENINGS.filter(o => !isGateCard(o) && opFits(opDefLast(o))).map(opCard).join('') + presets.filter(p => p.kind === 'op' && preFits(p)).map(presetCard).join('');
   else if (ui.cat === LIBCATS.length - 1) items = `<button class="item fs-new" data-fsnew="1" title="${L('Kendi mobilyanı parçalardan tasarla', 'Design your own furniture from parts')}"><div class="ic">🧩</div><div>${L('Mobilya oluştur', 'Create furniture')}</div><div class="sz">${L('stüdyo', 'studio')}</div></button>` + presets.filter(preFits).map(presetCard).join('') + shapes.filter(fits).map(shapeCard).join('')
     + (presets.length || shapes.length ? '' : `<p class="muted">${L('Bir kapı, pencere ya da mobilyayı seçip “💾 Kütüphaneye kaydet” ile buraya ekle.', 'Select a door, window or furniture item and use “💾 Save to library” to add it here.')}</p>`);
-  else items = CATALOG.filter(c => c.cat === ui.cat - 1 && fits(c)).map(c => card('furn', c, libSz(c.w, c.d))).join('');
+  else items = (ui.cat - 1 === CATS_EN.indexOf('Structure & Outdoor') ? OPENINGS.filter(o => isGateCard(o) && opFits(opDefLast(o))).map(opCard).join('') : '') // bahçe kapıları + çit boşluğu en başta
+    + CATALOG.filter(c => c.cat === ui.cat - 1 && fits(c)).map(c => card('furn', c, libSz(c.w, c.d))).join('');
   $('#items').innerHTML = items || `<p class="muted">${libSizeOn() && ui.cat !== LIB_COMM ? L('Bu ölçülere sığan öğe yok', 'Nothing here fits these sizes') : L('Sonuç yok', 'No results')}</p>`;
   updateTools();
 }
@@ -16206,7 +16235,7 @@ function archPrims(spec) {
           for (const [r0, r1] of lowWallSolid(L, ops)) { const a = Math.max(r0 / L, t0), b = Math.min(r1 / L, t1); if (b - a > 1e-6) face(cOf(a, b), WE, WE + H, rm); }
           for (const o of ops) {
             if (!GATE_TYPES.has(o.type) || o.d / L < t0 || o.d / L > t1) continue;
-            const gk = gateKind(w), gcol = gateCol(o, w, true), Hg = Math.max(30, Math.min(+o.h || H, H)), sd = o.side || 1, off = sd * (1 + 6 / Math.max(2, +w.t || 8));
+            const gk = gateKind(w, o), gcol = gateCol(o, w, true), Hg = Math.max(30, Math.min(+o.h || H, H)), sd = o.side || 1, off = sd * (1 + 6 / Math.max(2, +w.t || 8));
             for (const lv of gateLeaves(w, L, ops, o)) {
               const c = at((lv.a + lv.b) / 2 / L), q0 = pr(at(lv.a / L)), q1 = pr(at(lv.b / L)), dq = pr(lv.side ? { x: c.x + nx * off, y: c.y + ny * off } : c);
               const [g0, g1] = inCrop(Math.min(q0.s, q1.s), Math.max(q0.s, q1.s)); if (g1 - g0 < 0.5) continue;
@@ -16268,6 +16297,7 @@ function gateElevSvg(p, X, Y, st, C = pal(true), mode = '2d', attrStr = '') {
   if (!p.edge && ix1 - ix0 > 2 && iy1 - iy0 > 2) {
     let d = '';
     if (k === 'boards') for (let x = ix0 + 11; x < ix1 - 1; x += 11) d += `M${x} ${iy0}V${iy1}`;
+    else if (k === 'picket') for (let x = ix0 + 4; x < ix1 - 3; x += 13) d += `M${x} ${yt - 4}V${iy1}M${x + 8} ${yt - 4}V${iy1}`;
     else if (k === 'bars') for (let x = ix0 + 12; x < ix1 - 1; x += 12) d += `M${x} ${iy0}V${iy1}`;
     else if (k === 'slats') for (let y = iy1 - 15; y > iy0 + 1; y -= 15) d += `M${ix0} ${y}H${ix1}`;
     else if (k === 'mesh') { for (let x = ix0 + 10; x < ix1; x += 10) d += `M${x} ${iy0}V${iy1}`; for (let y = iy1 - 10; y > iy0; y -= 10) d += `M${ix0} ${y}H${ix1}`; }
@@ -22270,7 +22300,7 @@ function gates3D(g, w, L, H, ops, box, det, lt, mat, unitBox, we) {
     if (span < 10) continue;
     const og = new THREE.Group(); og.userData = { opId: o.id, elev: we }; g.add(og);
     const Hg = Math.max(30, Math.min(+o.h || H, H)), col = gateCol(o, w, lt), sd = o.side || 1;
-    const leaf = (hx, z, ry, sgn, lw) => { const lg = new THREE.Group(); lg.position.set(hx, 0, z); lg.rotation.y = ry; og.add(lg); gateLeaf3D(lg, w, lw, Hg, sgn, col, box, det, lt, mat, unitBox); };
+    const leaf = (hx, z, ry, sgn, lw) => { const lg = new THREE.Group(); lg.position.set(hx, 0, z); lg.rotation.y = ry; og.add(lg); gateLeaf3D(lg, w, o, lw, Hg, sgn, col, box, det, lt, mat, unitBox); };
     if (o.type === 'double') { const lw = span / 2 - 0.5; leaf(X(s), 0, o.open ? -sd * a90 : 0, 1, lw); leaf(X(e), 0, o.open ? sd * a90 : 0, -1, lw); }
     else if (o.type === 'door') { if (o.flip) leaf(X(e), 0, o.open ? sd * a90 : 0, -1, span); else leaf(X(s), 0, o.open ? -sd * a90 : 0, 1, span); }
     else { // sürgülü: kanat çitin yanında, açılınca çit boyunca kayar (flip yok = a ucuna doğru, 2B ile aynı)
@@ -22281,9 +22311,9 @@ function gates3D(g, w, L, H, ops, box, det, lt, mat, unitBox, we) {
   }
 }
 // bir kanat: menteşe yerel 0'da, kanat sgn yönünde lw boyunda; çerçeve + çitin stilinde dolgu + mandal
-function gateLeaf3D(lg, w, lw, Hg, sgn, col, box, det, lt, mat, unitBox) {
-  const k = gateKind(w), xc = sgn * lw / 2, y0 = 3, hh = Hg - y0, fr = Math.min(5, lw / 8), dp = 4;
-  const c = k === 'boards' || k === 'slats' ? sf('wood', col) : k === 'solid' ? col : sf('metal', col), bars = [];
+function gateLeaf3D(lg, w, o, lw, Hg, sgn, col, box, det, lt, mat, unitBox) {
+  const k = gateKind(w, o), xc = sgn * lw / 2, y0 = 3, hh = Hg - y0, fr = Math.min(5, lw / 8), dp = 4;
+  const c = k === 'boards' || k === 'slats' || k === 'picket' ? sf('wood', col) : k === 'solid' ? col : sf('metal', col), bars = [];
   box(lg, fr, hh, dp, c, sgn * fr / 2, y0 + hh / 2, 0, 0, undefined, det, true);
   box(lg, fr, hh, dp, c, sgn * (lw - fr / 2), y0 + hh / 2, 0, 0, undefined, det, true);
   box(lg, lw, fr, dp, c, xc, y0 + fr / 2, 0, 0, undefined, det, true);
@@ -22291,6 +22321,7 @@ function gateLeaf3D(lg, w, lw, Hg, sgn, col, box, det, lt, mat, unitBox) {
   const iw = lw - 2 * fr, ih = hh - 2 * fr, ym = y0 + hh / 2;
   if (iw > 1 && ih > 1) {
     if (k === 'boards') { const n = Math.max(2, Math.round(iw / 11)), p = iw / n; for (let i = 0; i < n; i++) bars.push([p - 1.5, ih, 2.2, sgn * (fr + p * (i + 0.5)), ym, 0]); }
+    else if (k === 'picket') { const n = Math.max(2, Math.round(iw / 13)), p = iw / n; for (let i = 0; i < n; i++) bars.push([Math.min(8, p - 3), ih + fr, 2.2, sgn * (fr + p * (i + 0.5)), ym + fr / 2, 0]); } // aralıklı dikmeler, üst kayıtın üstüne taşar
     else if (k === 'slats') { const n = Math.max(2, Math.round(ih / 15)), p = ih / n; for (let i = 0; i < n; i++) bars.push([iw, p - 2.5, 2.2, xc, y0 + fr + p * (i + 0.5), 0]); }
     else if (k === 'bars') { const n = Math.max(2, Math.round(iw / 12)); for (let i = 1; i < n; i++) bars.push([1.8, ih, 1.8, sgn * (fr + iw * i / n), ym, 0]); }
     else if (k === 'cable') for (let i = 1; i <= 3; i++) bars.push([iw, 1.2, 1.2, xc, y0 + fr + ih * i / 4, 0]);
