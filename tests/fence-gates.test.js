@@ -250,7 +250,7 @@ test('(7) MCP over stdio: add_wall (fence) + add_opening (gate) sets type door, 
   assert.strictEqual(op.sill, 0);
 });
 
-const { markerBlock } = require('./helpers/repo');
+const { markerBlock, makeRng } = require('./helpers/repo');
 
 const G = new Function(`
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
