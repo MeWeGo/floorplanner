@@ -14,7 +14,8 @@ const { read, fnSrcOf } = require('./helpers/repo');
 const src = read('app.js');
 const fnSrc = name => fnSrcOf(src, name);
 const pip = src.slice(src.indexOf('function pointInPoly('), src.indexOf('\n', src.indexOf('function pointInPoly(')));
-const { voidHoles, pointInPoly } = new Function(`
+const { voidHoles, pointInPoly, roomInVoid } = new Function(`
+  const finishKind = k => k === 'glass' ? 'glass' : null;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   ${fnSrc('segProj')}
@@ -22,7 +23,8 @@ const { voidHoles, pointInPoly } = new Function(`
   ${pip}
   ${fnSrc('polyInPoly')}
   ${fnSrc('voidHoles')}
-  return { voidHoles, pointInPoly };`)();
+  ${fnSrc('roomInVoid')}
+  return { voidHoles, pointInPoly, roomInVoid };`)();
 
 const rect = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 const room = rect(0, 0, 600, 400);
@@ -49,7 +51,17 @@ test('voids outside or straddling the polygon are left alone', () => {
   assert.deepStrictEqual(voidHoles(undefined, room), []);
 });
 
-test('a slab or room drawn inside a void fills it and is not cut by it', () => {
+test('a room inside a void (a detected stairwell room) leaves the hole open; only glass fills it', () => {
+  const f = { voids: [{ pts: rect(100, 100, 250, 300) }] };
+  assert.ok(roomInVoid(f, { pts: rect(110, 110, 240, 290) }), 'stairwell room inside the void would plug the hole');
+  assert.ok(roomInVoid(f, { pts: rect(100, 100, 250, 300) }), 'same outline');
+  assert.ok(!roomInVoid(f, { pts: rect(110, 110, 240, 290), floor: 'glass' }), 'a glass floor may fill a void');
+  assert.ok(!roomInVoid(f, { pts: room }), 'the surrounding room is cut, not skipped');
+  assert.ok(!roomInVoid({ voids: [] }, { pts: room }));
+  assert.match(fnSrc('build3D'), /if \(roomInVoid\(f, r\)\) return;/, 'build3D must skip room floors inside a void');
+});
+
+test('voidHoles never cuts a surface lying inside the void (a free slab there fills it)', () => {
   const v = [{ pts: rect(100, 100, 250, 300) }];
   assert.strictEqual(voidHoles(v, rect(100, 100, 250, 300)).length, 0, 'same outline');
   assert.strictEqual(voidHoles(v, rect(120, 120, 200, 250)).length, 0, 'smaller, inside');

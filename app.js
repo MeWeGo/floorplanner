@@ -843,10 +843,14 @@ function surfMaxSlope(o) { if (!surfSloped(o)) return 0; const { v: V, t: T } = 
 function xfHp(o, g, fn) { if (g && Array.isArray(g.hp)) o.hp = g.hp.map(q => ({ ...fn(q), z: q.z })); }
 // Döşeme boşlukları (issue #23): poligonun içinde kalan boşluklar delik olur. Kenara dayanan boşluk da sayılır
 // (merdiven boşluğu çoğu zaman oda köşesine yakalanır); delik 0.5 cm içe çekilir ki dış sınıra değmesin (earcut).
-// Boşluğun içine sonradan konan yüzey (boşluğu dolduran döşeme / oda) delinmez: boşluk yalnızca onu çevreleyen yüzeyi deler.
+// Boşluğun içine sonradan konan serbest döşeme / cam oda delinmez: boşluğu doldurur. Boşluğun içindeki sıradan oda (merdiven
+// boşluğuna otomatik çıkan oda, "Merdiven boşluğu" adı) doldurmaz: zemini çizilmez, boşluk açık kalır (roomInVoid).
 function polyInPoly(inner, outer, tol = 1.5) {
   const near = q => outer.some((a, i) => segProj(q, a, outer[(i + 1) % outer.length]).d < tol);
   return inner.length > 0 && inner.every(q => pointInPoly(q, outer) || near(q));
+}
+function roomInVoid(f, r) {
+  return !!(r && r.pts && r.pts.length > 2 && finishKind(r.floor) !== 'glass' && (f.voids || []).some(v => v.pts && v.pts.length > 2 && polyInPoly(r.pts, v.pts)));
 }
 function voidHoles(voids, pts) {
   const near = q => pts.some((a, i) => segProj(q, a, pts[(i + 1) % pts.length]).d < 1.5);
@@ -865,7 +869,7 @@ function voidDrop(f, i, o) {
   if (!f || !o || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || o.mount === 'ceil') return 0;
   for (const v of f.voids || []) {
     if (v.stair || !v.pts || v.pts.length < 3 || !pointInPoly(o, v.pts)) continue;
-    if ((f.rooms || []).some(r => r.pts && r.pts.length > 2 && r.floor !== 'water' && pointInPoly(o, r.pts) && polyInPoly(r.pts, v.pts))) continue; // boşluğu dolduran odanın zemininde durur
+    if ((f.rooms || []).some(r => r.pts && r.pts.length > 2 && finishKind(r.floor) === 'glass' && pointInPoly(o, r.pts) && polyInPoly(r.pts, v.pts))) continue; // boşluğu dolduran cam zeminde durur
     if (+v.dep > 0) return -v.dep;
     return i > 0 ? -floorPitch(i - 1) : -20;
   }
@@ -22816,6 +22820,7 @@ function build3D(keepCam = false) {
     }
     f.rooms.forEach((r, ri) => {
       if (!r.pts || r.pts.length < 3) return;
+      if (roomInVoid(f, r)) return; // boşluğun içindeki oda (merdiven boşluğu) zemin çizmez: boşluk açık kalır
       if (glassRooms.includes(r)) { glassFloor(r.pts, elev + 0.6 + roomLv[ri] * 0.5, 4, r.glass === 'frosted', voidHoles(f.voids, r.pts)).userData.roomId = r.id; return; } // cam döşeme (#57)
       const shp = withHoles(new THREE.Shape(r.pts.map(p => new THREE.Vector2(p.x, p.y))), r.pts, r);
       const slope = surfSloped(r), rHoles = slope ? voidHoles(f.voids, r.pts) : null; // eğimli zemin (SURF-SLOPE)
