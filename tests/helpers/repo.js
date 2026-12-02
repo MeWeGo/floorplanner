@@ -4,7 +4,12 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+/** The app scripts in load order, from the <script src="js/…"> tags of index.html. */
+const appFiles = () => [...fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').matchAll(/<script src="(js\/[\w-]+\.js)"><\/script>/g)].map(m => m[1]);
+/** read('app.js') = every app script joined in load order: the app is one global scope split over the js/ files. */
+const read = rel => rel === 'app.js'
+  ? appFiles().map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
+  : fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const exists = rel => fs.existsSync(path.join(ROOT, rel));
 
 /** Strip // and block comments from a JSONC file (opencode.jsonc). */
@@ -236,6 +241,6 @@ function mcpClient(env) {
 
 module.exports = {
   wallTopSrc, markerBlock, mcpClient, constLineOf, makeRng,
-  ROOT, read, exists, parseJsonc, fnSrcOf, matchBracket,
+  ROOT, read, appFiles, exists, parseJsonc, fnSrcOf, matchBracket,
   htmlIds, runtimeIds, domLookups, domContractViolations, fatalBindings,
 };

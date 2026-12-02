@@ -233,6 +233,27 @@
 <div id="modalbg"><div id="modal"></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script src="app.js"></script>
+<!-- The app: plain scripts sharing one global scope, loaded in this order (no build step). Tests and docs call them together "app.js". -->
+<script src="js/core.js"></script>
+<script src="js/plan-svg.js"></script>
+<script src="js/parts-engine.js"></script>
+<script src="js/ifc-import.js"></script>
+<script src="js/dxf-import.js"></script>
+<script src="js/dxf-export.js"></script>
+<script src="js/plan-tools.js"></script>
+<script src="js/interaction.js"></script>
+<script src="js/panel.js"></script>
+<script src="js/library.js"></script>
+<script src="js/edit.js"></script>
+<script src="js/dialogs-ai.js"></script>
+<script src="js/bim-sync.js"></script>
+<script src="js/collab.js"></script>
+<script src="js/export-2d.js"></script>
+<script src="js/render3d.js"></script>
+<script src="js/furniture-studio.js"></script>
+<script src="js/view3d.js"></script>
+<script src="js/models3d.js"></script>
+<script src="js/scene3d.js"></script>
+<script src="js/boot.js"></script>
 </body>
 </html>

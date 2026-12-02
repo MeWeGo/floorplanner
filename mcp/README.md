@@ -225,8 +225,8 @@ Or ask an agent: *"Load plan.json, add a 3×4 m bathroom with a toilet and a sho
 | `bridge.js` | Local HTTP bridge: plan store + SSE + request queue (no injection) |
 | `package.json` | Metadata only (no dependencies) |
 
-The browser side lives in `../app.js` (section *AI köprüsü istemcisi*): it probes the bridge, applies pushed plans, mirrors local edits, and renders the `AI` pill / Ask AI box.
+The browser side lives in [`../js/dialogs-ai.js`](../js/dialogs-ai.js) (section *AI köprüsü istemcisi*): it probes the bridge, applies pushed plans, mirrors local edits, and renders the `AI` pill / Ask AI box.
 
 ## Keeping it in sync
 
-`CATALOG`, `OPENINGS` and `ROOMCOL` at the top of [`server.js`](server.js) are **mirrors of the constants in [`app.js`](../app.js)**, and the object factories mirror `mkWall` / `mkOp` / `mkFurn` / `mkRoom` / `addRectWalls` / `deleteIds`. If you change the data model, catalogue or those functions in the app, update the MCP files to match (and vice versa).
+`CATALOG`, `OPENINGS` and `ROOMCOL` at the top of [`server.js`](server.js) are **mirrors of the constants in [`js/core.js`](../js/core.js)**, and the object factories mirror `mkWall` / `mkOp` / `mkFurn` / `mkRoom` / `addRectWalls` / `deleteIds`. If you change the data model, catalogue or those functions in the app, update the MCP files to match (and vice versa).

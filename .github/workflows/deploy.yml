@@ -49,7 +49,8 @@ jobs:
       - name: Stage the static site
         run: |
           mkdir _site
-          cp index.html app.js style.css privacy.html manifest.webmanifest icon.svg icon-192.png icon-512.png icon-maskable-512.png _site/
+          cp -r js _site/
+          cp index.html style.css privacy.html manifest.webmanifest icon.svg icon-192.png icon-512.png icon-maskable-512.png _site/
           sed "s/__BUILD__/${GITHUB_SHA::12}/" sw.js > _site/sw.js
           grep -q "fp-' + BUILD" _site/sw.js && ! grep -q "__BUILD__'" _site/sw.js
 

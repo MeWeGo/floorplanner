@@ -4,11 +4,11 @@
    - The app files are served from the cache first; a new deploy changes BUILD (deploy.yml writes the commit id),
      the browser installs the new worker next to the old one and the page offers "Reload" (it posts 'skip-waiting').
    - Everything else (the AI bridge on 127.0.0.1, Google Drive, the live-room / store workers) goes to the network.
-   Registered only over http(s) by app.js (never on file://), and not with ?sw=off. */
+   Registered only over http(s) by the app (js/boot.js) (never on file://), and not with ?sw=off. */
 'use strict';
 const BUILD = '__BUILD__';
 const CACHE = 'fp-' + BUILD;
-const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'privacy.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+const SHELL = ['./', 'index.html', 'js/core.js', 'js/plan-svg.js', 'js/parts-engine.js', 'js/ifc-import.js', 'js/dxf-import.js', 'js/dxf-export.js', 'js/plan-tools.js', 'js/interaction.js', 'js/panel.js', 'js/library.js', 'js/edit.js', 'js/dialogs-ai.js', 'js/bim-sync.js', 'js/collab.js', 'js/export-2d.js', 'js/render3d.js', 'js/furniture-studio.js', 'js/view3d.js', 'js/models3d.js', 'js/scene3d.js', 'js/boot.js', 'style.css', 'privacy.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const CDN = [
   'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
   'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',

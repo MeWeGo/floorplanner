@@ -78,7 +78,7 @@ A static web app in plain JavaScript, with SVG for 2D and [Three.js](https://thr
 
 | Path | What |
 | :-- | :-- |
-| `index.html`, `app.js`, `style.css` | The whole app |
+| `index.html`, `js/`, `style.css` | The whole app (plain scripts, no build) |
 | `mcp/` | Optional AI server and bridge (zero-dependency Node) |
 | `revit/` | Optional pyRevit add-in for the Revit export |
 | `presence/` | Optional Cloudflare Worker: online count, live rooms, community store |

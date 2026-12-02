@@ -329,15 +329,22 @@ test('bridge: serves the app from the repo root (no injection needed)', async t 
   t.after(() => bridge.stop());
 
   const html = await (await get('/')).text();
-  assert.match(html, /<script src="app\.js"><\/script>/, 'index.html must load app.js');
-  assert.doesNotMatch(html, /__bridge\.js/, 'the injected client is gone — app.js carries it');
+  const scripts = [...html.matchAll(/<script src="(js\/[\w-]+\.js)"><\/script>/g)].map(m => m[1]);
+  assert.ok(scripts.includes('js/core.js') && scripts.includes('js/boot.js'), 'index.html must load the app scripts');
+  assert.doesNotMatch(html, /__bridge\.js/, 'the injected client is gone — the app carries it');
 
-  const app = await get('/app.js');
-  assert.strictEqual(app.status, 200);
-  assert.match(app.headers.get('content-type'), /javascript/);
-  assert.match(await app.text(), /BRIDGE_BASE/, 'app.js must contain the bridge client');
+  let all = '';
+  for (const s of scripts) {
+    const r = await get('/' + s);
+    assert.strictEqual(r.status, 200, s);
+    assert.match(r.headers.get('content-type'), /javascript/);
+    all += await r.text();
+  }
+  assert.match(all, /BRIDGE_BASE/, 'the app must contain the bridge client');
 
   assert.strictEqual((await get('/nope.js')).status, 404);
+  assert.strictEqual((await get('/app.js')).status, 404);
+  assert.strictEqual((await get('/js/../mcp/bridge.js')).status, 404);
 });
 
 test('bridge: FP_WAKE hands a request to the agent, but only for the app origin', async t => {

@@ -142,7 +142,7 @@ check('the page boots with no uncaught errors', async (page, state) => {
   if (!s.hasP) throw new Error('app did not boot (P is undefined)');
   if (!s.name) throw new Error('project has no name');
   if (s.toolbar < 8) throw new Error('toolbar did not render: ' + s.toolbar);
-  if (!s.hasBridgeClient) throw new Error('bridge client missing from app.js');
+  if (!s.hasBridgeClient) throw new Error('bridge client missing from the app');
   state.booted = s;
 });
 
@@ -4945,7 +4945,7 @@ check('install as an app and work offline: service worker + manifest (#203)', as
     const key = (await caches.keys()).find(k => k.startsWith('fp-')), c = key && await caches.open(key);
     const has = async u => !!(c && await c.match(u));
     const man = document.querySelector('link[rel="manifest"]'), mj = man ? await (await fetch(man.href)).json() : null;
-    return { scope: reg.scope, key, shell: await has('app.js') && await has('index.html') && await has('style.css'),
+    return { scope: reg.scope, key, shell: await has('js/core.js') && await has('js/boot.js') && await has('index.html') && await has('style.css'),
       three: await has('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'),
       icons: mj ? mj.icons.map(i => i.sizes).join(',') : '', display: mj && mj.display, controlled: !!navigator.serviceWorker.controller };
   })()`);
@@ -4957,7 +4957,7 @@ check('install as an app and work offline: service worker + manifest (#203)', as
   let off;
   try {
     off = await page.evaluate(`(async () => { try { await fetch('README.md?x=' + Date.now(), { cache: 'no-store' }); return { ok: false, why: 'the network was not offline' }; } catch (e) { } // control: a file the worker does not cache fails
-      try { const t = await (await fetch('app.js')).text(); return { ok: t.includes('Kat Planı Çizici') }; } catch (e) { return { ok: false, why: String(e) }; } })()`);
+      try { const t = await (await fetch('js/core.js')).text(); return { ok: t.includes('Kat Planı Çizici') }; } catch (e) { return { ok: false, why: String(e) }; } })()`);
   } finally {
     await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     // the offline control request logs its own (expected) network error
@@ -4966,7 +4966,7 @@ check('install as an app and work offline: service worker + manifest (#203)', as
   }
   const ok = r.key && r.shell && r.three && /192x192/.test(r.icons) && /512x512/.test(r.icons) && r.display === 'standalone' && off.ok;
   if (!ok) throw new Error('PWA: ' + JSON.stringify({ ...r, off }));
-  return `cache ${r.key}: app shell + Three.js, app.js served offline${r.controlled ? '' : ' (page not yet controlled)'}`;
+  return `cache ${r.key}: app shell + Three.js, app scripts served offline${r.controlled ? '' : ' (page not yet controlled)'}`;
 });
 
 // #193: room detection and the white-paper export, the core 2D paths the unit tests cannot reach (canvas, DOM)
