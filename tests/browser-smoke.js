@@ -2571,6 +2571,36 @@ check('3D: Ctrl+Z / Ctrl+Y undo the plan without leaving the 3D view', async pag
   return 'undo/redo work in 3D (' + before.walls + ' walls)';
 });
 
+check('a room drawn in a stairwell void leaves the hole open in 3D (a named "Stair void" room must not plug it)', async page => {
+  const info = await page.evaluate(`(() => {
+    loadProject(newProject());
+    addRectWalls(0, 0, 600, 400);
+    const rc = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    const hall = mkRoom(rc(10, 10, 590, 390), 'Hall'), well = mkRoom(rc(20, 20, 190, 150), 'Stair void'), v = mkVoid(rc(10, 10, 200, 160));
+    F().rooms.push(hall, well); F().voids.push(v); commit(); refresh();
+    const out = { label: [...document.querySelectorAll('#gRooms text, #gTexts text')].some(t => /Stair void/.test(t.textContent)) };
+    document.getElementById('b3d').click();
+    if (ui.view3d) {
+      let well3d = 0, hallHoles = 0, slabHoles = 0;
+      T3.scene.traverse(o => {
+        if (!o.isMesh || !o.geometry) return;
+        if (o.userData.roomId === well.id) well3d++;
+        const sh = o.geometry.parameters && o.geometry.parameters.shapes, s0 = Array.isArray(sh) ? sh[0] : sh;
+        if (o.userData.roomId === hall.id && s0 && s0.holes) hallHoles = Math.max(hallHoles, s0.holes.length);
+        if (o.userData.slab && s0 && s0.holes) slabHoles = Math.max(slabHoles, s0.holes.length);
+      });
+      Object.assign(out, { built: true, well3d, hallHoles, slabHoles });
+      show3D(false);
+    }
+    return out;
+  })()`);
+  if (!info.label) throw new Error('the stairwell room lost its 2D label: ' + JSON.stringify(info));
+  if (!info.built) return 'room label kept (3D unavailable)';
+  if (info.well3d) throw new Error('the room inside the void still draws a floor / slab block and plugs the stairwell: ' + JSON.stringify(info));
+  if (info.hallHoles < 1 || info.slabHoles < 1) throw new Error('the surrounding room or the floor slab is not cut by the void: ' + JSON.stringify(info));
+  return 'stairwell room labelled in 2D, no 3D floor in the void, hall + slab cut';
+});
+
 check('3D walk mode: climb a stair to the upper floor and walk back down through its void', async page => {
   const ok = await page.evaluate(`(() => {
     show3D(false); closeModal();
