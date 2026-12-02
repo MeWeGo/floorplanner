@@ -8,7 +8,7 @@
             ▲                 │                                            │
             └──── info ───────┘                         the change survives a refresh
 
-   The app itself contains the client (the AI bridge section of app.js), so it
+   The app itself contains the client (the AI bridge section of js/dialogs-ai.js), so it
    connects to this server from ANY origin — the deployed GitHub Pages build,
    a local file:// copy, or the page this server hosts at 127.0.0.1:8787.
    Nothing is injected and no file has to be loaded from here.
@@ -435,7 +435,8 @@ const server = http.createServer(async (req, res) => {
 
   const cors = corsFor(req);
   for (const k in cors) res.setHeader(k, cors[k]);
-  const isStatic = p === '/' || p === '/index.html' || p === '/app.js' || p === '/style.css' || p === '/favicon.ico';
+  const isAppJs = /^\/js\/[a-z0-9-]+\.js$/.test(p);   // the app scripts (js/*.js); no other path, no traversal
+  const isStatic = p === '/' || p === '/index.html' || isAppJs || p === '/style.css' || p === '/favicon.ico';
 
   if (req.method === 'OPTIONS') {
     if (!originTrusted(req)) { res.writeHead(403); return res.end(); }
@@ -456,7 +457,7 @@ const server = http.createServer(async (req, res) => {
   try {
     /* --- app + assets (injected) --- */
     if (p === '/' || p === '/index.html') return serveIndex(res);
-    if (p === '/app.js') return serveFile(res, 'app.js', '.js');
+    if (isAppJs) return serveFile(res, p.slice(1), '.js');
     if (p === '/style.css') return serveFile(res, 'style.css', '.css');
     if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
 

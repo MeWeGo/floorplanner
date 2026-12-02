@@ -5,9 +5,22 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { ROOT, read, exists, parseJsonc } = require('./helpers/repo');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { ROOT, read, exists, parseJsonc, appFiles } = require('./helpers/repo');
 
-const FILES = ['app.js', 'mcp/server.js', 'mcp/bridge.js', 'presence/worker.mjs'];
+const FILES = [...appFiles(), 'mcp/server.js', 'mcp/bridge.js', 'presence/worker.mjs'];
+
+test('the app scripts: every js/*.js is loaded once, in strict mode, and they parse together as one script', () => {
+  const files = appFiles();
+  assert.ok(files.length > 1 && files[0] === 'js/core.js' && files[files.length - 1] === 'js/boot.js', 'index.html loads js/core.js … js/boot.js');
+  assert.strictEqual(new Set(files).size, files.length, 'an app script is loaded twice');
+  const onDisk = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js')).map(f => 'js/' + f).sort();
+  assert.deepStrictEqual([...files].sort(), onDisk, 'every js/*.js needs a <script> tag in index.html (and every tag a file)');
+  for (const f of files) assert.match(read(f), /^'use strict';/, f + " must start with 'use strict' (strict mode is per script)");
+  // one global scope: a top-level let / const / class declared in two files is a SyntaxError in the browser
+  assert.doesNotThrow(() => new vm.Script(read('app.js'), { filename: 'app (all js/*.js)' }), 'the joined app scripts must parse as one script');
+});
 
 for (const rel of FILES) {
   test(`node --check ${rel}`, () => {
@@ -25,7 +38,8 @@ test('opencode.jsonc is valid JSONC and registers the MCP server', () => {
 test('index.html loads the app exactly once and uses no inline script', () => {
   const html = read('index.html');
   const appTags = [...html.matchAll(/<script\b[^>]*>/gi)].map(m => m[0]);
-  assert.strictEqual(appTags.filter(t => /src="app\.js"/.test(t)).length, 1, 'expected exactly one <script src="app.js">');  const inline = appTags.filter(t => !/\bsrc=/.test(t));
+  assert.strictEqual(appTags.filter(t => /src="app\.js"/.test(t)).length, 0, 'app.js is split into js/*.js; load those instead');
+  const inline = appTags.filter(t => !/\bsrc=/.test(t));
   assert.deepStrictEqual(inline, [], 'inline <script> blocks are not allowed');
 });
 

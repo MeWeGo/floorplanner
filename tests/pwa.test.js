@@ -4,7 +4,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { read, exists } = require('./helpers/repo');
+const { read, exists, appFiles } = require('./helpers/repo');
 
 const sw = read('sw.js'), deploy = read('.github/workflows/deploy.yml'), html = read('index.html');
 const shell = new Function(sw.match(/const SHELL = (\[[^\]]*\]);/)[0] + 'return SHELL;')();
@@ -16,8 +16,9 @@ test('precached files and manifest icons exist and are deployed', () => {
   const files = [...shell.filter(f => f !== './'), ...manifest.icons.map(i => i.src)];
   for (const f of files) {
     assert.ok(exists(f), f + ' is missing from the repo');
-    assert.ok(staged.split(/\s+/).includes(f), f + ' is not copied to _site in deploy.yml');
+    assert.ok(staged.split(/\s+/).includes(f) || (f.startsWith('js/') && /cp -r js _site\//.test(deploy)), f + ' is not copied to _site in deploy.yml');
   }
+  for (const f of appFiles()) assert.ok(shell.includes(f), f + ' is loaded by index.html but not precached in sw.js SHELL');
   assert.ok(manifest.icons.some(i => i.sizes === '192x192') && manifest.icons.some(i => i.sizes === '512x512'), 'installable icon sizes');
   assert.match(deploy, /sed "s\/__BUILD__\/\$\{GITHUB_SHA::12\}\/" sw\.js > _site\/sw\.js/, 'deploy stamps the build id into sw.js');
 });

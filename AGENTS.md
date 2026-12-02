@@ -3,7 +3,7 @@
 Authoritative guide for anyone (human or AI) modifying **Kat Planı Çizici**, a client-side 2D/3D floor planner.
 
 - **Live app:** <https://mewego.github.io/floorplanner/>
-- **Repo:** <https://github.com/MeWeGo/floorplanner> (branch `main`; the deploy publishes only `index.html`, `app.js`, `style.css` and `privacy.html`)
+- **Repo:** <https://github.com/MeWeGo/floorplanner> (branch `main`; the deploy publishes only `index.html`, `js/`, `style.css`, `privacy.html` and the PWA files)
 
 ---
 
@@ -24,7 +24,7 @@ Authoritative guide for anyone (human or AI) modifying **Kat Planı Çizici**, a
 | :-- | :-- |
 | `index.html` | DOM shell. Element **ids are the contract** with `app.js` (see §6) |
 | `style.css` | CSS variables for chrome theming; layout; components |
-| `app.js` | The entire application (single file, ordered by section banners `/* ---------- … ---------- */`) |
+| `js/*.js` ("app.js") | The entire application: plain scripts sharing one global scope, loaded in order by `index.html` (see §5 *App files*) |
 | `mcp/server.js` | **Optional** zero-dependency MCP server (stdio) so AI agents can create/edit plans as JSON — see [docs/subsystems/storage-sync.md](docs/subsystems/storage-sync.md) |
 | `mcp/bridge.js` | Optional local HTTP bridge: SSE plan sync + user request queue (the client lives in `app.js`) — see [docs/subsystems/storage-sync.md](docs/subsystems/storage-sync.md) |
 | `mcp/README.md` | MCP client setup (Claude Desktop, OpenCode, Cursor) + tool reference |
@@ -53,7 +53,7 @@ Authoritative guide for anyone (human or AI) modifying **Kat Planı Çizici**, a
 5. **Never hardcode plan colors** in SVG builders — use `pal()` (see §7). Exports must stay on white paper.
 6. **Do not break the export pipeline:** `exportSvg()` sets `ui.exporting = true` and `view.z = 0.5` while calling builders; builders must be pure functions of `(object, live)`.
 7. **Preserve existing comments/docstrings** unrelated to your change.
-8. Run `node --check app.js` and the test suite (`node --test tests/*.test.js`, `node tests/browser-smoke.js`) before every commit, then verify visually what tests cannot judge (see §10).
+8. Run the test suite (`node --test tests/*.test.js`, `node tests/browser-smoke.js`) before every commit, then verify visually what tests cannot judge (see §10).
 9. **Docs live next to the code they describe.** AGENTS.md holds the rules and architecture; each subsystem has its own file in `docs/subsystems/` (index in §8). A change to a subsystem updates that file in the same commit.
 
 ---
@@ -114,7 +114,7 @@ Key semantics:
 - IDs are 7-char random strings from `uid()`; ids are unique across all kinds, so `find(id)` can search every array.
 - Missing fields on old projects are defaulted in `loadProject()` (e.g. `gridType`, floor arrays). **When adding a field, add a default there** so old saves/JSON still load.
 
-### Registries (constants near the top of `app.js`)
+### Registries (constants near the top of `js/core.js`)
 
 | Constant | Purpose |
 | :-- | :-- |
@@ -162,26 +162,33 @@ Key semantics:
                                    refresh() = render() + renderProps() + renderFloors() + updateTools()
 ```
 
-### `app.js` section map (in file order)
+### App files (`js/`, loaded in this order by `index.html`)
 
-1. **Constants & catalogue** — `CATALOG`, `OPENINGS`, helpers (`$`, `uid`, `esc`, `rnd`, `clamp`, `dist`, `fmtLen`, `fmtArea`).
-2. **Project state** — `newFloor`, `newProject`, `F`, `find`, `selObjs`.
-3. **Geometry** — `segProj`, `polyArea`, `polyCentroid`, `pointInPoly`, `opPos`, `furnCorners`, `bboxOf`, `contentBounds`.
-4. **IndexedDB** — `openDB`, `dbPut/Get/GetAll/Del`, `migrateLegacyStorage`.
-5. **History & persistence** — `commit`, `autosave`, `restore`, `undo/redo`, `loadProject`, `syncGridUI`, `toast`.
-6. **View** — `w2s`, `wpos`, `applyView`, `zoomAt`, `fit`.
-7. **SVG builders** — `pal`, `defsSvg`, `gridSvg`, `bgSvg`, `roomSvg`, `wallSvg`, `wallDimSvg`, `opSvg`, `furnBody/furnSvg`, `dimSvg`, `textSvg`, `layerStrings`, `handleSvg`, `render`.
-8. **Snapping** — `snapToGrid`, `snapPt`, `wallNear`, `magnet`.
-9. **Creation / deletion** — `mk*`, `addRectWalls`, `deleteIds`, `deleteSel`.
-10. **Room detection** — `detectRoom` (raster flood-fill → boundary trace → Douglas-Peucker), `autoRoomAt`.
-11. **Tools** — `TOOLS`, `setTool`, `startPlace`, `drawPreview`, `updateGhost`.
-12. **Pointer interaction** — `setCursor`, `pointerdown/move/up`, `startMove/doMove`, `startHandle/doHandle`.
-13. **Properties panel** — `renderProps`, `projectPanel`, `applyProp`, panel click delegation.
-14. **Library, floors, clipboard, keyboard.**
-15. **Modals** — help, projects gallery, templates.
-16. **Export** — `exportSvg`, `exportPng`, `exportPrint`.
-17. **3D** — `show3D`, `init3D`, `build3D`.
-18. **Bootstrap** — event wiring and async startup (migrate → load autosave → else template picker).
+The app is plain classic scripts sharing **one global scope** (`'use strict'` at the top of each). Docs and tests call them together **"app.js"**: `read('app.js')` in `tests/helpers/repo.js` joins them in load order, so `fnSrcOf(read('app.js'), name)` finds a function in any file. The files are consecutive slices of the old single file, so the code order is unchanged.
+
+| File | Contents (key functions) |
+| :-- | :-- |
+| `core.js` | safe storage, i18n (`L`), catalogue / openings, project state (`newProject`, `F`, `find`), geometry, IndexedDB, history (`commit`, `restore`, `loadProject`), change history, drawing layers, custom textures, door materials, project tabs |
+| `plan-svg.js` | view (`w2s`, `applyView`, `zoomAt`), `pal`, grid, SVG builders (`wallSvg`, `opSvg`, `furnBody`, …), roofs, sloped wall tops, light symbols, stairs, ramps |
+| `parts-engine.js` | the shared PARTS-ENGINE block |
+| `ifc-import.js` / `dxf-import.js` / `dxf-export.js` | the shared IFC-IMPORT / DXF-IMPORT blocks and the DXF-EXPORT block |
+| `plan-tools.js` | parts / furniture plan symbols, `furnSvg`, `dimSvg`, `textSvg`, drafting, line weights, `layerStrings` / `render`, snapping, stair alignment, accordion / bellows walls, `mk*` factories, wall length, trim, room detection, auto-dimensions, slabs, tools (`setTool`), `drawPreview` |
+| `interaction.js` | pointer handlers (`cvDown` / `cvMove` / `cvUp`), overlap picking, object action registry, shapes, moving (`startMove` / `doMove`) |
+| `panel.js` | properties panel (`renderProps`, `applyProp`) |
+| `library.js` | library, presets, community store |
+| `edit.js` | floors, clipboard, group editing, cross-floor groups, layouts, touch bar, keyboard, command line |
+| `dialogs-ai.js` | `openModal`, ask dialogs, AI help, guided tour, AI bridge client |
+| `bim-sync.js` | Revit / IFC export, IFC-or-Revit dialog, share links / QR, Google Drive sync |
+| `collab.js` | online counter, live rooms, live walkers |
+| `export-2d.js` | templates, quantities, `exportSvg`, sections / elevations (`archPrims`), axes, plot dialog |
+| `render3d.js` | 3D render export, lights (#121), night renders, render studio, sky, night mode, texture dialog |
+| `furniture-studio.js` | the furniture studio |
+| `view3d.js` | `show3D`, terrain, camera projection, walk mode, live view, 3D ground, `realLook`, mirrors |
+| `models3d.js` | `furn3D` models, model surfaces |
+| `scene3d.js` | GPU cache, `build3D`, 3D selection, size arrows, placing and drawing tools in 3D |
+| `boot.js` | `applyLangUI`, toolbar wiring, service worker, 3D prewarm, intro, the async startup |
+
+**Load order is code order.** Code that runs while a file loads (a `const` initialiser, an IIFE, a call at top level) may only use what earlier files (or earlier lines of the same file) define: a function declaration is hoisted only inside its own file. Functions called later (event handlers, `render()`) can live anywhere. A new file needs a `<script>` tag in `index.html` and an entry in `sw.js` `SHELL` (`tests/syntax.test.js` and `tests/pwa.test.js` check both); `deploy.yml` copies the whole `js/` folder.
 
 ### Rendering pipeline
 `render()` rebuilds SVG layer strings (`layerStrings(f, live=true)`) into fixed groups: `gBg, gGrid, gRooms, gWalls, gOps, gFurn, gDims, gTexts, gSketch, gSel, gPv` (z-order bottom → top). `gPv` (preview) is redrawn alone by `drawPreview()` on mouse-move. Hit-testing uses `data-id` (objects) and `data-h` (handles) attributes with `e.target.closest(...)`; invisible `stroke="transparent"` / `fill="transparent"` shapes provide generous hit areas.
@@ -379,7 +386,7 @@ $e="C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 # 3D needs: --enable-gpu --use-angle=swiftshader --enable-unsafe-swiftshader
 ```
 
-To script UI state, create a temporary copy of `index.html` that appends a `<script>` after `app.js` (e.g. click `[data-tpl="2"]`, set `document.documentElement.dataset.theme="light"`), screenshot it, then **delete the temp file** — never commit test pages or screenshots.
+To script UI state, create a temporary copy of `index.html` that appends a `<script>` after `js/boot.js` (e.g. click `[data-tpl="2"]`, set `document.documentElement.dataset.theme="light"`), screenshot it, then **delete the temp file** — never commit test pages or screenshots.
 
 ---
 
@@ -398,7 +405,7 @@ To script UI state, create a temporary copy of `index.html` that appends a `<scr
 - Heavy rooms: `detectRoom` allocates up to ~3.2 M pixels; avoid calling it in loops or on mousemove.
 
 ### Editing-tool caveats (for AI agents)
-- `app.js` and other files may have **CRLF** line endings depending on the platform/git config (git warns "LF will be replaced by CRLF"). Exact-match edit tools can fail on multi-line targets — prefer **small single-line targets**, or do a scripted replace (Node/PowerShell) and re-run `node --check`.
+- The app scripts and other files may have **CRLF** line endings depending on the platform/git config (git warns "LF will be replaced by CRLF"). Exact-match edit tools can fail on multi-line targets — prefer **small single-line targets**, or do a scripted replace (Node/PowerShell) and re-run `node --check`.
 - When rewriting via PowerShell, write files as **UTF-8 without BOM** (`[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))`). Turkish characters (ı ğ ş ç ö ü İ) must survive — console output may display them wrongly even when the file is correct; verify via a screenshot instead of the terminal.
 - Backticks/`$` inside JS template literals are easy to corrupt through shell quoting — write a small `.js` fix script instead of one-liners, then delete it.
 
@@ -407,7 +414,7 @@ To script UI state, create a temporary copy of `index.html` that appends a `<scr
 ## 12. Git & Deployment
 
 - Default branch: `main`. Remote: `origin` → `git@github.com:MeWeGo/floorplanner.git`.
-- **Published files:** `index.html app.js style.css privacy.html manifest.webmanifest icon.svg icon-192.png icon-512.png icon-maskable-512.png` + `sw.js` with `__BUILD__` replaced by the commit id (`tests/pwa.test.js` checks the list against `sw.js` and the manifest).
+- **Published files:** `index.html js/ style.css privacy.html manifest.webmanifest icon.svg icon-192.png icon-512.png icon-maskable-512.png` + `sw.js` with `__BUILD__` replaced by the commit id (`tests/pwa.test.js` checks the list against `sw.js` and the manifest).
 - **Deployment is gated by CI.** `.github/workflows/deploy.yml` runs the whole test suite (`ci.yml`) and only then publishes to <https://mewego.github.io/floorplanner/>. A failing test on `main` leaves the live site on the previous good build.
 - **Pages source must be "GitHub Actions"**, not "Deploy from a branch". The old branch mode published every push immediately, which is how a boot crash reached production. `configure-pages` asks to switch it (`enablement: true`); if the token lacks admin rights, set it once in **Settings ▸ Pages ▸ Source**.
 - Workflow map:
@@ -420,7 +427,7 @@ To script UI state, create a temporary copy of `index.html` that appends a `<scr
   ```bash
   node --test tests/*.test.js
   node tests/browser-smoke.js
-  git add index.html app.js style.css tests .github README.md AGENTS.md
+  git add index.html js style.css tests .github README.md AGENTS.md
   git commit -m "<message>"
   git push
   ```
