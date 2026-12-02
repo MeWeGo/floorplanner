@@ -401,7 +401,7 @@ const KINDS = { walls: 'wall', ops: 'op', furn: 'furn', rooms: 'room', slabs: 's
 const AB_KINDS = new Set(['wall', 'dim', 'section', 'axis']);
 const PTS_KINDS = new Set(['room', 'sketch', 'slab', 'void', 'draft', 'zone']), POLY_KINDS = new Set(['room', 'slab', 'void', 'zone']);
 // Döşeme boşluğu türleri (issue #23)
-const VOID_TYPES = { stair: ['Merdiven boşluğu', 'Stairwell'], shaft: ['Şaft', 'Shaft'], atrium: ['Galeri boşluğu', 'Atrium / void'] };
+const VOID_TYPES = { stair: ['Merdiven boşluğu', 'Stairwell'], shaft: ['Şaft', 'Shaft'], atrium: ['Galeri boşluğu', 'Atrium / void'], roof: ['Çatı açıklığı', 'Roof opening'] };
 function find(id, f = F()) {
   if (typeof id === 'string' && id.includes('~')) id = id.split('~')[0]; // eğri duvar parçası (#202) → asıl duvar
   if (id === 'bg' && P && P.bg) { P.bg.id = 'bg'; return { kind: 'bg', arr: null, o: P.bg }; }
@@ -849,14 +849,16 @@ function polyInPoly(inner, outer, tol = 1.5) {
   const near = q => outer.some((a, i) => segProj(q, a, outer[(i + 1) % outer.length]).d < tol);
   return inner.length > 0 && inner.every(q => pointInPoly(q, outer) || near(q));
 }
+// çatı açıklığı (type 'roof'): yalnızca o kattaki çatıları deler (çatı ışığı, teras çıkışı); kat döşemesine, odalara, yürümeye dokunmaz
+function isRoofVoid(v) { return !!v && v.type === 'roof'; }
 function roomInVoid(f, r) {
-  return !!(r && r.pts && r.pts.length > 2 && finishKind(r.floor) !== 'glass' && (f.voids || []).some(v => v.pts && v.pts.length > 2 && polyInPoly(r.pts, v.pts)));
+  return !!(r && r.pts && r.pts.length > 2 && finishKind(r.floor) !== 'glass' && (f.voids || []).some(v => v.type !== 'roof' && v.pts && v.pts.length > 2 && polyInPoly(r.pts, v.pts)));
 }
 function voidHoles(voids, pts) {
   const near = q => pts.some((a, i) => segProj(q, a, pts[(i + 1) % pts.length]).d < 1.5);
   const out = [];
   for (const v of voids || []) {
-    if (!v.pts || v.pts.length < 3 || polyInPoly(pts, v.pts)) continue;
+    if (!v.pts || v.pts.length < 3 || v.type === 'roof' || polyInPoly(pts, v.pts)) continue;
     const c = polyCentroid(v.pts);
     if (!pointInPoly(c, pts) || !v.pts.every(q => pointInPoly(q, pts) || near(q))) continue;
     out.push(v.pts.map(q => { const d = dist(q, c) || 1, k = Math.min(0.5, d / 2) / d; return { x: q.x + (c.x - q.x) * k, y: q.y + (c.y - q.y) * k }; }));
@@ -868,7 +870,7 @@ function voidHoles(voids, pts) {
 function voidDrop(f, i, o) {
   if (!f || !o || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || o.mount === 'ceil') return 0;
   for (const v of f.voids || []) {
-    if (v.stair || !v.pts || v.pts.length < 3 || !pointInPoly(o, v.pts)) continue;
+    if (v.stair || v.type === 'roof' || !v.pts || v.pts.length < 3 || !pointInPoly(o, v.pts)) continue;
     if ((f.rooms || []).some(r => r.pts && r.pts.length > 2 && finishKind(r.floor) === 'glass' && pointInPoly(o, r.pts) && polyInPoly(r.pts, v.pts))) continue; // boşluğu dolduran cam zeminde durur
     if (+v.dep > 0) return -v.dep;
     return i > 0 ? -floorPitch(i - 1) : -20;
@@ -2056,7 +2058,7 @@ function normalizeProject(P) {
     for (const r of f.rooms) cleanSurfHp(r);
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
-    for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } } // çukur derinliği
+    for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } } // çukur derinliği
     for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
   return P;
 }
@@ -2490,12 +2492,14 @@ function slabSvg(s, live) {
   return out;
 }
 // Döşeme boşluğu / şaft (issue #23): mimari gösterim — kesikli sınır + köşeden köşeye "X"
-function voidSvg(v, live) {
+// below (isteğe bağlı): açık boşluğun altında görünen alt kat çizimi (voidBelow); verilirse boşluk opak zeminle oda kaplamasını siler
+function voidSvg(v, live, below) {
   if (!v.pts || v.pts.length < 3) return '';
   const C = pal(), z = view.z, pts = v.pts.map(p => p.x + ',' + p.y).join(' '), bb = bboxOf('void', v), cid = 'vclip-' + v.id;
-  const sw = Math.max(1.5, 1.5 / z), hit = live ? `data-id="${v.id}" data-low="1" style="cursor:pointer"` : `pointer-events="none"`;
+  const sw = Math.max(1.5, 1.5 / z), hit = live ? `data-id="${v.id}"${v.type === 'roof' ? '' : ' data-low="1"'} style="cursor:pointer"` : `pointer-events="none"`;
   let s = `<clipPath id="${cid}"><polygon points="${pts}"/></clipPath>`;
-  s += `<polygon points="${pts}" fill="${C.bg}" fill-opacity="${C.outline ? 0 : 0.6}" ${hit}/>`;
+  s += `<polygon points="${pts}" fill="${C.bg}" fill-opacity="${C.outline ? 0 : below != null ? 1 : 0.6}" ${hit}/>`;
+  if (below) s += `<g clip-path="url(#${cid})" opacity="0.6" pointer-events="none">${below}</g>`;
   s += `<g clip-path="url(#${cid})" stroke="${C.sub}" stroke-width="${sw}" pointer-events="none"><line x1="${bb.x0}" y1="${bb.y0}" x2="${bb.x1}" y2="${bb.y1}"/><line x1="${bb.x1}" y1="${bb.y0}" x2="${bb.x0}" y2="${bb.y1}"/></g>`;
   s += `<polygon points="${pts}" fill="none" stroke="${C.text}" stroke-width="${sw}" stroke-dasharray="${5 / z} ${3 / z}" pointer-events="none"/>`;
   const t = v.name || L(...(VOID_TYPES[v.type] || VOID_TYPES.stair)), c = polyCentroid(v.pts);
@@ -6994,11 +6998,11 @@ function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
   return {
     // döşemeler odaların altında, boşluklar oda dolgusunun üstünde (delik oda zeminini de keser)
-    rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + lwScale((f.slabs || []).map(s => slabSvg(s, live)).join('') + f.rooms.map(r => roomSvg(r, live)[0]).join('') + (f.voids || []).map(v => voidSvg(v, live)).join(''), lwK('room')),
+    rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + lwScale((f.slabs || []).map(s => slabSvg(s, live)).join('') + f.rooms.map(r => roomSvg(r, live)[0]).join('') + (f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), lwK('room')),
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
-    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + lwScale(f.furn.map(x => furnSvg(x, live)).join(''), lwK('furn')),
+    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + lwScale(f.furn.map(x => furnSvg(x, live)).join('') + (f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -7140,6 +7144,16 @@ function snapToGrid(p) {
   return { x: rnd(p.x, g), y: rnd(p.y, g) };
 }
 // Kat izdüşümü (issue #26): seçilen referans kat (varsayılan bir alt kat); kapalıysa / tek katta null
+// Açık boşluktan görünen alt kat (2B): merdiven / rampa / kolon ve duvarlar, boşluğun kutusuna değenler. Çukur, çatı açıklığı ve
+// içine döşeme / cam oda konmuş (doldurulmuş) boşlukta null (eski yarı saydam görünüm); en alt katta '' (boş, opak).
+function voidBelow(f, v) {
+  if (!v.pts || v.pts.length < 3 || v.type === 'roof' || +v.dep > 0) return null;
+  if ((f.slabs || []).some(s => s.pts && s.pts.length > 2 && polyInPoly(s.pts, v.pts)) || f.rooms.some(r => r.pts && r.pts.length > 2 && finishKind(r.floor) === 'glass' && polyInPoly(r.pts, v.pts))) return null;
+  const i = P.floors.findIndex(x => x.id === f.id); if (i <= 0) return '';
+  const uf = visFloor(P.floors[i - 1], ui.exporting), vb = bboxOf('void', v);
+  const hits = b => b && b.x1 >= vb.x0 && b.x0 <= vb.x1 && b.y1 >= vb.y0 && b.y0 <= vb.y1;
+  return uf.walls.filter(w => hits(bboxOf('wall', w))).map(w => wallSvg(w, false, uf)).join('') + uf.furn.filter(o => isStructFurn(o) && hits(bboxOf('furn', o))).map(o => furnSvg(o, false)).join('');
+}
 function underlayFloor() {
   if (!layersVis.underlay || !P || P.floors.length < 2) return null;
   const f = underlay.floor !== 'prev' && P.floors.find(x => x.id === underlay.floor);
@@ -8317,7 +8331,7 @@ function buildShapeBar() {
   $('#shapeBar').innerHTML = b('tri', '△', L('Üçgen', 'Triangle')) + b('quad', '▢', L('Dörtgen', 'Quad'))
     + b('ngon', '⬠', L('Çokgen', 'N-gon')) + `<input type="number" data-shn min="3" max="24" step="1" value="${sh.n}" title="${L('Çokgen kenar sayısı', 'N-gon sides')}">`
     + b('circle', '◯', L('Elips / Daire', 'Circle')) + b('free', '✏️', L('Serbest', 'Free'))
-    + `<i class="sdiv"></i>` + m('object', '🛋️', L('Nesne', 'Object')) + m('walls', '🧱', L('Duvar', 'Walls'));
+    + `<i class="sdiv"></i>` + m('object', '🛋️', L('Nesne', 'Object')) + m('walls', '🧱', L('Duvar', 'Walls')) + m('void', '⬚', L('Boşluk', 'Void'));
 }
 $('#shapeBar').addEventListener('click', e => {
   const sk = e.target.closest('[data-sh]'); if (sk) { ui.shape.kind = sk.dataset.sh; buildShapeBar(); return; }
@@ -9812,6 +9826,12 @@ function mkShapeFurn(pts, round = false) {
   if (!round) o.pts = pts.map(p => ({ x: Math.round((p.x - cx) * 10) / 10, y: Math.round((p.y - cy) * 10) / 10 }));
   return o;
 }
+// Şekil aracının Boşluk modu: daire / çokgen / serbest şekil döşeme boşluğu olur (yuvarlak merdiven boşluğu, çatı ışığı)
+function shapeVoid(pts) {
+  if (pts.length < 3) return;
+  addPolyObj('void', pts.map(p => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })));
+  toast(L('Boşluk eklendi – çatıyı delmesi için sağ panelden türünü “Çatı açıklığı” yapın', 'Void added – set its type to “Roof opening” in the side panel to cut a roof'));
+}
 function wallsFromPts(pts, closed, e) {
   const g = e && ui.snap && !e.shiftKey, qs = pts.map(p => g ? snapToGrid(p) : { x: p.x, y: p.y });
   if (closed && qs.length > 2 && dist(qs[0], qs[qs.length - 1]) < 30) qs[qs.length - 1] = { ...qs[0] };
@@ -9821,7 +9841,8 @@ function wallsFromPts(pts, closed, e) {
 function finishShapeFree() {
   if (ui.pen && ui.pen.pts.length >= 2 && (ui.shape.mode === 'walls' || ui.pen.pts.length >= 3)) {
     const pts = simplifyStroke(ui.pen.pts, Math.max(1.2, 2 / view.z)).map(q => ({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 }));
-    if (ui.shape.mode === 'walls') { wallsFromPts(pts, false); commit(); toast(L('Duvar zinciri eklendi – “Oda algıla” ile oda oluşturabilirsin', 'Wall chain added – use “Auto Room” to create a room')); }
+    if (ui.shape.mode === 'void') shapeVoid(pts);
+    else if (ui.shape.mode === 'walls') { wallsFromPts(pts, false); commit(); toast(L('Duvar zinciri eklendi – “Oda algıla” ile oda oluşturabilirsin', 'Wall chain added – use “Auto Room” to create a room')); }
     else { let len = 0; for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]); if (len * view.z > 8) { const o = mkShapeFurn(pts); F().furn.push(o); sel = [o.id]; commit(); toast(L('Şekil eklendi – sağ panelden etiket verin, 💾 ile kütüphaneye kaydedin', 'Shape added – set a label in the side panel, 💾 saves it to the library')); } else { toast(L('Çizim çok kısa', 'Drawing too short')); } }
   } else toast(L('Serbest şekil en az 3 nokta ister (Duvar modu çizgi için yeterli)', 'Free shape needs at least 3 points (Walls mode accepts a line)'));
   ui.pen = null; refresh();
@@ -9831,6 +9852,7 @@ function finishShapeDrag(d, e) {
   if (!end || dist(d.start, end) < 20 / view.z) return;
   const pts = shapePts(kk, ui.shape.n, d.start, end);
   if (ui.shape.mode === 'walls') { wallsFromPts(pts, true, e); commit(); toast(L('Duvarlar eklendi – “Oda algıla” ile oda oluşturabilirsin', 'Walls added – use “Auto Room” to create a room')); }
+  else if (ui.shape.mode === 'void') shapeVoid(pts);
   else { const o = mkShapeFurn(pts, kk === 'circle'); F().furn.push(o); sel = [o.id]; commit(); toast(L('Şekil eklendi – sağ panelden etiket verin, 💾 ile kütüphaneye kaydedin', 'Shape added – set a label in the side panel, 💾 saves it to the library')); }
 }
 function placeAt(raw) {
@@ -10420,8 +10442,8 @@ function renderProps() {
       if (n === 1 && o.floor !== 'glass') h += slopePanelHtml(o); // eğimli döşeme (teras, rampa, eğimli zemin)
       if (o.color) h += `<div class="row"><button class="btn sm" data-act="slabcolreset">${L('↺ Varsayılan renk', '↺ Default colour')}</button></div>`;
     } else h += fld(L('Tür', 'Type'), 'void', 'type', o.type || 'stair', { sel: Object.fromEntries(Object.entries(VOID_TYPES).map(([id, [tr, en]]) => [id, L(tr, en)])) })
-      + fld(L('Çukur derinliği (cm)', 'Pit depth (cm)'), 'void', 'dep', +o.dep || 0, { min: 0, max: VOID_DEP_MAX, step: 10 })
-      + `<p class="muted" style="margin:0 0 6px">${+o.dep > 0 ? L('Tabanı olan bir çukur (havuz, asansör kuyusu…): içine koyduğunuz eşya tabana oturur.', 'A pit with a floor (pool, lift pit…): items you put in it sit on its floor.') : L('0 = açık boşluk: içine koyduğunuz eşya alt katın döşemesine iner. Derinlik girince tabanlı çukur olur.', '0 = open void: items you put in it go down to the floor below. Enter a depth for a pit with a floor.')}</p>`;
+      + (isRoofVoid(o) ? `<p class="muted" style="margin:0 0 6px">${L('Bu kattaki çatıyı deler (çatı ışığı, teras çıkışı); kat döşemesine dokunmaz.', 'Cuts the roof on this floor (skylight, roof hatch); the floor slab stays closed.')}</p>` : fld(L('Çukur derinliği (cm)', 'Pit depth (cm)'), 'void', 'dep', +o.dep || 0, { min: 0, max: VOID_DEP_MAX, step: 10 })
+      + `<p class="muted" style="margin:0 0 6px">${+o.dep > 0 ? L('Tabanı olan bir çukur (havuz, asansör kuyusu…): içine koyduğunuz eşya tabana oturur.', 'A pit with a floor (pool, lift pit…): items you put in it sit on its floor.') : L('0 = açık boşluk: içine koyduğunuz eşya alt katın döşemesine iner. Derinlik girince tabanlı çukur olur.', '0 = open void: items you put in it go down to the floor below. Enter a depth for a pit with a floor.')}</p>`);
     if (n === 1) {
       const rb = bboxOf(k, o);
       if (rb) h += fld(L('Konum X (cm)', 'Position X (cm)'), k, 'rx', Math.round(rb.x0), { step: 10 })
@@ -16361,7 +16383,7 @@ function archPrims(spec) {
       ...slabPolys(f).map(pts => ({ pts, z0: E - 20, z1: E, id: null, kind: 'floorslab', floorIdx: i, color: f.slabColor || null })),
       ...(f.slabs || []).filter(s => s.pts && s.pts.length > 2).map(s => ({ pts: s.pts, z0: E + (+s.off || 0) - (+s.t || 20), z1: E + (+s.off || 0), id: s.id, kind: 'slab', floorIdx: i, color: s.color || null }))
     ];
-    const voidIv = cut ? (f.voids || []).flatMap(v => lineCutIntervals(v.pts, O, u)) : [];
+    const voidIv = cut ? (f.voids || []).filter(v => v.type !== 'roof').flatMap(v => lineCutIntervals(v.pts, O, u)) : [];
     for (const pl of plates) {
       if (cut) {
         for (const [s0, s1] of subIntervals(lineCutIntervals(pl.pts, O, u), voidIv)) {
@@ -19539,7 +19561,7 @@ function groundCuts(world, extra) {
     if (!world && !v3dShown(f0)) return;
     const f = visFloor(f0, world), e = world ? floorElev(i) : v3dElev(i);
     if (e < datum - 0.5) for (const pts of slabPolys(f)) cand.push({ pts, bot: e - 20 });
-    else for (const v of f.voids || []) if (+v.dep > 0 && v.pts && v.pts.length > 2 && e - v.dep < datum - 0.5) cand.push({ pts: v.pts, bot: e - v.dep - 20 });
+    else for (const v of f.voids || []) if (+v.dep > 0 && v.type !== 'roof' && v.pts && v.pts.length > 2 && e - v.dep < datum - 0.5) cand.push({ pts: v.pts, bot: e - v.dep - 20 });
   });
   const touch = (a, b) => a.pts.some(p => pointInPoly(p, b.pts)) || b.pts.some(p => pointInPoly(p, a.pts)) || a.pts.some((p, i) => { const q = a.pts[(i + 1) % a.pts.length]; return b.pts.some((r, j) => segX(p, q, r, b.pts[(j + 1) % b.pts.length])); });
   const groups = [];
@@ -20397,7 +20419,7 @@ function walkGroundAt(lv, p, z) {
   };
   for (li = 0; li < lv.length; li++) {
     const L = lv[li], { f, base } = L;
-    const vd = (f.voids || []).find(v => v.pts && v.pts.length > 2 && pointInPoly(p, v.pts));
+    const vd = (f.voids || []).find(v => v.type !== 'roof' && v.pts && v.pts.length > 2 && pointInPoly(p, v.pts));
     // serbest döşemeler: düz olanlar da (boşluğun üstündeki döşeme deliği kapatır, #162); üst yüz = off + eğim
     const ss = (f.slabs || []).filter(s => s.pts && s.pts.length > 2 && pointInPoly(p, s.pts)).map(s => ({ s, h: (+s.off || 0) + surfZAt(s, p.x, p.y) }));
     // gömme döşeme (off < 0): otomatik kat döşemesi orayı örtmüyorsa (kapalı / binanın dışı) kat düzlemi yerine o basılır
@@ -21623,15 +21645,58 @@ function partMat(c, kind, mat, C) {
 // kaplamanın varsayılan rengi: kullanıcı rengi değiştirmediyse kaplama seçilince renk de gelir
 const ROOF_MAT_COL = { tile: '#b45309', shingle: '#57534e', metal: '#64748b', slate: '#475569', concrete: '#a8a29e', none: '#b45309' };
 const ROOF_SURF = { tile: 'rooftile', shingle: 'shingle', metal: 'seam', slate: 'slate', concrete: 'roofcon' }; // kaplama → yüzey türü (#115)
+// çatı yüzünün (Newell) normali: [nx, ny, nz], z yukarı
+function roofFaceN(f) {
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < f.length; i++) { const a = f[i], b = f[(i + 1) % f.length]; nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); }
+  return [nx, ny, nz];
+}
+// çatı açıklıkları (void type 'roof'): plan çokgenleri (çatının yerel cm'i) eğimli / yatay yüzlerden kesilir, dikey yüzler kalır.
+// Dışbükey yüzde açıklık yüze kırpılır (mahyayı aşan açıklık iki yüzü de deler); içbükey yüzde (IFC çatısı) yalnızca tamamen içindeyse.
+// Delik 0.3 cm içe çekilir ki yüz kenarına değmesin (earcut). Açıklık çevresine üst ile alt yüz arasında dikey kasa (lining) eklenir.
+// Dönüş: { faces: [[yüz, delikler]], lining: [dörtgen] } (noktalar [x, y, z])
+function roofCut(faces, holes) {
+  const res = [], tops = [], area = p => { let s = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+  const inPl = (x, y, pl) => pointInPoly({ x, y }, pl.map(q => ({ x: q[0], y: q[1] })));
+  for (const f of faces) {
+    const [nx, ny, nz] = roofFaceN(f), nl = Math.hypot(nx, ny, nz) || 1, hs = [];
+    if (holes.length && Math.abs(nz) / nl > 0.05) {
+      const pl = f.map(p => [p[0], p[1]]), sg = Math.sign(area(pl)) || 1, zAt = (x, y) => f[0][2] - (nx * (x - f[0][0]) + ny * (y - f[0][1])) / nz;
+      let cv = true; for (let i = 0; i < pl.length && cv; i++) { const a = pl[i], b = pl[(i + 1) % pl.length], c = pl[(i + 2) % pl.length]; if (sg * ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) < -1e-6) cv = false; }
+      for (const h of holes) {
+        let c = h.map(q => [q.x, q.y]);
+        if (cv) for (let i = 0; i < pl.length && c.length >= 3; i++) { const p = pl[i], q = pl[(i + 1) % pl.length], A = (q[1] - p[1]) * sg, B = -(q[0] - p[0]) * sg; c = roofClip(c, A, B, -(A * p[0] + B * p[1])); }
+        else if (!c.every(q => inPl(q[0], q[1], pl))) continue;
+        if (c.length < 3 || Math.abs(area(c)) < 1) continue;
+        const cx = c.reduce((s, q) => s + q[0], 0) / c.length, cy = c.reduce((s, q) => s + q[1], 0) / c.length;
+        hs.push(c.map(([x, y]) => { const d = Math.hypot(cx - x, cy - y) || 1, k = Math.min(0.3, d / 2) / d, px = x + (cx - x) * k, py = y + (cy - y) * k; return [px, py, zAt(px, py)]; }));
+      }
+      tops.push({ pl, zAt });
+    }
+    res.push([f, hs]);
+  }
+  const lining = [], span = (x, y) => { let lo = Infinity, hi = -Infinity; for (const t of tops) if (inPl(x, y, t.pl)) { const z = t.zAt(x, y); lo = Math.min(lo, z); hi = Math.max(hi, z); } return hi - lo > 0.5 ? [lo, hi] : null; };
+  for (const h of holes) for (let i = 0; i < h.length; i++) {
+    const a = h[i], b = h[(i + 1) % h.length], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 10));
+    for (let k = 0; k < n; k++) {
+      const x0 = a.x + (b.x - a.x) * k / n, y0 = a.y + (b.y - a.y) * k / n, x1 = a.x + (b.x - a.x) * (k + 1) / n, y1 = a.y + (b.y - a.y) * (k + 1) / n, s0 = span(x0, y0), s1 = span(x1, y1);
+      if (s0 && s1) lining.push([[x0, y0, s0[0]], [x1, y1, s1[0]], [x1, y1, s1[1]], [x0, y0, s0[1]]]);
+    }
+  }
+  return { faces: res, lining };
+}
+// dünya çokgenini eşyanın yerel cm'ine (dönüş geri alınır): furnCorners'ın tersi
+function roofLocalPts(o, pts) { const r = (o.rot || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return pts.map(p => { const dx = p.x - o.x, dy = p.y - o.y; return { x: dx * c + dy * s, y: -dx * s + dy * c }; }); }
 function roof3D(g, o, C) {
   const pos = [], uv = [], kind = isParamRoof(o) ? ROOF_SURF[roofP(o).mat] : null, tl = kind ? surfTile(kind) : null;
-  for (const f of roofFaces(o)) {
-    // baskın normal eksenine izdüşür, ShapeUtils ile üçgenle
-    let nx = 0, ny = 0, nz = 0;
-    for (let i = 0; i < f.length; i++) { const a = f[i], b = f[(i + 1) % f.length]; nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); }
+  const holes = (C.roofVoids || []).map(v => roofLocalPts(o, v.pts)), cut = roofCut(roofFaces(o), holes);
+  for (const [f0, hs] of [...cut.faces, ...cut.lining.map(q => [q, []])]) {
+    // baskın normal eksenine izdüşür, ShapeUtils ile üçgenle (çatı açıklıkları delik olarak)
+    const [nx, ny, nz] = roofFaceN(f0), f = hs.length ? f0.concat(...hs) : f0;
     const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz), [i0, i1] = az >= ax && az >= ay ? [0, 1] : ax >= ay ? [1, 2] : [0, 2];
-    let tris; try { tris = THREE.ShapeUtils.triangulateShape(f.map(p => new THREE.Vector2(p[i0], p[i1])), []); } catch (e) { tris = []; }
-    if (!tris.length) for (let i = 1; i + 1 < f.length; i++) tris.push([0, i, i + 1]);
+    const v2 = p => new THREE.Vector2(p[i0], p[i1]);
+    let tris; try { tris = THREE.ShapeUtils.triangulateShape(f0.map(v2), hs.map(h => h.map(v2))); } catch (e) { tris = []; }
+    if (!tris.length && !hs.length) for (let i = 1; i + 1 < f0.length; i++) tris.push([0, i, i + 1]);
     // UV (cm / desen tekrarı): u yüzün yatay doğrultusu (saçağa paralel), v eğim boyunca yukarı; yatay yüzde plan x / y
     const nl = Math.hypot(nx, ny, nz) || 1, hx = Math.hypot(nx, ny) / nl < 1e-3 ? [1, 0, 0] : [-ny / Math.hypot(nx, ny), nx / Math.hypot(nx, ny), 0];
     let sv = [ny * hx[2] - nz * hx[1], nz * hx[0] - nx * hx[2], nx * hx[1] - ny * hx[0]].map(v => v / nl); if (Math.hypot(nx, ny) / nl < 1e-3) sv = [0, -1, 0]; else if (sv[2] < 0) sv = sv.map(v => -v);
@@ -22803,7 +22868,7 @@ function build3D(keepCam = false) {
     }; // boşluktaki eşya boşluğun dibine iner
     // çukur boşluk (v.dep): taban plakası + çevre perdeleri (döşemenin altından tabana)
     for (const v of f.voids || []) {
-      const dep = +v.dep || 0; if (!(dep > 0) || !v.pts || v.pts.length < 3) continue;
+      const dep = v.type === 'roof' ? 0 : +v.dep || 0; if (!(dep > 0) || !v.pts || v.pts.length < 3) continue;
       const shp = new THREE.Shape(v.pts.map(p => new THREE.Vector2(p.x, p.y))), geo = new THREE.ExtrudeGeometry(shp, { depth: 20, bevelEnabled: false });
       geo.rotateX(Math.PI / 2); const m = new THREE.Mesh(geo, slabMat); m.position.y = elev - dep; m.receiveShadow = true; m.userData.voidId = v.id; S.add(m);
       const c = polyCentroid(v.pts), WT = 15;
@@ -23049,6 +23114,7 @@ function build3D(keepCam = false) {
       m.position.y = elev + jb + H; m.castShadow = m.receiveShadow = true; m.userData = { wallId: w0.pid || w0.id };
       S.add(m);
     }
+    furnCtx.roofVoids = (f.voids || []).filter(v => v.type === 'roof' && v.pts && v.pts.length > 2); // çatı açıklıkları (roof3D)
     f.furn.forEach((o, fi3) => {
       const fy = elev + furnOff(o) + furnElev(o), ry = -o.rot * Math.PI / 180, g = new THREE.Group(); g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
       // çakışan mobilya (ör. üst üste havuzlar = nehir): katman sırasına göre hafif yükseltilir, aynı yükseklikteki yüzeyler titremez

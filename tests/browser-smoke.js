@@ -2601,6 +2601,69 @@ check('a room drawn in a stairwell void leaves the hole open in 3D (a named "Sta
   return 'stairwell room labelled in 2D, no 3D floor in the void, hall + slab cut';
 });
 
+check('roof openings and round voids: a "Roof opening" void cuts the roof but not the slab, the Shape tool makes a circular void', async page => {
+  const info = await page.evaluate(`(() => {
+    loadProject(newProject());
+    addRectWalls(0, 0, 600, 400);
+    const rf = mkFurn(BYID.roof, 300, 200, 0); rf.roofType = 'flat'; rf.w = 600; rf.d = 400; rf.elev = curFloorH(); cleanRoof(rf); F().furn.push(rf);
+    const rc = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    const sky = mkVoid(rc(250, 150, 350, 250), 'roof'); F().voids.push(sky);
+    commit();
+    // Shape tool, Void mode, circle: a round stairwell
+    setTool('shape'); ui.shape.kind = 'circle'; ui.shape.mode = 'void'; buildShapeBar();
+    const out = { voidBtn: !!document.querySelector('#shapeBar [data-shmode="void"].on') };
+    ui.cur = null; ui.raw = null; // finishShapeDrag prefers the live cursor
+    finishShapeDrag({ start: { x: 40, y: 40 }, cur: { x: 160, y: 160 } }, {});
+    const round = F().voids.find(v => v !== sky);
+    out.round = round ? round.pts.length : 0; out.roundType = round && round.type;
+    setTool('select'); sel = [sky.id]; refresh();
+    out.depHidden = !document.querySelector('#props [data-k="void"][data-p="dep"]');
+    out.svgOverRoof = (() => { const g = document.getElementById('gFurn'); return !!g.querySelector('[data-id="' + sky.id + '"]'); })();
+    document.getElementById('b3d').click();
+    if (ui.view3d) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(300, 2000, 200), new THREE.Vector3(0, -1, 0)), side = new THREE.Raycaster(new THREE.Vector3(500, 2000, 350), new THREE.Vector3(0, -1, 0));
+      const owner = o => { for (let p = o; p; p = p.parent) if (p.userData && p.userData.furnId) return 'roof'; return o.userData && o.userData.slab ? 'slab' : 'other'; };
+      const hits = ray.intersectObjects(T3.scene.children, true).filter(h => h.object.isMesh && h.object.visible && !h.object.userData.fpDecal);
+      const hits2 = side.intersectObjects(T3.scene.children, true).filter(h => h.object.isMesh && h.object.visible && !h.object.userData.fpDecal);
+      let slabHoles = 0; T3.scene.traverse(o => { if (o.isMesh && o.userData.slab) { const sh = o.geometry.parameters && o.geometry.parameters.shapes, s0 = Array.isArray(sh) ? sh[0] : sh; if (s0) slabHoles = Math.max(slabHoles, s0.holes.length); } });
+      Object.assign(out, { built: true, first: hits[0] && owner(hits[0].object), firstSide: hits2[0] && owner(hits2[0].object), slabHoles });
+      show3D(false);
+    }
+    sel = []; refresh();
+    return out;
+  })()`);
+  if (!info.voidBtn) throw new Error('the Shape tool bar has no Void mode: ' + JSON.stringify(info));
+  if (info.round < 12 || info.roundType !== 'stair') throw new Error('a circle drawn in Void mode did not become a round void: ' + JSON.stringify(info));
+  if (!info.depHidden) throw new Error('a roof opening still offers a pit depth');
+  if (!info.svgOverRoof) throw new Error('the roof opening is not drawn over the roof in 2D');
+  if (!info.built) return 'round void + roof opening in 2D (3D unavailable)';
+  if (info.firstSide !== 'roof') throw new Error('the roof is missing beside the opening: ' + JSON.stringify(info));
+  if (info.first !== 'slab') throw new Error('looking down through the roof opening should reach the closed floor slab: ' + JSON.stringify(info));
+  if (info.slabHoles !== 1) throw new Error('the slab must be cut by the round stairwell only, not by the roof opening: ' + JSON.stringify(info));
+  return 'circle → round stairwell (slab cut once), roof opening cuts only the roof';
+});
+
+check('2D: a stairwell void inside a wood-floored room shows the stair below, with the underlay off', async page => {
+  const info = await page.evaluate(`(() => {
+    loadProject(newProject()); addRectWalls(0, 0, 600, 400);
+    const st = mkFurn(BYID.stairs, 150, 150, 0); F().furn.push(st); commit();
+    P.floors.push(newFloor()); fi = 1; addRectWalls(0, 0, 600, 400);
+    const r = mkRoom([{ x: 10, y: 10 }, { x: 590, y: 10 }, { x: 590, y: 390 }, { x: 10, y: 390 }], 'Hall'); r.floor = 'wood'; F().rooms.push(r);
+    const v = mkVoid([{ x: 40, y: 40 }, { x: 260, y: 40 }, { x: 260, y: 260 }, { x: 40, y: 260 }]); F().voids.push(v);
+    const under = layersVis.underlay; layersVis.underlay = false; commit(); refresh();
+    const g = document.querySelector('#gRooms [data-id="' + v.id + '"]'), clip = document.querySelector('#gRooms g[clip-path="url(#vclip-' + v.id + ')"][opacity]');
+    const out = { fill: g && g.getAttribute('fill-opacity'), below: !!clip, stairs: clip ? clip.innerHTML.length : 0 };
+    const pit = mkVoid([{ x: 300, y: 40 }, { x: 400, y: 40 }, { x: 400, y: 140 }, { x: 300, y: 140 }]); pit.dep = 100; F().voids.push(pit); commit(); refresh();
+    out.pitFill = document.querySelector('#gRooms [data-id="' + pit.id + '"]').getAttribute('fill-opacity');
+    layersVis.underlay = under; fi = 0; sel = []; refresh();
+    return out;
+  })()`);
+  if (info.fill !== '1') throw new Error('an open stairwell must hide the room finish (opaque fill): ' + JSON.stringify(info));
+  if (!info.below || info.stairs < 50) throw new Error('the stair of the floor below is not drawn inside the void: ' + JSON.stringify(info));
+  if (info.pitFill !== '0.6') throw new Error('a pit keeps the old see-through fill: ' + JSON.stringify(info));
+  return 'stairwell clears the parquet and shows the stair below; pits unchanged';
+});
+
 check('3D walk mode: climb a stair to the upper floor and walk back down through its void', async page => {
   const ok = await page.evaluate(`(() => {
     show3D(false); closeModal();
