@@ -57,7 +57,7 @@ test('1: DXF-IMPORT block is identical in app.js and mcp/server.js', () => {
   assert.strictEqual(
     markerBlock(serverJs, 'DXF-IMPORT'),
     markerBlock(appJs, 'DXF-IMPORT'),
-    'copy the DXF-IMPORT block from app.js to mcp/server.js'
+    'copy the DXF-IMPORT block from app.js to mcp/server.js (run node tools/sync-blocks.js)'
   );
 });
 
