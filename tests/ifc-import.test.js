@@ -20,7 +20,7 @@ const { ifcToProject, ifcParse, ifcValues, ifcStr, ifcHull, ifcPca, ifcCleanPoly
 const client = mcpClient;
 
 test('1: block identical in app.js and mcp/server.js (normalise CRLF)', () => {
-  assert.strictEqual(blockOf(serverJs), blockOf(appJs), 'copy the IFC-IMPORT block from app.js to mcp/server.js');
+  assert.strictEqual(blockOf(serverJs), blockOf(appJs), 'copy the IFC-IMPORT block from app.js to mcp/server.js (run node tools/sync-blocks.js)');
 });
 
 test('2: ifcValues parses $, *, refs, enums, strings with doubled quotes, nested lists, typed values, floats', () => {

@@ -13,7 +13,7 @@ const texgenOf = src => markerBlock(src, 'TEXGEN');
 const T = new Function(texgenOf(appJs) + '\nreturn { texGenClean, texGen, texGenUrl, texgenRng, texgenMix, texgenShade, TEXGEN_PATTERNS, TEXGEN_DEF };')();
 
 test('(a) TEXGEN block is byte-identical in app.js and mcp/server.js', () => {
-  assert.strictEqual(texgenOf(serverJs), texgenOf(appJs), 'copy the TEXGEN block from app.js to mcp/server.js');
+  assert.strictEqual(texgenOf(serverJs), texgenOf(appJs), 'copy the TEXGEN block from app.js to mcp/server.js (run node tools/sync-blocks.js)');
 });
 
 test('(b) TEXGEN block: patterns, determinism, clamping, hex height, and data URL', () => {

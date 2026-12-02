@@ -41,9 +41,8 @@ jobs:
           enablement: true
 
       # Publish only the app itself. Uploading the repo root also served
-      # legacy-index.html (an old prototype search engines could list next to
-      # the real app), AGENTS.md, tests/ and mcp/. If app.js ever loads another
-      # local file, add it here — the smoke test runs from the repo, not _site.
+      # the old prototype (now archive/legacy-index.html), AGENTS.md, tests/ and mcp/.
+      # If the app ever loads a local file outside js/, add it here — the smoke test runs from the repo, not _site.
       # The PWA files (#203) ship next to the app. sw.js gets the commit id as its build id: a new
       # deploy changes the file, so browsers install the new worker and offer "Reload".
       - name: Stage the static site

@@ -32,10 +32,13 @@ Authoritative guide for anyone (human or AI) modifying **Kat Planı Çizici**, a
 | `presence/` | **Optional** Cloudflare Worker + Durable Objects (`worker.mjs`, `wrangler.toml`, `README.md`) for the live online-users badge (`PresenceRoom`), real-time simultaneous editing rooms (`CollabRoom`) and the community furniture store (`FurnStore`) |
 | `opencode.jsonc` | Registers `mcp/server.js` as a project-local OpenCode MCP server |
 | `tests/` | Zero-dependency test suite (`node --test tests/*.test.js`, `node tests/browser-smoke.js`) — see §10 |
+| `tools/` | Zero-dependency dev scripts: `check.js` (all pre-commit checks in one command), `sync-blocks.js` (copies the shared marker blocks from `js/` into `mcp/server.js` and `presence/worker.mjs`) |
+| `docs/subsystems/` | Per-subsystem notes (index in §8) |
+| `.claude/settings.json` | Claude Code permission allowlist for the read-only / test commands above |
 | `.github/workflows/` | `ci.yml` (tests) and `deploy.yml` (test-gated Pages publish) — see §12 |
 | `sw.js`, `manifest.webmanifest`, `icon*.png`, `icon.svg` | Install as an app + offline (#203): hand-written service worker, web app manifest and icons; published by deploy.yml (which stamps the build id into `sw.js`) |
 | `privacy.html` | Bilingual privacy policy (no script), linked from the ☁ Sync dialog and required by the Google OAuth consent screen; deployed next to the app |
-| `legacy-index.html` | Original prototype. **Do not edit**; kept for reference only |
+| `archive/legacy-index.html` | Original prototype. **Do not edit**; kept for reference only, never deployed |
 | `LICENSE.md` | PolyForm Noncommercial 1.0.0 + the `Required Notice` copyright line. Do not edit the license text |
 | `README.md` | User-facing docs. Keep shortcuts / features in sync with the code |
 | `.github/ISSUE_GUIDE.md` | How to write a GitHub issue (title, templates, rules, checklist) — see §13 |
@@ -53,7 +56,7 @@ Authoritative guide for anyone (human or AI) modifying **Kat Planı Çizici**, a
 5. **Never hardcode plan colors** in SVG builders — use `pal()` (see §7). Exports must stay on white paper.
 6. **Do not break the export pipeline:** `exportSvg()` sets `ui.exporting = true` and `view.z = 0.5` while calling builders; builders must be pure functions of `(object, live)`.
 7. **Preserve existing comments/docstrings** unrelated to your change.
-8. Run the test suite (`node --test tests/*.test.js`, `node tests/browser-smoke.js`) before every commit, then verify visually what tests cannot judge (see §10).
+8. Run `node tools/check.js --smoke` (= syntax, shared blocks, `node --test tests/*.test.js`, `node tests/browser-smoke.js`; `--smoke <text>` runs only matching smoke checks while iterating) before every commit, then verify visually what tests cannot judge (see §10).
 9. **Docs live next to the code they describe.** AGENTS.md holds the rules and architecture; each subsystem has its own file in `docs/subsystems/` (index in §8). A change to a subsystem updates that file in the same commit.
 
 ---
@@ -260,6 +263,9 @@ Add `<option>` in `index.html#sGridType`; add patterns in `defsSvg()`, selection
 ### Add a template
 Push an entry to `TEMPLATES` using `tplCtx()` helpers: `rect(x0,y0,x1,y1)` returns `[top,right,bottom,left]` walls, `W()` extra walls, `op(wall, d, openingId, extra)`, `fu()`, `room(x,y,name,color,floor)`. Door `side=1` on the outer rectangle swings **inward**. Check the thumbnail renders (templates modal).
 
+### Change a shared block
+Blocks between `/* TAG:BEGIN` and `/* TAG:END */` (PARTS-ENGINE, IFC-IMPORT, ROOF-PARAM, STORE-THUMB, …) are copied verbatim into `mcp/server.js` and / or `presence/worker.mjs`. Edit the copy in `js/`, then run `node tools/sync-blocks.js`, which rewrites the other copies (`--check` only reports; `tools/check.js` runs it). Never edit only the copy in `mcp/` or `presence/`: the next sync overwrites it.
+
 ### Bump schema
 Increment `P.v` in `newProject()`, add a migration branch in `loadProject()`, keep reading older versions.
 
@@ -433,7 +439,7 @@ To script UI state, create a temporary copy of `index.html` that appends a `<scr
   ```
 - Prefer a PR for risky changes: CI runs on the branch, and branch protection (if enabled) blocks a red merge. A direct push to `main` still cannot deploy broken code, but it does consume a failed deploy run.
 - Do **not** commit: temp test pages, screenshots, scratch scripts, `node_modules`.
-- Keep `legacy-index.html` untouched.
+- Keep `archive/legacy-index.html` untouched.
 
 ---
 

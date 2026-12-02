@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { ROOT, read, exists, parseJsonc, appFiles } = require('./helpers/repo');
 
-const FILES = [...appFiles(), 'mcp/server.js', 'mcp/bridge.js', 'presence/worker.mjs'];
+const FILES = [...appFiles(), 'mcp/server.js', 'mcp/bridge.js', 'presence/worker.mjs', 'tools/check.js', 'tools/sync-blocks.js'];
 
 test('the app scripts: every js/*.js is loaded once, in strict mode, and they parse together as one script', () => {
   const files = appFiles();

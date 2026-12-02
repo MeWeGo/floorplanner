@@ -12,7 +12,7 @@ const engineOf = src => markerBlock(src, 'PARTS-ENGINE');
 const E = new Function(engineOf(appJs) + '\nreturn { PARTS_V, PARTS_MAX, cleanPart, cleanParts, partIssues, partBounds, partsScale, validateParts, billiardParts };')();
 
 test('the parts engine is identical in app.js and mcp/server.js', () => {
-  assert.strictEqual(engineOf(serverJs), engineOf(appJs), 'copy the PARTS-ENGINE block from app.js to mcp/server.js');
+  assert.strictEqual(engineOf(serverJs), engineOf(appJs), 'copy the PARTS-ENGINE block from app.js to mcp/server.js (run node tools/sync-blocks.js)');
 });
 
 test('cleanPart: lenient defaults, aliases and rounding', () => {
