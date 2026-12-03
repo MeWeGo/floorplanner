@@ -194,6 +194,13 @@ function txApplyUV(geo, tx) {
   for (let i = 0; i < uv.count; i++) { const q = txPoint(uv.getX(i), uv.getY(i), tx); uv.setXY(i, q[0], q[1]); }
   uv.needsUpdate = true; return geo;
 }
+// Duvar yüzü (#249): kabuk UV'si (x = a ucundan d - L/2, y = taban üstü yükseklik, cm); shift = L/2 + parça ofseti → d. tx = { a, x, y } bu düzlemde
+function wallTxUV(geo, tx, shift) {
+  if (!tx || !geo || !geo.attributes.uv) return geo;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const q = txPoint(uv.getX(i) + shift, uv.getY(i), tx); uv.setXY(i, q[0], q[1]); }
+  uv.needsUpdate = true; return geo;
+}
 /* Eğimli yüzey geometrisi (SURF-SLOPE): üçgen ağının üstü (grup 0, UV = plan cm → kaplama gerçek boyda) ve t > 0 ise
    sabit kalınlıkta altı + çevre yanları (grup 1). y = yüzeyin normal üstüne göre yükseklik; mesh.position.y taban kotu.
    holes: delikler (boşluklar) — ağırlık merkezi içinde kalan üçgenler atlanır. */

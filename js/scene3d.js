@@ -506,10 +506,10 @@ function build3D(keepCam = false) {
         const fc = wallFace(w, i), fk = det ? finishKind(fc.fin) : null; if (!w['c' + i] && !fk && !(wComp && fc.col)) return null;
         const col = fc.col || (lt ? '#faf8f5' : '#e2e8f0'); let m;
         if (fk) { m = floorMat(fk, col, lt, { floorTex, texs }); extraMats.push(m); } else m = mat(col);
-        return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk) };
+        return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk), tx: fk ? wallTx(w, i) : null };
       }).filter(Boolean);
       const skin = (shp, shpM = shp) => { for (const k of skins) {
-        const geo = new THREE.ShapeGeometry(k.z < 0 ? shpM : shp); if (k.flipV) { const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setY(j, -uv.getY(j)); }
+        const geo = new THREE.ShapeGeometry(k.z < 0 ? shpM : shp); if (k.tx) wallTxUV(geo, k.tx, L / 2 + (w.po || 0)); if (k.flipV) { const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setY(j, -uv.getY(j)); }
         const m = new THREE.Mesh(geo, k.m); m.position.z = k.z; m.receiveShadow = true; g.add(m);
       } };
       const V2 = (x, y) => new THREE.Vector2(x, y);

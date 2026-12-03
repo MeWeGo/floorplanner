@@ -1479,10 +1479,15 @@ function wallCuts(w, f = F()) {
 const wallPt = (w, s) => { const L = wLen(w) || 1; return { x: w.a.x + (w.b.x - w.a.x) * s / L, y: w.a.y + (w.b.y - w.a.y) * s / L }; };
 // Duvarı a ucundan s cm'de ikiye böler; s'nin ötesindeki açıklıklar yeni parçaya geçer
 // #202: eğri duvarı kirişin t oranında (yay açısında) iki yaya böl; her yarı kendi sehimini alır, açıklıklar yay boyunca taşınır
+// bölünen duvarın yüz doku başlangıcı (#249): yeni parça s cm ileriden başlar, desen kesintisiz sürer
+function splitWallTx(w, nw, s) {
+  for (const i of [1, 2]) { const t = w['tx' + i]; if (!t) continue; nw['tx' + i] = { a: t.a, x: t.x - s, y: t.y }; cleanTx(nw, 'tx' + i); }
+}
 function splitArcAt(w, s, f) {
   const A = wallArc(w), t = clamp(s / (wLen(w) || 1), 0, 1), m = arcAt(A, A.len * t), dm = A.len * t, sg = Math.sign(A.s);
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
   for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  splitWallTx(w, nw, dm);
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
   if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = { x: m.x, y: m.y }; delete w.top; f.walls.push(nw); setBulge(w, sag(A.sweep * t)); setBulge(nw, sag(A.sweep * (1 - t)));
@@ -1493,6 +1498,7 @@ function splitWallAt(w, s, f = F()) {
   if (isCurved(w)) return splitArcAt(w, s, f);
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
   for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  splitWallTx(w, nw, s);
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
   if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = m; f.walls.push(nw); setWallTop(w, tA); setWallTop(nw, tB);

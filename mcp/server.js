@@ -340,14 +340,14 @@ function zoneSetback(o) {
 /* ZONE-PARAM:END */
 // texture direction + start point (#249): tx = { a: degrees, x, y }; same rules as js/core.js cleanTx
 const TX_MAX = 100000;
-function cleanTx(o) {
+function cleanTx(o, key = 'tx') {
   if (!o || typeof o !== 'object') return;
-  const t = o.tx;
-  if (!t || typeof t !== 'object') { delete o.tx; return; }
+  const t = o[key];
+  if (!t || typeof t !== 'object') { delete o[key]; return; }
   const a = ((+t.a || 0) % 360 + 360) % 360, x = +t.x || 0, y = +t.y || 0;
   const r = (v, m) => Math.round(Math.max(-TX_MAX, Math.min(TX_MAX, v)) * m) / m;
   const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
-  if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
+  if (!n.a && !n.x && !n.y) delete o[key]; else o[key] = n;
 }
 /* SLAB-STRUCT:BEGIN — yapısal döşeme türleri (#237): saf JS, mcp/server.js ile birebir aynı (tests/slab-struct.test.js karşılaştırır).
    Floor.slabs[i] isteğe bağlı yapısal alanlar: st ('solid' varsayılan, yok = düz plak | 'ribbed' nervür | 'waffle' kaset),
@@ -3758,6 +3758,12 @@ function setBulge(w, v) {
   if (Math.abs(b) < BULGE_MIN) delete w.bulge; else w.bulge = b;
 }
 function cleanBulge(w) { if (!w || w.bulge == null) return; if (!Number.isFinite(+w.bulge)) { delete w.bulge; return; } setBulge(w, +w.bulge); }
+// wall faces (#249): c1 / c2 = face paint, f1 / f2 = face finish, tx1 / tx2 = finish texture direction { a, x (cm from end a along the wall), y (cm above the wall base) }; same rules as js/plan-svg.js cleanWallFaces
+function cleanWallFaces(w) {
+  for (const k of ['c1', 'c2']) if (w[k] != null && !/^#[0-9a-f]{6}$/i.test(w[k])) delete w[k];
+  for (const k of ['f1', 'f2']) if (w[k] != null && (typeof w[k] !== 'string' || w[k] === 'none' || !finishOk(w[k]))) delete w[k];
+  for (const i of [1, 2]) { if (!w['f' + i] && !Array.isArray(w.comp)) delete w['tx' + i]; else cleanTx(w, 'tx' + i); }
+}
 function mkWall(f, a) {
   const w = {
     id: uid(),
@@ -3769,11 +3775,13 @@ function mkWall(f, a) {
   };
   if (a.elev != null && +a.elev) { const e = num(a.elev, 0, 'elev'); if (e < -WALL_ELEV_MAX || e > WALL_ELEV_MAX) throw new Error('elev must be between -' + WALL_ELEV_MAX + ' and ' + WALL_ELEV_MAX + ' cm (got ' + e + ')'); w.elev = e; }
   if (a.color) w.color = String(a.color);
+  for (const k of ['c1', 'c2', 'f1', 'f2', 'tx1', 'tx2']) if (a[k] != null) w[k] = a[k];
   if (LOW_WALL[w.wt]) { const d = (w.wt === 'fence' && FENCE_SPEC[a.fs]) || LOW_WALL[w.wt]; if (a.h == null) w.h = d.h; if (a.t == null) w.t = d.t; }
   cleanMullions(w, a);
   if (a.comp != null) applyComp(w, 'wall', a.comp);
   if (a.vf != null) applyVf(w, a.vf);
   if (a.bulge != null) { w.bulge = a.bulge; cleanBulge(w); }
+  cleanWallFaces(w);
   if (wLen(w) <= 0) throw new Error('Wall length must be > 0');
   f.walls.push(w);
   return w;
@@ -4168,6 +4176,7 @@ function mkRoom(f, a) {
     if (t < 0 || t > 200) throw new Error('slabThickness must be between 0 and 200 cm (got ' + t + ')');
     r.slabT = t;
   }
+  if (a.tx != null) { r.tx = a.tx; cleanTx(r); }
   f.rooms.push(r);
   return r;
 }
@@ -4193,6 +4202,7 @@ function mkSlab(f, a) {
   if (a.ribAngle != null) s.ribAng = num(a.ribAngle, undefined, 'ribAngle');
   cleanSlabStruct(s);
   if (a.comp != null) applyComp(s, 'slab', a.comp);
+  if (a.tx != null) { s.tx = a.tx; cleanTx(s); }
   f.slabs.push(s);
   return s;
 }
@@ -4574,6 +4584,7 @@ tool('add_zone',
     type: { type: 'string', description: Object.keys(ZONE_TYPES).join(' | ') },
     pts: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] }, description: 'Polygon corners (≥ 3).' },
     name: { type: 'string' }, finish: { type: 'string' }, color: { type: 'string', description: '#rrggbb tint' },
+    tx: { type: 'object', description: 'Optional texture direction and start point of the finish: { a: pattern angle in degrees clockwise, x, y: pattern start point in plan cm }. Omit = pattern on the global axes from 0,0.' },
     curb: { type: 'number', description: 'Curb / edging height in cm, 0–' + ZONE_CURB_MAX + '.' },
     setback: { type: 'number', description: 'Parcel only: uniform setback in cm.' },
     setbacks: { type: 'array', items: { type: 'number' }, description: 'Parcel only: one setback per edge in cm.' },
@@ -4588,7 +4599,8 @@ tool('add_zone',
     if (a.name) o.name = String(a.name); if (a.finish) o.floor = String(a.finish); if (a.color) o.color = String(a.color);
     if (a.curb != null) o.curb = +a.curb; if (a.setback != null) o.setback = +a.setback;
     if (Array.isArray(a.setbacks)) { if (a.setbacks.length !== o.pts.length) throw new Error('setbacks needs one value per edge (' + o.pts.length + ')'); o.sb = a.setbacks.map(Number); }
-    cleanZone(o); (f.zones = f.zones || []).push(o);
+    if (a.tx != null) o.tx = a.tx;
+    cleanZone(o); cleanTx(o); (f.zones = f.zones || []).push(o);
     return 'Added ' + (o.zt === 'parcel' ? 'site parcel' : 'outdoor zone ' + o.zt) + ' ' + o.id + ' (' + fmtArea(Math.abs(polyArea(o.pts))) + ').';
   });
 
@@ -4703,6 +4715,9 @@ tool('add_wall',
     rs: { type: 'string', enum: ['bars', 'glass', 'cable', 'solid'], description: 'Railings only: style - "bars" (vertical balusters, default), "glass" (glass panel), "cable" (horizontal bars / cable) or "solid" (parapet).' },
     fs: { type: 'string', enum: ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'], description: 'Garden fences only: style - "picket" (wood pickets, default), "stone" (stone garden wall, 150 / 35), "brick" (brick wall with piers, 160 / 25), "iron" (stone base + wrought-iron pickets, 170 / 30), "slats" (horizontal privacy slats, 180 / 8), "mesh" (wire mesh / panel, 150 / 5) or "hedge" (140 / 60). Height / thickness default to the style when omitted.' },
     color: { type: 'string', description: 'Optional wall paint colour (#hex). Omit for the default wall colour.' },
+    c1: { type: 'string', description: 'Face 1 paint #hex (face 1 = the side the wall normal (-dy, dx) points to; overrides color on that face).' }, c2: { type: 'string', description: 'Face 2 paint #hex (the other side).' },
+    f1: { type: 'string', description: 'Face 1 finish (solid walls): ' + FINISH_DOC + '.' }, f2: { type: 'string', description: 'Face 2 finish (same values).' },
+    tx1: { type: 'object', description: 'Face 1 finish texture direction: { a: angle in degrees, x: joint start in cm along the wall from end a, y: joint start in cm above the wall base }. Only with a face finish; null = default.' }, tx2: { type: 'object', description: 'Face 2 finish texture direction (same fields).' },
     elev: { type: 'number', description: 'Optional base offset in cm relative to the floor level (-500..500, default 0): a wall that starts below or above its floor.' },
     bulge: { type: 'number', description: 'Optional curvature in cm (curved wall): signed distance from the middle of the straight line a → b to the top of the arc, measured along the wall normal (-(y2-y1), x2-x1) / length. At most half the straight length (a half circle); 0 / omitted = straight. Openings on a curved wall measure d along the arc.' },
     floorIndex: floorArg,
@@ -4816,6 +4831,7 @@ tool('add_room',
     name: { type: 'string', description: 'Room name, e.g. "Salon" / "Living room".' },
     color: { type: 'string', description: '#hex fill color. Default: next palette color.' },
     floorPattern: { type: 'string', description: FINISH_DOC + '. Default none.' },
+    tx: { type: 'object', description: 'Optional texture direction and start point of the finish: { a: pattern angle in degrees clockwise, x, y: pattern start point in plan cm }. Omit = pattern on the global axes from 0,0.' },
     slabThickness: { type: 'number', description: 'Slab thickness under the room in 3D, cm 0..200 (0 = flat surface). Default 20 — useful for balconies / terraces drawn outside the walls.' },
     floorIndex: floorArg,
   },
@@ -4831,6 +4847,7 @@ tool('add_slab',
     pts: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] }, description: '3+ corners in order (cm, Y down).' },
     name: { type: 'string', description: 'e.g. "Balkon" / "Terrace".' },
     floorPattern: { type: 'string', description: 'Top finish: ' + FINISH_DOC + '. Default concrete.' },
+    tx: { type: 'object', description: 'Optional texture direction and start point of the finish: { a: pattern angle in degrees clockwise, x, y: pattern start point in plan cm }. Omit = pattern on the global axes from 0,0.' },
     color: { type: 'string', description: '#hex tint. Default: neutral concrete.' },
     thickness: { type: 'number', description: 'Solid slab thickness in cm, 5..100. Default 20.' },
     comp: { description: 'Compound layers (#236): preset id (slab_floor, slab_terrace) or list of { role, t, col?, fin?, name? } from top to bottom; thickness becomes the layer sum.' },
@@ -5171,6 +5188,7 @@ tool('update_object',
     if (found.kind === 'op' && found.o.wall && !f.walls.some(w => w.id === found.o.wall))
       throw new Error('props.wall "' + found.o.wall + '" does not exist on this floor');
     if (found.kind === 'wall') { if (wLen(found.o) <= 0) throw new Error('Wall length must be > 0'); if (found.o.bulge === null) delete found.o.bulge; cleanBulge(found.o); if (!WALL_TYPES.includes(found.o.wt)) found.o.wt = 'solid'; cleanMullions(found.o, props); if (found.o.top === null) delete found.o.top; if (found.o.top != null) { const tp = cleanWallTop(found.o.top); if (!tp) throw new Error('top must be [[t, h], …] or [[t, hP, hM], …]: t from 0 to 1 increasing, h 10–2000 cm (height above the wall base)'); found.o.top = tp; found.o.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } if (found.o.elev != null) { const e = +found.o.elev || 0; if (e < -WALL_ELEV_MAX || e > WALL_ELEV_MAX) throw new Error('elev must be between -' + WALL_ELEV_MAX + ' and ' + WALL_ELEV_MAX + ' cm'); if (e) found.o.elev = e; else delete found.o.elev; } }
+    if (found.kind === 'wall') cleanWallFaces(found.o);
     if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'zone') cleanTx(found.o); // tx: { a, x, y } texture direction / start point (null = default)
     if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'void') parsePts(found.o.pts, 3, 'pts');
     if (found.kind === 'draft') { parsePts(found.o.pts, found.o.shape === 'arc' ? 3 : 2, 'pts'); if (!DRAFT_SHAPES.includes(found.o.shape)) found.o.shape = 'pline'; }

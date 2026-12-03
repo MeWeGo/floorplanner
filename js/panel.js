@@ -372,7 +372,7 @@ const PROPS_ADV_GROUPS = {
   bgsel: 'pos', bgreset: 'pos', calib: 'pos', layer: 'pos',
   color: 'look', mat: 'look', glass: 'look', frameCol: 'look', gs: 'look', floor: 'look',
   paint: 'look', c1: 'look', c2: 'look', f1: 'look', f2: 'look', wfaces: 'look',
-  walltex: 'look', wallfaceswap: 'look', wallfacereset: 'look',
+  walltex: 'look', wtx: 'look', txa1: 'look', txa2: 'look', wallfaceswap: 'look', wallfacereset: 'look',
   texadd: 'look', txa: 'look', txedge: 'look', txreset: 'look', opcolreset: 'look', slabcolreset: 'look', zonecolreset: 'look',
   rmat: 'look', belMat: 'look', belCol: 'look', belcolreset: 'look', fs: 'look', rs: 'look', colStyle: 'look', smat: 'look', prof: 'look', pmat: 'look', pt: 'struct', fsp: 'struct', psp: 'struct', roofframe: 'struct', roofframeclr: 'struct',
   w: 'look', dash: 'look', fill: 'look', fillCol: 'look', op: 'look',
@@ -523,6 +523,16 @@ function texDirHtml(k, o, fin) {
     + fld(L('Başlangıç X (cm)', 'Start X (cm)'), k, 'txx', tx.x, { step: 1 }) + fld(L('Başlangıç Y (cm)', 'Start Y (cm)'), k, 'txy', tx.y, { step: 1 })
     + `<div class="row"><button class="btn sm" data-act="txa" data-v="0">0°</button><button class="btn sm" data-act="txa" data-v="45">45°</button><button class="btn sm" data-act="txa" data-v="90">90°</button><button class="btn sm primary" data-act="txedge" title="${L('Bir kenara tıkla: desen o kenara paralel olur ve oradan başlar', 'Click an edge: the pattern runs parallel to it and starts from it')}">📐 ${L('Kenara hizala', 'Align to edge')}</button>${on ? `<button class="btn sm" data-act="txreset">↺ ${L('Sıfırla', 'Reset')}</button>` : ''}</div></details>`;
 }
+// duvar yüzü doku yönü (#249): açı + başlangıç (x: a ucundan boyunca, y: tabandan yukarı); yalnızca kaplaması olan yüzde
+function wallTexDirHtml(w, i, fin) {
+  const fk = finishKind(fin); if (!fk) return '';
+  const t = wallTx(w, i) || { a: 0, x: 0, y: 0 }, on = !!wallTx(w, i), s = String(i);
+  return `<details class="wfaces" ${on ? 'open' : ''}><summary>🧭 ${L('Doku yönü ve başlangıç çizgisi', 'Texture direction & start line')}</summary>`
+    + fld(L('Açı (°)', 'Angle (°)'), 'wall', 'txa' + s, t.a, { min: 0, max: 360, step: 5 })
+    + fld(L('Başlangıç: a ucundan (cm)', 'Start: from end A (cm)'), 'wall', 'txx' + s, t.x, { step: 1 }) + fld(L('Başlangıç: tabandan (cm)', 'Start: from the base (cm)'), 'wall', 'txy' + s, t.y, { step: 1 })
+    + `<div class="row"><button class="btn sm" data-act="wtx" data-face="${s}" data-v="a0">0°</button><button class="btn sm" data-act="wtx" data-face="${s}" data-v="a45">45°</button><button class="btn sm" data-act="wtx" data-face="${s}" data-v="a90">90°</button></div>`
+    + `<div class="row"><button class="btn sm" data-act="wtx" data-face="${s}" data-v="endA" title="${L('Derz / plaka a ucundan başlar', 'Joints start at end A')}">⇤ ${L('A ucundan', 'From end A')}</button><button class="btn sm" data-act="wtx" data-face="${s}" data-v="endB" title="${L('Derz / plaka b ucundan başlar', 'Joints start at end B')}">${L('B ucundan', 'From end B')} ⇥</button><button class="btn sm" data-act="wtx" data-face="${s}" data-v="floor" title="${L('Sıra tabandan başlar', 'Courses start at the wall base')}">⤒ ${L('Tabandan', 'From the floor')}</button>${on ? `<button class="btn sm" data-act="wtx" data-face="${s}" data-v="reset">↺ ${L('Sıfırla', 'Reset')}</button>` : ''}</div></details>`;
+}
 function glassFld(k, o) {
   if (k !== 'floor' && o.floor !== 'glass') return '';
   return fld(L('Cam', 'Glass'), k, 'glass', o.glass === 'frosted' ? 'frosted' : 'clear', { sel: biOpts(GLASS_KINDS) });
@@ -582,7 +592,8 @@ function wallFacesHtml(o, n, os) {
     h += `<h4 style="margin:8px 0 4px">${esc(nm)}</h4>`
       + fld(L('Boya', 'Paint'), 'wall', 'c' + i, fc.col || '#f5f1e8', { type: 'color' })
       + fld(L('Kaplama', 'Finish'), 'wall', 'f' + i, o['f' + i] || 'none', { sel: wallFinOpts() })
-      + `<div class="row"><button class="btn sm" data-act="walltex" data-face="${i}" title="${L('Duvar kağıdı, fayans… deseni oluşturur ya da görsel yükler ve bu yüze uygular', 'Creates a wallpaper / tile pattern or uploads an image and applies it to this face')}">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>`;
+      + `<div class="row"><button class="btn sm" data-act="walltex" data-face="${i}" title="${L('Duvar kağıdı, fayans… deseni oluşturur ya da görsel yükler ve bu yüze uygular', 'Creates a wallpaper / tile pattern or uploads an image and applies it to this face')}">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>`
+      + (n === 1 ? wallTexDirHtml(o, i, fc.fin) : '');
   }
   h += `<div class="row"><button class="btn sm" data-act="wallfaceswap" title="${L('İki yüzün boya ve kaplamasını değiştirir', 'Swaps the paint and finish of the two faces')}">⇄ ${L('Yüzleri değiştir', 'Swap faces')}</button>`
     + (on ? `<button class="btn sm" data-act="wallfacereset" title="${L('Yüz boyaları ve kaplamaları silinir; duvar boyası iki yüze uygulanır', 'Clears face paints and finishes; the wall paint covers both faces')}">↺ ${L('İki yüz aynı', 'Same on both faces')}</button>` : '') + '</div>';
@@ -867,6 +878,7 @@ function applyProp(t, final) {
     else if (k === 'furn' && p === 'lon') { if (v) delete o.lon; else o.lon = 0; }
     else if (k === 'furn' && p === 'lk') { o.lk = +v; delete o.lcol; cleanLight(o); }
     else if (k === 'furn' && (p === 'lm' || p === 'beam' || p === 'lcol')) { o[p] = v; cleanLight(o); }
+    else if (k === 'wall' && /^tx[axy][12]$/.test(p)) { const key = 'tx' + p[3]; o[key] = { a: 0, x: 0, y: 0, ...(o[key] || {}), [p[2]]: v }; if (final) cleanTx(o, key); } // duvar yüzü doku yönü (#249)
     else if (p === 'txa' || p === 'txx' || p === 'txy') { o.tx = { a: 0, x: 0, y: 0, ...(o.tx || {}), [p.slice(2)]: v }; if (final) cleanTx(o); } // doku yönü (#249)
     else if (k === 'furn' && (p === 'rx' || p === 'ry')) { const a = Math.round(((v % 360) + 360) % 360 * 100) / 100; if (a && a !== 360 && !NO_TILT_K.has(o.k)) o[p] = a; else delete o[p]; }
     else if (k === 'draft' && p === 'r') { if (o.shape === 'circle') { const c = o.pts[0], q = o.pts[1], m = dist(c, q) || 1, r = Math.max(1, v); o.pts[1] = { x: c.x + (q.x - c.x) / m * r, y: c.y + (q.y - c.y) / m * r }; } }
@@ -911,6 +923,12 @@ function onPropsClick(e) {
   if (a === 'parts') { if (os.length === 1 && os[0].kind === 'furn') pbStart(os[0].o); return; }
   if (a === 'opcolreset') { os.forEach(x => { if (x.kind === 'op') { delete x.o.color; delete x.o.frameCol; } }); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; }
   if (a === 'txa' || a === 'txreset') { const x = os.length === 1 && os[0].o; if (!x) return; if (a === 'txreset') delete x.tx; else x.tx = { ...(x.tx || { x: 0, y: 0 }), a: +b.dataset.v }; cleanTx(x); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; }
+  if (a === 'wtx') { // duvar yüzü doku yönü kısayolları (#249)
+    const ws = os.filter(x => x.kind === 'wall'); if (ws.length !== 1) return;
+    const w = ws[0].o, i = +b.dataset.face === 2 ? 2 : 1, key = 'tx' + i, v = b.dataset.v, t = { a: 0, x: 0, y: 0, ...(w[key] || {}) };
+    if (v === 'reset') delete w[key]; else { if (v[0] === 'a') t.a = +v.slice(1); else if (v === 'endA') t.x = 0; else if (v === 'endB') t.x = Math.round(wLen(w)); else if (v === 'floor') t.y = 0; w[key] = t; cleanTx(w, key); }
+    commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return;
+  }
   if (a === 'txedge') { const x = os.length === 1 && os[0].o; if (!x || !x.pts) return; ui.txPick = x.id; toast(L('Kaplamanın hizalanacağı kenara tıkla (Esc: vazgeç)', 'Click the edge to align the finish to (Esc: cancel)')); return; }
   if (a === 'vfauto') { // elle yazılan ölçüleri sil: panel, yalıtım, profil, ankraj yeniden türer (#239)
     const w = os.length === 1 && os[0].kind === 'wall' ? os[0].o : null, r = w && w.vf && w.vf[+b.dataset.i === 2 ? 2 : 1]; if (!r) return;
