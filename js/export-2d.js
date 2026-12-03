@@ -261,14 +261,31 @@ function archPrims(spec) {
     const plates = [
       ...skirt,
       ...slabPolys(f).map(pts => ({ pts, z0: E - 20, z1: E, id: null, kind: 'floorslab', floorIdx: i, color: f.slabColor || null })),
-      ...(f.slabs || []).filter(s => s.pts && s.pts.length > 2).map(s => ({ pts: s.pts, z0: E + (+s.off || 0) - (+s.t || 20), z1: E + (+s.off || 0), id: s.id, kind: 'slab', floorIdx: i, color: s.color || null }))
+      ...(f.slabs || []).filter(s => s.pts && s.pts.length > 2).map(s => {
+        const sp = typeof slabP === 'function' ? slabP(s) : null, top = E + (+s.off || 0);
+        const isRib = !!(sp && sp.st !== 'solid' && s.floor !== 'glass');
+        return { pts: s.pts, z0: top - (isRib ? sp.totalT : (+s.t || 20)), z1: top, id: s.id, kind: 'slab', floorIdx: i, color: s.color || null, slabObj: isRib ? s : null, sp: isRib ? sp : null };
+      })
     ];
     const voidIv = cut ? (f.voids || []).filter(v => v.type !== 'roof').flatMap(v => lineCutIntervals(v.pts, O, u)) : [];
     for (const pl of plates) {
       if (cut) {
-        for (const [s0, s1] of subIntervals(lineCutIntervals(pl.pts, O, u), voidIv)) {
-          const c = inCrop(s0, s1);
-          if (c[1] - c[0] > 0.5) prims.push({ t: 'cut', s0: c[0], s1: c[1], z0: pl.z0, z1: pl.z1, depth: 0, slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
+        const slabIvs = subIntervals(lineCutIntervals(pl.pts, O, u), voidIv);
+        if (pl.slabObj && pl.sp && typeof slabSectionRibIvs === 'function') {
+          const zTopBot = pl.z1 - pl.sp.topT;
+          for (const [s0, s1] of slabIvs) {
+            const c = inCrop(s0, s1);
+            if (c[1] - c[0] > 0.5) prims.push({ t: 'cut', s0: c[0], s1: c[1], z0: zTopBot, z1: pl.z1, depth: 0, slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
+          }
+          for (const [r0, r1] of slabSectionRibIvs(pl.slabObj, O, u, slabIvs)) {
+            const c = inCrop(r0, r1);
+            if (c[1] - c[0] > 0.5) prims.push({ t: 'cut', s0: c[0], s1: c[1], z0: pl.z0, z1: zTopBot, depth: 0, slab: true, rib: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
+          }
+        } else {
+          for (const [s0, s1] of slabIvs) {
+            const c = inCrop(s0, s1);
+            if (c[1] - c[0] > 0.5) prims.push({ t: 'cut', s0: c[0], s1: c[1], z0: pl.z0, z1: pl.z1, depth: 0, slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
+          }
         }
       } else face(pl.pts, pl.z0, pl.z1, { slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
     }

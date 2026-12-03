@@ -24,7 +24,13 @@ function groundCuts(world, extra) {
     if (!world && !v3dShown(f0)) return;
     const f = visFloor(f0, world), e = world ? floorElev(i) : v3dElev(i);
     if (e < datum - 0.5) for (const pts of slabPolys(f)) cand.push({ pts, bot: e - 20 });
-    else for (const v of f.voids || []) if (+v.dep > 0 && v.type !== 'roof' && v.pts && v.pts.length > 2 && e - v.dep < datum - 0.5) cand.push({ pts: v.pts, bot: e - v.dep - 20 });
+    else {
+      for (const v of f.voids || []) { // çukur (dep) ya da toprağı delen açık boşluk (gc, #243)
+        const d = +v.dep > 0 ? +v.dep : e < datum + 1 ? +v.gc || 0 : 0;
+        if (d > 0 && v.type !== 'roof' && v.pts && v.pts.length > 2 && e - d < datum - 0.5) cand.push({ pts: v.pts, bot: e - d - 20 });
+      }
+      for (const s of f.slabs || []) if (+s.off < 0 && s.pts && s.pts.length > 2 && e + s.off < datum - 0.5) cand.push({ pts: s.pts, bot: e + s.off - (typeof slabP === 'function' ? slabP(s).totalT : (+s.t || 20)) }); // gömme döşeme toprağı deler (#243)
+    }
   });
   const touch = (a, b) => a.pts.some(p => pointInPoly(p, b.pts)) || b.pts.some(p => pointInPoly(p, a.pts)) || a.pts.some((p, i) => { const q = a.pts[(i + 1) % a.pts.length]; return b.pts.some((r, j) => segX(p, q, r, b.pts[(j + 1) % b.pts.length])); });
   const groups = [];
@@ -893,8 +899,8 @@ function walkGroundAt(lv, p, z) {
       const g0 = L.gnd + (L.tz ? L.tz(p) : 0); take(g0, null);
       for (const z of L.zs || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(p, z.pts)) take(g0 + 2 + (+z.curb || 0), g0); // dış zemin (#150): bordür kadar yüksek
     }
-    else if (!vd) { if (!sunk) take(base, L.gnd !== undefined ? L.gnd : null); } else if (+vd.dep > 0) take(base - +vd.dep, null); // çukur boşluğun tabanı
-    for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (+s.t || 20) : null);
+    else if (!vd) { if (!sunk) take(base, L.gnd !== undefined ? L.gnd : null); } else if (+vd.dep > 0) take(base - +vd.dep, null); else if (+vd.gc > 0 && L.gnd !== undefined) take(base - +vd.gc, null); // çukur boşluğun tabanı
+    for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (typeof slabP === 'function' ? slabP(s).totalT : (+s.t || 20)) : null);
     for (const r of f.rooms || []) if (surfSloped(r) && pointInPoly(p, r.pts)) take(base + surfZAt(r, p.x, p.y), null); // eğimli oda zemini
     for (const o of f.furn || []) {
       if (o.k !== 'stairs' && o.k !== 'ramp') continue;

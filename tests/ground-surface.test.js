@@ -222,6 +222,19 @@ test('(8) groundCuts in sandbox: basement, pit void, overlapping basements, grou
   // (4) ground floor alone -> no cuts
   const c4 = mkCutsApi([{ rect: rect(0, 0, 200, 200), voids: [] }], [0])(false);
   assert.deepStrictEqual(c4, []);
+  // (5) #243: sunken ground-floor slab cuts the ground; open void only with gc; gc ignored on roofs / upper floors
+  const slab = { off: -30, t: 20, pts: rect(0, 0, 100, 100) };
+  const c5 = mkCutsApi([{ slabs: [slab] }], [0])(false);
+  assert.strictEqual(c5.length, 1);
+  assert.strictEqual(c5[0].bot, -50);
+  assert.deepStrictEqual(mkCutsApi([{ slabs: [{ off: 10, t: 20, pts: rect(0, 0, 100, 100) }] }], [0])(false), []);
+  assert.deepStrictEqual(mkCutsApi([{ voids: [{ pts: rect(0, 0, 100, 100) }] }], [0])(false), []);
+  const c6 = mkCutsApi([{ voids: [{ gc: 120, pts: rect(0, 0, 100, 100) }] }], [0])(false);
+  assert.strictEqual(c6.length, 1);
+  assert.strictEqual(c6[0].bot, -140);
+  assert.deepStrictEqual(mkCutsApi([{ voids: [{ gc: 120, pts: rect(0, 0, 100, 100) }] }], [300])(false), []);
+  assert.deepStrictEqual(mkCutsApi([{ voids: [{ gc: 120, type: 'roof', pts: rect(0, 0, 100, 100) }] }], [0])(false), []);
+  assert.strictEqual(mkCutsApi([{ voids: [{ dep: 50, gc: 120, pts: rect(0, 0, 100, 100) }] }], [0])(false)[0].bot, -70);
 });
 
 test('(9) walkGroundAt outdoor ground, plinth step-up/blocking, and free slab override', () => {

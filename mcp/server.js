@@ -234,6 +234,105 @@ function cleanTx(o) {
   const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
   if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
 }
+/* SLAB-STRUCT:BEGIN — yapısal döşeme türleri (#237): saf JS, mcp/server.js ile birebir aynı (tests/slab-struct.test.js karşılaştırır).
+   Floor.slabs[i] isteğe bağlı yapısal alanlar: st ('solid' varsayılan, yok = düz plak | 'ribbed' nervür | 'waffle' kaset),
+   topT (üst plak kalınlığı, cm), ribH (diş yüksekliği, cm), ribW (diş genişliği, cm), ribS (diş aralığı, cm),
+   ribS2 (kaset ikinci aralığı, cm; yok = ribS ile kare kaset), ribAng (yön açısı, 0..180°). */
+const SLAB_TYPES = { solid: ['Plak (düz)', 'Solid'], ribbed: ['Nervür (dişli)', 'Ribbed (one-way)'], waffle: ['Kaset', 'Waffle (coffered)'] };
+const SLAB_TOPT_DEF = 7, SLAB_TOPT_MIN = 3, SLAB_TOPT_MAX = 50;
+const SLAB_RIBH_DEF = 25, SLAB_RIBH_MIN = 5, SLAB_RIBH_MAX = 150;
+const SLAB_RIBW_DEF = 15, SLAB_RIBW_MIN = 5, SLAB_RIBW_MAX = 60;
+const SLAB_RIBS_DEF = 60, SLAB_RIBS_MIN = 20, SLAB_RIBS_MAX = 400;
+const SLAB_RIB_MAX = 140;
+function slabP(s) {
+  const st = s && SLAB_TYPES[s.st] ? s.st : 'solid';
+  const cl = (v, lo, hi, d) => { const n = +v; return Number.isFinite(n) && v !== null && v !== '' ? Math.round(Math.max(lo, Math.min(hi, n)) * 10) / 10 : d; };
+  const topT = cl(s && s.topT, SLAB_TOPT_MIN, SLAB_TOPT_MAX, SLAB_TOPT_DEF);
+  const ribH = cl(s && s.ribH, SLAB_RIBH_MIN, SLAB_RIBH_MAX, SLAB_RIBH_DEF);
+  const ribW = cl(s && s.ribW, SLAB_RIBW_MIN, SLAB_RIBW_MAX, SLAB_RIBW_DEF);
+  const sMin = Math.max(SLAB_RIBS_MIN, ribW + 5);
+  const ribS = cl(s && s.ribS, sMin, SLAB_RIBS_MAX, Math.max(sMin, SLAB_RIBS_DEF));
+  const hasS2 = st === 'waffle' && s && s.ribS2 != null && s.ribS2 !== '' && Number.isFinite(+s.ribS2);
+  const ribS2 = hasS2 ? cl(s.ribS2, sMin, SLAB_RIBS_MAX, ribS) : ribS;
+  const rawA = +(s && s.ribAng);
+  const normA = Number.isFinite(rawA) ? Math.round((((rawA % 180) + 180) % 180) * 10) / 10 : 0;
+  const ribAng = normA >= 180 ? 0 : normA;
+  const solidT = cl(s && s.t, 5, 100, 20);
+  const totalT = st === 'solid' ? solidT : Math.round((topT + ribH) * 10) / 10;
+  return { st, topT, ribH, ribW, ribS, ribS2, ribAng, totalT };
+}
+function cleanSlabStruct(s) {
+  if (!s || typeof s !== 'object') return;
+  const sp = slabP(s);
+  if (sp.st === 'solid') {
+    delete s.st; delete s.topT; delete s.ribH; delete s.ribW; delete s.ribS; delete s.ribS2; delete s.ribAng;
+    return;
+  }
+  s.st = sp.st;
+  if (sp.topT !== SLAB_TOPT_DEF) s.topT = sp.topT; else delete s.topT;
+  if (sp.ribH !== SLAB_RIBH_DEF) s.ribH = sp.ribH; else delete s.ribH;
+  if (sp.ribW !== SLAB_RIBW_DEF) s.ribW = sp.ribW; else delete s.ribW;
+  const sDef = Math.max(SLAB_RIBS_MIN, sp.ribW + 5, SLAB_RIBS_DEF);
+  if (sp.ribS !== sDef) s.ribS = sp.ribS; else delete s.ribS;
+  if (sp.st === 'waffle' && sp.ribS2 !== sp.ribS) s.ribS2 = sp.ribS2; else delete s.ribS2;
+  if (sp.ribAng) s.ribAng = sp.ribAng; else delete s.ribAng;
+}
+function slabRibAxes(pts, sp) {
+  if (!pts || pts.length < 3 || sp.st === 'solid') return [];
+  const rad = sp.ribAng * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
+  const axis = (dir, n, spacing) => {
+    let v0 = Infinity, v1 = -Infinity;
+    for (const p of pts) { const v = p.x * n.x + p.y * n.y; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    const span = v1 - v0; if (span < 1) return null;
+    const step = Math.max(spacing, span / SLAB_RIB_MAX), mid = (v0 + v1) / 2, hw = sp.ribW / 2;
+    const kMax = Math.floor((span / 2 + hw - 0.5) / step);
+    const vs = [];
+    for (let k = -kMax; k <= kMax; k++) { const v = mid + k * step; if (v + hw > v0 + 0.5 && v - hw < v1 - 0.5) vs.push(v); }
+    return { dir, n, vs, step, v0, v1 };
+  };
+  const d1 = { x: c, y: sn }, n1 = { x: -sn, y: c };
+  const out = [];
+  const a1 = axis(d1, n1, sp.ribS); if (a1 && a1.vs.length) out.push(a1);
+  if (sp.st === 'waffle') {
+    const a2 = axis(n1, d1, sp.ribS2); if (a2 && a2.vs.length) out.push(a2);
+  }
+  return out;
+}
+function slabSectionRibIvs(s, O, u, slabIvs) {
+  const sp = slabP(s);
+  if (sp.st === 'solid' || !slabIvs || !slabIvs.length) return [];
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return [];
+  const hw = sp.ribW / 2, raw = [];
+  for (const ax of axes) {
+    const un = u.x * ax.n.x + u.y * ax.n.y, vO = O.x * ax.n.x + O.y * ax.n.y;
+    if (Math.abs(un) > 1e-4) {
+      for (const v of ax.vs) {
+        const a = (v - hw - vO) / un, b = (v + hw - vO) / un;
+        raw.push(a < b ? [a, b] : [b, a]);
+      }
+    } else if (ax.vs.some(v => Math.abs(vO - v) <= hw + 1e-4)) {
+      for (const iv of slabIvs) raw.push([iv[0], iv[1]]);
+    }
+  }
+  if (!raw.length) return [];
+  raw.sort((a, b) => a[0] - b[0]);
+  const merged = [raw[0].slice()];
+  for (let i = 1; i < raw.length; i++) {
+    const last = merged[merged.length - 1];
+    if (raw[i][0] <= last[1] + 0.05) last[1] = Math.max(last[1], raw[i][1]);
+    else merged.push(raw[i].slice());
+  }
+  const out = [];
+  for (const [a0, a1] of slabIvs) {
+    for (const [b0, b1] of merged) {
+      const c0 = Math.max(a0, b0), c1 = Math.min(a1, b1);
+      if (c1 - c0 > 0.2) out.push([c0, c1]);
+    }
+  }
+  return out;
+}
+/* SLAB-STRUCT:END */
 /* LIGHT-PARAM:BEGIN — aydınlatma elemanları (#120): saf JS, mcp/server.js ile birebir aynı (tests/lights.test.js karşılaştırır).
    Alanların hepsi isteğe bağlı, eski projeler değişmez: lon (0 = kapalı; yoksa açık), lm (lümen), lk (Kelvin) ya da lcol (özel renk),
    beam (spot açısı). Tek okuyucu lightP(o); temizleyici cleanLight(o). Tavan montajı mount: 'ceil' (kat yüksekliğini izler) ayrı bir alan. */
@@ -3220,8 +3319,8 @@ function normalizeProject(obj) {
     f.groups = Array.isArray(f.groups) ? f.groups : [];
     for (const o of f.ops) if (o.open == null) o.open = 0;
     for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
-    for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; }
-    for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } } // pit depth (cm)
+    for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; cleanSlabStruct(sl); }
+    for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } if (v.type === 'roof') delete v.gc; else if (v.gc != null) { const g = Math.max(0, Math.min(1000, Math.round(+v.gc || 0))); if (g) v.gc = g; else delete v.gc; } } // pit depth (cm); gc = ground cut depth (#243)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = Math.max(-50000, Math.min(50000, Math.round(n))); else delete f.lvl; } // floor level (cm, ±0 = ground)
     for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
   });
@@ -3680,6 +3779,14 @@ function mkSlab(f, a) {
     off: Math.min(3000, Math.max(-3000, +a.offset || 0)),
     pts,
   };
+  if (a.slabType != null) { if (!SLAB_TYPES[a.slabType]) throw new Error('Unknown slabType "' + a.slabType + '" (' + Object.keys(SLAB_TYPES).join(', ') + ')'); s.st = a.slabType; }
+  if (a.toppingThickness != null) s.topT = num(a.toppingThickness, undefined, 'toppingThickness');
+  if (a.ribDepth != null) s.ribH = num(a.ribDepth, undefined, 'ribDepth');
+  if (a.ribWidth != null) s.ribW = num(a.ribWidth, undefined, 'ribWidth');
+  if (a.ribSpacing != null) s.ribS = num(a.ribSpacing, undefined, 'ribSpacing');
+  if (a.ribSpacing2 != null) s.ribS2 = num(a.ribSpacing2, undefined, 'ribSpacing2');
+  if (a.ribAngle != null) s.ribAng = num(a.ribAngle, undefined, 'ribAngle');
+  cleanSlabStruct(s);
   f.slabs.push(s);
   return s;
 }
@@ -3709,8 +3816,11 @@ function summarize() {
       out.push('  ' + o.type + ' ' + o.id + ': w=' + o.w + ' h=' + o.h + ' sill=' + o.sill + ', centre ' + Math.round(o.d) + ' cm from wall ' + o.wall + ' end A' + (o.open ? ' [open]' : ''));
     for (const r of f.rooms)
       out.push('  room ' + r.id + ': "' + r.name + '" ' + fmtArea(polyArea(r.pts)) + ', pattern=' + r.floor + ', ' + r.pts.length + ' corners');
-    for (const sl of f.slabs || [])
-      out.push('  slab ' + sl.id + ': "' + sl.name + '" ' + fmtArea(polyArea(sl.pts)) + ', t=' + sl.t + ' cm, offset=' + sl.off + ' cm, finish=' + sl.floor);
+    for (const sl of f.slabs || []) {
+      const sp = slabP(sl);
+      const stTxt = sp.st === 'solid' ? ', t=' + sl.t + ' cm' : ', ' + sp.st + ' (top=' + sp.topT + '+rib=' + sp.ribH + '=' + sp.totalT + ' cm, w=' + sp.ribW + ', spacing=' + sp.ribS + (sp.st === 'waffle' && sp.ribS2 !== sp.ribS ? '×' + sp.ribS2 : '') + ' cm' + (sp.ribAng ? ', angle=' + sp.ribAng + '°' : '') + ')';
+      out.push('  slab ' + sl.id + ': "' + sl.name + '" ' + fmtArea(polyArea(sl.pts)) + stTxt + ', offset=' + sl.off + ' cm, finish=' + sl.floor);
+    }
     for (const z of f.zones || []) out.push('  ' + (z.zt === 'parcel' ? 'site parcel' : 'outdoor zone (' + z.zt + ')') + ' ' + z.id + (z.name ? ' "' + z.name + '"' : '') + ': ' + fmtArea(Math.abs(polyArea(z.pts))) + (z.zt === 'parcel' ? (z.setback ? ', setback ' + z.setback + ' cm' : '') + (z.sb ? ', per-edge setbacks ' + z.sb.join('/') + ' cm' : '') : ', finish ' + zoneFinish(z) + (z.curb ? ', curb ' + z.curb + ' cm' : '')) + ' (not a room)');
     for (const v of f.voids || [])
       out.push('  void ' + v.id + ': ' + v.type + (v.name ? ' "' + v.name + '"' : '') + ' ' + fmtArea(polyArea(v.pts)));
@@ -4277,20 +4387,27 @@ tool('add_room',
   });
 
 tool('add_slab',
-  'Add a free-standing floor slab (balcony, terrace, porch, deck) — no surrounding walls needed. In 3D it is a solid slab of the given thickness at floor level (+ offset); furniture on it sits on its top.',
+  'Add a free-standing floor slab (balcony, terrace, porch, deck, structural concrete ceiling) — no surrounding walls needed. Supports solid (default), ribbed (one-way joist / nervür), and waffle (coffered / kaset) structural slab types with configurable topping thickness, rib depth, rib width, rib spacing, optional secondary spacing (waffle), and orientation angle.',
   {
     pts: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] }, description: '3+ corners in order (cm, Y down).' },
     name: { type: 'string', description: 'e.g. "Balkon" / "Terrace".' },
     floorPattern: { type: 'string', description: 'Top finish: ' + FINISH_DOC + '. Default concrete.' },
     color: { type: 'string', description: '#hex tint. Default: neutral concrete.' },
-    thickness: { type: 'number', description: 'cm, 5..100. Default 20.' },
+    thickness: { type: 'number', description: 'Solid slab thickness in cm, 5..100. Default 20.' },
     offset: { type: 'number', description: 'Level offset in cm (negative = lower than the floor, e.g. -3 for a balcony). Default 0.' },
+    slabType: { type: 'string', enum: Object.keys(SLAB_TYPES), description: 'Structural slab type: solid (default) | ribbed | waffle.' },
+    toppingThickness: { type: 'number', description: 'Ribbed / waffle topping plate thickness in cm (' + SLAB_TOPT_MIN + '..' + SLAB_TOPT_MAX + ', default ' + SLAB_TOPT_DEF + ').' },
+    ribDepth: { type: 'number', description: 'Ribbed / waffle rib depth below topping in cm (' + SLAB_RIBH_MIN + '..' + SLAB_RIBH_MAX + ', default ' + SLAB_RIBH_DEF + ').' },
+    ribWidth: { type: 'number', description: 'Ribbed / waffle rib width in cm (' + SLAB_RIBW_MIN + '..' + SLAB_RIBW_MAX + ', default ' + SLAB_RIBW_DEF + ').' },
+    ribSpacing: { type: 'number', description: 'Primary rib centre-to-centre spacing in cm (' + SLAB_RIBS_MIN + '..' + SLAB_RIBS_MAX + ', default ' + SLAB_RIBS_DEF + ').' },
+    ribSpacing2: { type: 'number', description: 'Waffle only: secondary rib spacing in cm (default = ribSpacing for square coffers).' },
+    ribAngle: { type: 'number', description: 'Rib orientation angle in degrees (0..180, default 0).' },
     floorIndex: floorArg,
   },
   ['pts'],
   a => {
-    const s = mkSlab(floorOf(a), a);
-    return 'Added slab ' + s.id + ' "' + s.name + '" — area ' + fmtArea(polyArea(s.pts)) + ', ' + s.t + ' cm thick.';
+    const s = mkSlab(floorOf(a), a), sp = slabP(s);
+    return 'Added ' + (sp.st === 'solid' ? '' : sp.st + ' ') + 'slab ' + s.id + ' "' + s.name + '" — area ' + fmtArea(polyArea(s.pts)) + ', ' + sp.totalT + ' cm ' + (sp.st === 'solid' ? 'thick' : 'total depth (' + sp.topT + '+' + sp.ribH + ' cm)') + '.';
   });
 
 // Custom textures (#40): metadata in project.textures, the image in project.texData[id] (a data: URL). The app moves
@@ -4519,13 +4636,16 @@ tool('add_void',
     type: { type: 'string', enum: VOID_TYPES, description: 'stair | shaft | atrium | roof. Default stair. roof = a roof opening (skylight, roof hatch): cuts only the roofs on this floor, never the floor slab; no depth.' },
     name: { type: 'string', description: 'Optional label; default is the type name.' },
     depth: { type: 'number', description: 'Optional pit depth in cm (1-1000): the void gets a floor that far below this floor (pool, lift pit, sunken area). 0 / absent = open void through the slab. Furniture placed inside a void sits on its bottom (a pit floor, or the floor below for an open void).' },
+    groundCut: { type: 'number', description: 'Optional (cm, 1-1000): on a ground-level floor, an open void also cuts a hole this deep in the 3D ground (courtyard, light well); ignored when depth is set.' },
     floorIndex: floorArg,
   },
   ['pts'],
   a => {
+    if (a.groundCut != null) { const g = num(a.groundCut, undefined, 'groundCut'); if (g < 0 || g > 1000) throw new Error('groundCut must be between 0 and 1000 cm'); }
     if (a.depth != null) { const d = num(a.depth, undefined, 'depth'); if (d < 0 || d > 1000) throw new Error('depth must be between 0 and 1000 cm'); }
     const v = mkVoid(floorOf(a), a);
     if (+a.depth > 0 && v.type !== 'roof') v.dep = Math.round(+a.depth);
+    else if (+a.groundCut > 0 && v.type !== 'roof') v.gc = Math.round(+a.groundCut);
     return 'Added ' + v.type + (v.dep ? ' pit (' + v.dep + ' cm deep)' : ' void') + ' ' + v.id + ' — area ' + fmtArea(polyArea(v.pts)) + '.';
   });
 
@@ -4596,7 +4716,13 @@ tool('update_object',
     if ('id' in props) delete props.id;
     // convenience: rooms store the pattern under "floor" (app schema)
     if ((found.kind === 'room' || found.kind === 'slab') && 'floorPattern' in props) { props.floor = props.floorPattern; delete props.floorPattern; }
+    if (found.kind === 'slab') {
+      const amap = { slabType: 'st', toppingThickness: 'topT', ribDepth: 'ribH', ribWidth: 'ribW', ribSpacing: 'ribS', ribSpacing2: 'ribS2', ribAngle: 'ribAng' };
+      for (const [k1, k2] of Object.entries(amap)) if (k1 in props) { props[k2] = props[k1]; delete props[k1]; }
+      if (props.st != null && !SLAB_TYPES[props.st]) throw new Error('Unknown slabType "' + props.st + '" (' + Object.keys(SLAB_TYPES).join(', ') + ')');
+    }
     Object.assign(found.o, props);
+    if (found.kind === 'slab') cleanSlabStruct(found.o);
     if ('hidden' in props) { if (found.o.hidden) found.o.hidden = true; else delete found.o.hidden; }
     // sanity checks after merge
     if (found.kind === 'op' && found.o.wall && !f.walls.some(w => w.id === found.o.wall))
