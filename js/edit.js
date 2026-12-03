@@ -843,6 +843,7 @@ function syncTouchBar() {
 
 /* Esc (2B) ve yerleştirirken R / S: klavye ve dokunmatik eylem çubuğu aynı yolu kullanır */
 function escTool() {
+  if (ui.txPick) { ui.txPick = null; return; } // doku kenarı seçimi iptal (#249)
   if (ui.hpAdd) { ui.hpAdd = null; renderProps(); return; } // eğim noktası ekleme biter
   if (tool === 'attach') { ui.attRef = null; setTool('select'); return; } // yüzeye bağla (#96): Esc bitirir
   if (ui.draw || ui.polyPts || ui.dimStart || ui.calib || ui.pen || ui.mAxis || ui.secStart || ui.dr) { ui.dr = null; ui.draw = null; ui.polyPts = null; ui.dimStart = null; ui.calib = null; ui.pen = null; ui.mAxis = null; ui.secStart = null; ui.typed = ''; render(); }

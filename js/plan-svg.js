@@ -122,6 +122,13 @@ function gridTile(kind, step, major, C = pal()) {
    ekranda zaten birkaç karo vardır: doğrudan çizilir. */
 const GRID_TILE_MAX = 512;
 function gridPat(id, kind, step, major, C) { const t = gridTile(kind, step, major, C); return `<pattern id="${id}" width="${t.w}" height="${t.h}" patternUnits="userSpaceOnUse">${t.body}</pattern>`; }
+// kaplama deseni çokgeni; o.tx varsa (#249) desen bu nesneye özel döndürülmüş / kaydırılmış bir kopya olur (href: karoyu devralır)
+function finishPolySvg(pts, fk, o) {
+  const id = finishPat(fk), tx = txOf(o);
+  if (!tx) return `<polygon points="${pts}" fill="url(#${id})" pointer-events="none"/>`;
+  const pid = 'tx-' + o.id;
+  return `<pattern id="${pid}" href="#${id}" patternTransform="translate(${tx.x} ${tx.y}) rotate(${tx.a})"/><polygon points="${pts}" fill="url(#${pid})" pointer-events="none"/>`;
+}
 function defsSvg() {
   const C = pal(), G = gridScale(), s = G.minor || Math.max(1, +P.grid || 1), ms = G.major;
   return `
@@ -216,7 +223,7 @@ function roomSvg(r, live) {
   }
   s += `<polygon points="${pts}" fill="${r.color}" fill-opacity="${C.roomOp}" ${polyHit}/>`;
   const fk = finishKind(r.floor);
-  if (fk && !C.outline) s += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) s += finishPolySvg(pts, fk, r);
   const t1 = esc(r.name), t2 = fmtArea(area);
   const bw = Math.max(t1.length, t2.length) * fs * 0.58 + 10;
   let badge = '';
@@ -273,7 +280,7 @@ function slabSvg(s, live) {
   const hit = live ? `data-id="${s.id}" data-low="2" style="cursor:pointer"` : `pointer-events="none"`;
   let out = `<polygon points="${pts}" fill="${s.color || C.sub}" fill-opacity="${C.outline ? 0 : (s.color ? 0.35 : 0.12)}" ${hit}/>`;
   const fk = finishKind(s.floor);
-  if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) out += finishPolySvg(pts, fk, s);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${Math.max(1.5, 1.5 / z)}" stroke-dasharray="${6 / z} ${3 / z}" pointer-events="none"/>`;
   if (s.name) {
     const c = polyCentroid(s.pts), fs = clamp(Math.sqrt(Math.abs(polyArea(s.pts))) / 16, 12, 26);

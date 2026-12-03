@@ -1050,6 +1050,17 @@ function cvDown(e) {
   const f = F();
   switch (tool) {
     case 'select': {
+      if (ui.txPick) { // 📐 Kenara hizala (#249): tıklanan kenara paralel, başlangıç kenarın ilk ucunda
+        const r = find(ui.txPick); ui.txPick = null;
+        if (r && r.o.pts && r.o.pts.length > 2) {
+          if (ro) { collabViewerToast(); return; }
+          const P0 = r.o.pts, p = raw; let bi = -1, bd = Infinity;
+          P0.forEach((a, i) => { const d = segProj(p, a, P0[(i + 1) % P0.length]).d; if (d < bd) { bd = d; bi = i; } });
+          if (bi >= 0 && bd * view.z <= 24) { r.o.tx = txFromEdge(P0[bi], P0[(bi + 1) % P0.length]); cleanTx(r.o); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); }
+          else toast(L('Kenara yakın tıkla', 'Click closer to an edge'));
+        }
+        return;
+      }
       if (ui.hpAdd) { // ＋ Eğim noktası: yüzeyin içine / kenarına / köşesine tıklanan yere nokta (kot 0)
         if (ro) { collabViewerToast(); return; }
         const r = sel.length === 1 && sel[0] === ui.hpAdd ? find(ui.hpAdd) : null;

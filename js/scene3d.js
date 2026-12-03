@@ -253,6 +253,7 @@ function build3D(keepCam = false) {
       const shp = withHoles(new THREE.Shape(s.pts.map(p => new THREE.Vector2(p.x, p.y))), s.pts);
       const slope = surfSloped(s); // eğimli döşeme: yükseklik noktalarından üçgen ağı (sabit kalınlık)
       let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: t, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
+      if (kind && det) txApplyUV(geo, txOf(s)); // doku yönü (#249)
       const m = new THREE.Mesh(geo, [top, mat(shade(sc, -0.25))]);
       m.position.y = elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1;
       m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id; S.add(m); // 3B'de seçilebilir (#82)
@@ -296,6 +297,7 @@ function build3D(keepCam = false) {
       let m;
       const kind = finishKind(r.floor);
       if (kind && det) {
+        txApplyUV(geo, txOf(r)); // doku yönü (#249)
         const mm = floorMat(kind, r.color || '#cbd5e1', lt, { floorTex, texs }); extraMats.push(mm);
         m = new THREE.Mesh(geo, mm);
         if (kind === 'water') { // su odası: altta opak yatak
