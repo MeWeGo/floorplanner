@@ -3667,6 +3667,32 @@ check('stairs line up between walls, open a stairwell above that follows them, r
   return 'fit 180 cm between the walls, stairwell follows, length ' + a.d0 + ' → ' + a.d1 + ' cm with the 3D arrow, continued upward';
 });
 
+check('3D: selected free slab shows vertical handles; dragging them changes off / t with one undo step (#235)', async page => {
+  await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); const s = mkSlab([{x:700,y:0},{x:1000,y:0},{x:1000,y:300},{x:700,y:300}]); F().slabs.push(s); commit(); sel = [s.id]; refresh(); document.getElementById('b3d').click(); })()`);
+  await sleep(1200);
+  if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL unavailable'; }
+  const r = await page.evaluate(`(() => {
+    refreshSel3D();
+    const s = F().slabs[0], n = T3.arr && T3.arr.meshes.map(m => m.userData.arrow).sort().join();
+    if (n !== 'bot,mv,top') return { err: 'handles missing: ' + n };
+    const cv = T3.r.domElement, rect = cv.getBoundingClientRect(), h0 = hist.length;
+    const scr = p => { T3.cam.updateMatrixWorld(); const v = p.clone().project(T3.cam); return { x: rect.left + (v.x + 1) / 2 * rect.width, y: rect.top + (1 - v.y) / 2 * rect.height }; };
+    const ev = (t, p, el) => el.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, shiftKey: true, bubbles: true, pointerId: 1, isPrimary: true }));
+    const m = T3.arr.meshes.find(x => x.userData.arrow === 'top'), p0 = m.position.clone();
+    T3.scene.updateMatrixWorld(true);
+    const a = scr(p0), b = scr(new THREE.Vector3(p0.x, p0.y + 40, p0.z));
+    ev('pointerdown', a, cv); ev('pointermove', b, window); ev('pointerup', b, window);
+    const out = { off: s.off, t: s.t, bottom: s.off - s.t, commits: hist.length - h0 };
+    undo(); out.undone = F().slabs[0].off === 0 && F().slabs[0].t === 20;
+    show3D(false);
+    return out;
+  })()`);
+  if (r.err) throw new Error(r.err);
+  if (!(r.off > 20 && Math.abs(r.bottom + 20) < 0.6 && r.t > 30)) throw new Error('top handle did not stretch the slab upward with the bottom fixed: ' + JSON.stringify(r));
+  if (r.commits !== 1 || !r.undone) throw new Error('drag was not exactly one undo step: ' + JSON.stringify(r));
+  return 'top handle stretched the slab to off ' + r.off + ' / t ' + r.t + ', one undo step';
+});
+
 check('3D wheel zoom keeps moving toward the cursor instead of stalling at the orbit target', async page => {
   await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 800, 600); commit(); refresh(); document.getElementById('b3d').click(); })()`);
   await sleep(1200);

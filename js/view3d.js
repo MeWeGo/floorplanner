@@ -362,6 +362,16 @@ function init3D() {
     if (fp3DOn()) { e.stopImmediatePropagation(); e.preventDefault(); fp3DDown(e); return; } // sol çubuk aracı: tık / sürükle araca gider, yörünge başlamaz
     if (place3DOn()) return; // 3B yerleştirme: sürükle = yörünge, tık (pointerup) = yerleştir
     const rc = ray3(e);
+    if (T3.arr && tool === 'select' && T3.arr.meshes[0] && T3.arr.meshes[0].userData.slabArrow) { // döşeme okları (#235): üst / alt yüzü ya da tüm döşemeyi dikey sürükle
+      const ah = rc.intersectObjects(T3.arr.meshes, false)[0], fd = ah && findAnyFloor(ah.object.userData.slabArrow);
+      if (fd && fd.kind === 'slab') {
+        e.stopImmediatePropagation(); e.preventDefault();
+        const n = new THREE.Vector3(); T3.cam.getWorldDirection(n); n.y = 0; if (n.lengthSq() < 1e-4) n.set(0, 0, 1); n.normalize(); // kameraya bakan düşey düzlem
+        const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, ah.point);
+        d3 = { slab: true, mode: ah.object.userData.arrow, id: fd.o.id, pl, y0: ah.point.y, sx: e.clientX, sy: e.clientY, moved: false, locked: 0, o0: { off: +fd.o.off || 0, t: +fd.o.t || 20, hadT: fd.o.t != null }, bt: 0 };
+        return;
+      }
+    }
     if (T3.arr && tool === 'select') { // boyut oku: o kenarı sürükle, karşı kenar yerinde kalır
       const ah = rc.intersectObjects(T3.arr.meshes, false)[0], fd = ah && findAnyFloor(ah.object.userData.furnArrow);
       const p0 = new THREE.Vector3(), elev = ah ? ah.object.position.y : 0; // sürükleme düzlemi okun yüksekliğinde
@@ -433,6 +443,20 @@ function init3D() {
     if (!d3.moved && Math.hypot(e.clientX - d3.sx, e.clientY - d3.sy) < 4) return;
     if (d3.locked) { if (!d3.moved) lockToast(+d3.locked); d3.moved = true; return; } // kilitli: seçili kalır, taşınmaz
     d3.moved = true;
+    if (d3.slab) { // döşeme dikey sürükleme (#235): yerinde önizleme, sahne en çok ~150 ms'de bir yeniden kurulur (üstündeki eşya izlesin)
+      const fo = findAnyFloor(d3.id)?.o, p = new THREE.Vector3(); if (!fo || !ray3(e).ray.intersectPlane(d3.pl, p)) return;
+      const r2 = slabVDrag(d3.o0, d3.mode, p.y - d3.y0, ui.snap && !e.shiftKey ? 5 : 0);
+      fo.off = r2.off; fo.t = r2.t;
+      const m = T3.scene.children.find(c => c.isMesh && c.userData && c.userData.slabId === fo.id);
+      if (m && m.geometry && m.geometry.type === 'ExtrudeGeometry' && slabP(fo).st === 'solid') {
+        if (d3.base == null) d3.base = m.position.y - d3.o0.off; m.position.y = d3.base + r2.off; m.scale.y = r2.t / (d3.built || clamp(d3.o0.t, 5, 100)); m.updateMatrixWorld(true);
+        if (T3.arr) { const top = m.position.y, th = r2.t; for (const a of T3.arr.meshes) { const k = a.userData.arrow; a.position.y = k === 'top' ? top + (a.geometry.parameters.height || 20) * 0.67 : k === 'bot' ? top - th - (a.geometry.parameters.height || 20) * 0.67 : top - th / 2; } }
+        for (const h of h3) h.update(); markScene3D(); markShadows();
+      }
+      showSlabTip(e, fo);
+      if (!d3.bt) d3.bt = setTimeout(() => { if (d3) { d3.bt = 0; d3.built = clamp(+fo.t || 20, 5, 100); } if (T3 && ui.view3d) build3D(true); }, 150);
+      return;
+    }
     if (d3.op) {
       const fo = findAnyFloor(d3.id), w = fo && fo.floor.walls.find(x => x.id === d3.wallId); if (!w || d3.t0 == null) return;
       const p = opDragHit(ray3(e).ray, w, d3.elev); if (!p) return;
@@ -482,6 +506,12 @@ function init3D() {
   window.addEventListener('pointerup', e => {
     if (T3 && T3.walk) T3.walk.drag = null;
     if (!d3 || e.button !== 0) return;
+    if (d3.slab) { // döşeme dikey sürükleme bitti (#235): tek commit, panel ve 2B / kesit eşitlenir
+      const { id, moved, bt, o0 } = d3; d3 = null; clearTimeout(bt); showSlabTip(null);
+      const fd = findAnyFloor(id);
+      if (moved && fd) { if (fd.o.t === o0.t && !o0.hadT) delete fd.o.t; commit(); refresh(); build3D(true); }
+      return;
+    }
     if (d3.op) {
       const { id, moved, alt } = d3; d3 = null;
       const fd = findAnyFloor(id); if (!fd) return;
@@ -552,7 +582,10 @@ function init3D() {
     if (T3 && T3.walk) T3.walk.drag = null;
     if (!d3) return;
     if (d3.moved) {
-      if (d3.op) {
+      if (d3.slab) {
+        const fo = findAnyFloor(d3.id); clearTimeout(d3.bt); showSlabTip(null);
+        if (fo) { fo.o.off = d3.o0.off; if (d3.o0.hadT) fo.o.t = d3.o0.t; else delete fo.o.t; build3D(true); }
+      } else if (d3.op) {
         const fo = findAnyFloor(d3.id);
         if (fo && d3.d0 != null) { fo.o.d = d3.d0; schedBuild3D(); }
       } else if (d3.orig) {
