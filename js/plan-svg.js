@@ -57,14 +57,14 @@ function pal(forceLight = ui.exporting) {
   return lt ? {
     lt: true, bg: paper, outline: ol, wall: '#181d24', stroke: '#475569', furnStroke: ol ? '#181d24' : '#334155',
     gMin: forceLight ? '#cbd5e1' : '#dcd6ca', gMaj: forceLight ? '#94a3b8' : '#b8b0a0', dotMaj: '#64748b',
-    text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8',
+    text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8', guide: '#0891b2',
     dim: '#0f766e', glass: '#e0f2fe', swing: '#8696ab',
     roomOp: ol ? 0 : 0.55, furnOp: 1, wood: '#92400e', tile: '#475569', carpet: '#6b7280', marble: '#64748b', concrete: '#57534e', stone: '#78716c',
     grass: '#3f6212', water: '#0369a1', gravel: '#57534e', deck: '#7c4a1e', asphalt: '#1f2937'
   } : {
     lt: false, bg: '#0b0f14', outline: ol, wall: '#d5dee8', stroke: '#94a3b8', furnStroke: ol ? '#cbd5e1' : '#161e29',
     gMin: '#161f2c', gMaj: '#243244', dotMaj: '#475569',
-    text: '#e6edf5', sub: '#b8c5d6', halo: '#0b0f14', accent: '#d99b26',
+    text: '#e6edf5', sub: '#b8c5d6', halo: '#0b0f14', accent: '#d99b26', guide: '#22d3ee',
     dim: '#2dd4bf', glass: '#0369a1', swing: '#64748b',
     roomOp: ol ? 0 : 0.3, furnOp: 0.88, wood: '#d97706', tile: '#94a3b8', carpet: '#9ca3af', marble: '#cbd5e1', concrete: '#a8a29e', stone: '#a8a29e',
     grass: '#84cc16', water: '#38bdf8', gravel: '#d6d3d1', deck: '#f59e0b', asphalt: '#94a3b8'

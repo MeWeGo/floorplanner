@@ -1494,22 +1494,27 @@ function doMove(raw, e) {
   if (!d.moved && Math.hypot(dx, dy) * view.z < 3) return;
   if (!d.moved && d.locked) lockToast(d.locked);
   d.moved = true;
-  if (ui.snap && !e.shiftKey) {
-    const sp = snapToGrid({ x: d.anchor.x + dx, y: d.anchor.y + dy });
-    dx = sp.x - d.anchor.x; dy = sp.y - d.anchor.y;
+  const os = selObjs(), onlyOp = os.length > 0 && os.every(x => x.kind === 'op');
+  if (ui.snap && !e.shiftKey && !onlyOp) {
+    const ign = new Set([...d.orig.keys(), ...d.conn.map(c => c.w.id), ...(d.roomInner || []).map(it => it.o.id)]);
+    const mv = snapMoveDelta(d.anchor, dx, dy, e, ign);
+    dx = mv.dx; dy = mv.dy;
+    ui.cur = mv.guides.length ? { x: mv.x, y: mv.y, hit: null, guides: mv.guides } : null;
+  } else {
+    ui.cur = null;
   }
-  for (const { kind, o } of selObjs()) {
+  for (const { kind, o } of os) {
     const g = d.orig.get(o.id); if (!g) continue; // kilitli
     if (AB_KINDS.has(kind)) { o.a = { x: g.a.x + dx, y: g.a.y + dy }; o.b = { x: g.b.x + dx, y: g.b.y + dy }; }
     else if (PTS_KINDS.has(kind)) { o.pts = g.pts.map(p => ({ x: p.x + dx, y: p.y + dy })); xfHp(o, g, p => ({ x: p.x + dx, y: p.y + dy })); }
     else if (kind === 'furn') {
       o.x = g.x + dx; o.y = g.y + dy;
       if (sel.length === 1) {
-        o.rot = g.rot; ui.cur = null;
-        if (o.k === 'stairs' && ui.snap && !e.shiftKey) { o.w = g.w; if (stairSnap(o, { x: g.x + raw.x - d.start.x, y: g.y + raw.y - d.start.y }, { prefRot: g.rot })) continue; o.w = g.w; o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } // merdiven: kapı / duvar arası; yönü korunur
+        o.rot = g.rot;
+        if (o.k === 'stairs' && ui.snap && !e.shiftKey) { o.w = g.w; if (stairSnap(o, { x: g.x + raw.x - d.start.x, y: g.y + raw.y - d.start.y }, { prefRot: g.rot })) { ui.cur = null; continue; } o.w = g.w; o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } // merdiven: kapı / duvar arası; yönü korunur
         const c = ui.snap && !e.shiftKey && nearCenter({ x: g.x + raw.x - d.start.x, y: g.y + raw.y - d.start.y }, 18 / view.z);
         if (c) { o.x = c.x; o.y = c.y; ui.cur = { x: c.x, y: c.y, hit: 'center' }; } // oda / grup merkezi (#25)
-        else { magnet(o); if (e.shiftKey) { o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } }
+        else { const bx = o.x, by = o.y; magnet(o); if (e.shiftKey) { o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } else if (o.x !== bx || o.y !== by) ui.cur = null; }
       }
     }
     else if (kind === 'text' || kind === 'bg') { o.x = g.x + dx; o.y = g.y + dy; }
