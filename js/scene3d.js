@@ -486,6 +486,7 @@ function build3D(keepCam = false) {
           }
         }
       }
+      if (!curt && !sloped && typeof vfOn === 'function' && vfOn(w) && !w.arc) vfBuild3D(g, w, L, H, ops, box, det, lt, mat, unitBox); // giydirme cephe (#239)
       pin3();
     });
     // köşe birleşim dolgusu (issue #14, #178): duvar kutuları birleşimde düz biter, dış köşe yarığını bu prizma kapatır

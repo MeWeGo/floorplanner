@@ -1169,7 +1169,7 @@ function setWallType(w, v) {
   }
   else if (was) { if (w.h < 150) w.h = curFloorH(); if (w.t < 10) w.t = v === 'curtain' ? 10 : P.wallT; }
   if (v !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; }
-  if (v !== 'solid') delete w.comp;
+  if (v !== 'solid') { delete w.comp; delete w.vf; }
   if (isLowWall(w)) delete w.top;
   if (v !== 'railing') delete w.rs;
   if (v !== 'fence') delete w.fs;
@@ -1370,6 +1370,7 @@ function splitArcAt(w, s, f) {
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
   for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
+  if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = { x: m.x, y: m.y }; delete w.top; f.walls.push(nw); setBulge(w, sag(A.sweep * t)); setBulge(nw, sag(A.sweep * (1 - t)));
   f.ops.forEach(op => { if (op.wall === w.id && op.d > dm) { op.wall = nw.id; op.d -= dm; } });
   return nw;
@@ -1379,6 +1380,7 @@ function splitWallAt(w, s, f = F()) {
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
   for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
+  if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = m; f.walls.push(nw); setWallTop(w, tA); setWallTop(nw, tB);
   f.ops.forEach(op => { if (op.wall === w.id && op.d > s) { op.wall = nw.id; op.d -= s; } });
   return nw;

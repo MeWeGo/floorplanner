@@ -1336,6 +1336,22 @@ function lowBars3D(g, bars, bCol, box, mat, unitBox) {
     im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; im.castShadow = false; g.add(im);
   } else for (const [bw, bh, bd, bx, by, bz] of bars) box(g, bw, bh, bd, bCol, bx, by, bz, 0, undefined, false, false);
 }
+// Giydirme cephe 3B (#239): her yüz için yalıtım levhaları, hava boşluğunda T / L profiller (ayrıntı açıkken) ve açıklıklarda kırpılmış panel ızgarası; hepsi örneklenmiş kutular
+function vfBuild3D(g, w, L, H, ops, box, det, lt, mat, unitBox) {
+  const solid = vfSolidRects(L, H, ops);
+  for (const side of [1, 2]) {
+    const c = vfCfg(w, side); if (!c) continue;
+    const sg = side === 1 ? 1 : -1, zAt = (a, b) => sg * (w.t / 2 + (a + b) / 2), X = r => (r.s0 + r.s1) / 2 - L / 2;
+    if (c.ins > 0) lowBars3D(g, solid.map(r => [r.s1 - r.s0, r.z1 - r.z0, c.ins, X(r), (r.z0 + r.z1) / 2, zAt(0, c.ins)]), lt ? '#f1d36b' : '#a68a2b', box, mat, unitBox);
+    if (det && c.air > 0) {
+      const pd = Math.min(c.prof, c.air), pz = zAt(c.ins + c.air - pd, c.ins + c.air), bars = [], pc = lt ? '#64748b' : '#94a3b8', pr = vfProfiles(L, c, ops);
+      for (const s of pr.t) for (const [z0, z1] of vfSpans(solid, s)) bars.push([0.8, z1 - z0, pd, s - L / 2, (z0 + z1) / 2, pz]);
+      for (const s of pr.l) for (const [z0, z1] of vfSpans(solid, s)) bars.push([3, z1 - z0, pd, s - L / 2, (z0 + z1) / 2, pz]);
+      lowBars3D(g, bars, pc, box, mat, unitBox);
+    }
+    lowBars3D(g, vfCells(L, H, c, ops).map(r => [r.s1 - r.s0, r.z1 - r.z0, c.pt, X(r), (r.z0 + r.z1) / 2, zAt(c.ins + c.air, c.ins + c.air + c.pt) ]), c.col, box, mat, unitBox);
+  }
+}
 // Bahçe kapıları 3B: her kapı kendi grubunda (opId: tıklayınca açılır / kapanır, seçilir, sürüklenir), menteşe ve açılış yönü kapılarla aynı
 function gates3D(g, w, L, H, ops, box, det, lt, mat, unitBox, we) {
   const ins = gateInset(w, L, ops), X = x => x - L / 2, a90 = Math.PI / 2;

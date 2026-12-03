@@ -336,6 +336,14 @@ function archPrims(spec) {
           const wComp = isSolidWall(w) && typeof hasComp === 'function' && hasComp(w) ? (nDotU < 0 ? w.comp : w.comp.slice().reverse()) : null;
           const bands = op ? [[WE, WE + (+op.sill || 0)], [WE + (+op.sill || 0) + (+op.h || 0), WE + Hc]] : [[WE, WE + Hc]];
           for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'cut', s0: c0, s1: c1, z0, z1, depth: 0, curtain, trZs: trZs && trZs.length ? trZs : null, comp: wComp, id: w.pid || w.id, kind: 'wall', floorIdx: i, color: faceCol, uProj });
+          if (isSolidWall(w) && typeof vfOn === 'function' && vfOn(w)) { // giydirme cephe (#239): yalıtım + hava boşluğu + panel, duvarın kesilen yüzünün dışında
+            const kk = cw / (w.t || 1);
+            for (const side of [1, 2]) {
+              const c = vfCfg(w, side); if (!c) continue;
+              const dir = (side === 1) === (nDotU < 0) ? -1 : 1, a = dir < 0 ? sc - cw / 2 : sc + cw / 2, b = a + dir * c.ins * kk, c2 = b + dir * c.air * kk, d = c2 + dir * c.pt * kk;
+              for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'vfcut', s0: Math.min(a, d), s1: Math.max(a, d), z0, z1, depth: 0, dir, a, b, c2, d, kk, col: c.col, prof: c.prof, anc: c.anc, ins: c.ins, air: c.air, id: w.pid || w.id, kind: 'wall', floorIdx: i });
+            }
+          }
           if (op && op.type === 'window') prims.push({ t: 'glass', s0: c0, s1: c1, z0: WE + (+op.sill || 0), z1: WE + (+op.sill || 0) + (+op.h || 0), depth: 0, id: op.id, kind: 'op', wallId: w.pid || w.id, floorIdx: i });
         }
         if (A.d > 0) faceOf(0, t); else faceOf(t, 1);
@@ -511,6 +519,22 @@ function compBandsSvg(p, X, Y, C, mode, st) {
   }
   return o;
 }
+// Giydirme cephe kesiti (#239): yalıtım (taramalı), hava boşluğu (kesik çizgi), panel; profil ve ankrajlar
+function vfCutSvg(p, X, Y, C, mode, st) {
+  const sw = mode === 'cad' ? 1.1 : 0.8, rect = (a, b, fill, extra) => '<rect x="' + X(Math.min(a, b)) + '" y="' + Y(p.z1) + '" width="' + Math.abs(b - a) + '" height="' + (p.z1 - p.z0) + '" fill="' + fill + '" ' + extra + '/>';
+  const insFill = mode === 'cad' ? C.bg : (C.lt ? '#f3dc8a' : '#a68a2b'), panFill = mode === 'cad' ? C.bg : p.col;
+  let o = rect(p.a, p.b, insFill, 'stroke="' + st + '" stroke-width="' + sw + '" pointer-events="none"');
+  if (p.ins > 0) o += rect(p.a, p.b, 'url(#comp-insul)', 'stroke="none" pointer-events="none"');
+  o += rect(p.b, p.c2, 'none', 'stroke="' + C.sub + '" stroke-width="' + sw + '" stroke-dasharray="4 3" pointer-events="none"');
+  o += rect(p.c2, p.d, panFill, 'stroke="' + st + '" stroke-width="' + (sw * 1.2) + '" pointer-events="none"');
+  // taşıyıcı profil (arkada, kesik çizgi) + ankraj ayakları her 60 cm
+  const pf = Math.min(p.prof, p.air) * p.kk * p.dir;
+  o += rect(p.c2 - pf, p.c2, 'none', 'stroke="' + st + '" stroke-width="' + sw + '" stroke-dasharray="2 2" opacity="0.7" pointer-events="none"');
+  let d = '';
+  for (let z = p.z0 + 30; z < p.z1 - 10; z += 60) d += 'M' + X(p.a) + ' ' + Y(z) + 'H' + X(p.c2 - pf) + 'v-3h' + (pf ? X(p.c2) - X(p.c2 - pf) : 0);
+  if (d) o += '<path d="' + d + '" stroke="' + st + '" stroke-width="' + (sw * 1.6) + '" fill="none" pointer-events="none"/>';
+  return o;
+}
 function archSvg(spec, title, opts) {
   opts = opts || {};
   const mode = opts.mode === 'cad' ? 'cad' : '2d', live = !!opts.live, showFurn = opts.showFurn !== false;
@@ -633,6 +657,7 @@ function archSvg(spec, title, opts) {
       if (td) out += `<path d="${td}" stroke="${cStroke}" stroke-width="${mode === 'cad' ? 1.4 : 1.6}" fill="none" pointer-events="none"/>`;
     }
   }
+  for (const p of prims.filter(p => p.t === 'vfcut')) out += `<g${attr(p.id, 'wall')}>${vfCutSvg(p, X, Y, C, mode, mode === 'cad' ? st : C.wall)}</g>`;
   for (const p of prims.filter(p => p.t === 'rcut')) out += `<g${attr(p.id, 'furn')}>${compBandsSvg(p, X, Y, C, mode, mode === 'cad' ? st : C.wall)}</g>`;
   for (const p of prims.filter(p => p.t === 'glass')) {
     out += `<rect${attr(p.id, 'op')} x="${X(p.s0) + (p.s1 - p.s0) * 0.4}" y="${Y(p.z1)}" width="${(p.s1 - p.s0) * 0.2}" height="${p.z1 - p.z0}" fill="${mode === 'cad' ? C.bg : C.glass}" stroke="${st}" stroke-width="0.8"/>`;

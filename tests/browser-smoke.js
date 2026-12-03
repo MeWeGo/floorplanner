@@ -3405,6 +3405,50 @@ check('furniture studio mirrors: custom round, arched, floor & tinted mirrors re
   return '4 studio mirrors (' + r3.geos.join(', ') + '), round + arch reflect red, 0 shaders/textures';
 });
 
+check('compound layers and ventilated facade (#236, #239): panel fields, 2D, section, 3D and undo', async page => {
+  const r = await page.evaluate(`(() => {
+    show3D(false); closeModal(); loadProject(newProject());
+    const f = F(), out = {};
+    const w = mkWall({ x: 0, y: 0 }, { x: 600, y: 0 }); f.walls.push(w);
+    const win = mkOp(OPDEF[OPENINGS.find(o => opType(o.id) === 'window').id], w, 300); f.ops.push(win);
+    const sl = { id: uid(), name: 'S', floor: 'concrete', color: null, t: 20, off: 0, pts: [{ x: 0, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 400 }, { x: 0, y: 400 }] }; f.slabs.push(sl);
+    commit(); sel = [w.id]; refresh();
+    out.fields = !!document.querySelector('#props [data-p="preset"]') && !!document.querySelector('#props [data-act="compadd"]') && !!document.querySelector('#props [data-p="on"][data-k="vf"]');
+    const pre = document.querySelector('#props [data-p="preset"]'); pre.value = 'wall_brick_insul'; pre.dispatchEvent(new Event('change', { bubbles: true }));
+    out.comp = { n: (w.comp || []).length, t: w.t };
+    const on = document.querySelector('#props [data-p="on"][data-k="vf"][data-i="1"]'); on.checked = true; on.dispatchEvent(new Event('change', { bubbles: true }));
+    out.vf = JSON.stringify(w.vf);
+    const pw = document.querySelector('#props [data-k="vf"][data-p="pw"]'); if (pw) { pw.value = '90'; pw.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.pw = w.vf && w.vf[1] && w.vf[1].pw;
+    sel = [sl.id]; refresh(); const sp = document.querySelector('#props [data-p="preset"]'); sp.value = 'slab_terrace'; sp.dispatchEvent(new Event('change', { bubbles: true })); out.slab = { n: (sl.comp || []).length, t: sl.t };
+    sel = []; refresh();
+    const m = wallSvg(w, true, f); out.plan = { bad: /undefined|NaN/.test(m), poly: (m.match(/<polygon/g) || []).length };
+    const sec = { a: { x: 150, y: -100 }, b: { x: 150, y: 500 }, dir: 1 }, sp2 = sectionSpec ? sectionSpec(sec) : null;
+    const sv = sp2 && archSvg(sp2, 'Sec'); const sg = typeof sv === 'string' ? sv : sv && sv.svg; out.sec = { len: sg ? sg.length : 0, bad: !!sg && /undefined|NaN/.test(sg), bands: sg ? (sg.match(/comp-insul/g) || []).length : 0 };
+    const ex = exportSvg ? null : null;
+    document.getElementById('b3d').click();
+    return out;
+  })()`);
+  await new Promise(res => setTimeout(res, 1200));
+  const r3 = await page.evaluate(`(() => {
+    const w = F().walls[0], out = { inst: 0, all: 0 };
+    if (ui.view3d && T3) T3.scene.traverse(o => { if (o.parent && o.parent.userData && o.parent.userData.wallId === w.id) { out.all++; if (o.isInstancedMesh) out.inst++; } });
+    show3D(false);
+    undo(); out.undone = (F().slabs[0].comp || []).length !== 6 && !!F().walls[0].vf; // last commit = the slab preset
+    return out;
+  })()`);
+  r.mesh3d = r3.all; r.inst = r3.inst;
+  if (r3.all > 0 && r3.inst < 1) throw new Error('the cladded wall built no instanced panels / insulation in 3D: ' + JSON.stringify(r3));
+  if (!r3.undone) throw new Error('undo did not step back the last layer / facade edit');
+  if (!r.fields) throw new Error('the layered build-up / facade panel fields are missing: ' + JSON.stringify(r));
+  if (r.comp.n !== 4 || r.comp.t !== 29) throw new Error('the preset did not set 4 layers / 29 cm: ' + JSON.stringify(r.comp));
+  if (!r.vf || !r.vf.includes('ceramic') || r.pw !== 90) throw new Error('facade toggle / panel width did not write: ' + r.vf + ' pw=' + r.pw);
+  if (r.slab.n !== 6 || r.slab.t !== 32) throw new Error('slab preset failed: ' + JSON.stringify(r.slab));
+  if (r.plan.bad || r.plan.poly < 3) throw new Error('2D plan of the layered cladded wall is broken: ' + JSON.stringify(r.plan));
+  if (r.sec.bad || !(r.sec.len > 500) || r.sec.bands < 1) throw new Error('section of the layered cladded wall is broken: ' + JSON.stringify(r.sec));
+  return 'panel presets + toggle, 2D polygons ' + r.plan.poly + ', section ' + r.sec.len + ' bytes, 3D meshes ' + r.mesh3d;
+});
+
 check('garden fence styles (#215): every style draws in 2D, 3D and the elevation, the panel switches size, a gate stays open', async page => {
   const r = await page.evaluate(`(() => {
     show3D(false); loadProject(newProject());
