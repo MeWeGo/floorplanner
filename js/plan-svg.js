@@ -57,7 +57,7 @@ function pal(forceLight = ui.exporting) {
   return lt ? {
     lt: true, bg: paper, outline: ol, wall: '#181d24', stroke: '#475569', furnStroke: ol ? '#181d24' : '#334155',
     gMin: forceLight ? '#cbd5e1' : '#dcd6ca', gMaj: forceLight ? '#94a3b8' : '#b8b0a0', dotMaj: '#64748b',
-    text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8',
+    text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8', guide: '#0891b2',
     dim: '#0f766e', glass: '#e0f2fe', swing: '#8696ab',
     roomOp: ol ? 0 : 0.55, furnOp: 1, wood: '#92400e', tile: '#475569', carpet: '#6b7280', marble: '#64748b', concrete: '#57534e', stone: '#78716c',
     grass: '#3f6212', water: '#0369a1', gravel: '#57534e', deck: '#7c4a1e', asphalt: '#1f2937',
@@ -66,7 +66,7 @@ function pal(forceLight = ui.exporting) {
   } : {
     lt: false, bg: '#0b0f14', outline: ol, wall: '#d5dee8', stroke: '#94a3b8', furnStroke: ol ? '#cbd5e1' : '#161e29',
     gMin: '#161f2c', gMaj: '#243244', dotMaj: '#475569',
-    text: '#e6edf5', sub: '#b8c5d6', halo: '#0b0f14', accent: '#d99b26',
+    text: '#e6edf5', sub: '#b8c5d6', halo: '#0b0f14', accent: '#d99b26', guide: '#22d3ee',
     dim: '#2dd4bf', glass: '#0369a1', swing: '#64748b',
     roomOp: ol ? 0 : 0.3, furnOp: 0.88, wood: '#d97706', tile: '#94a3b8', carpet: '#9ca3af', marble: '#cbd5e1', concrete: '#a8a29e', stone: '#a8a29e',
     grass: '#84cc16', water: '#38bdf8', gravel: '#d6d3d1', deck: '#f59e0b', asphalt: '#94a3b8',
@@ -125,6 +125,13 @@ function gridTile(kind, step, major, C = pal()) {
    ekranda zaten birkaç karo vardır: doğrudan çizilir. */
 const GRID_TILE_MAX = 512;
 function gridPat(id, kind, step, major, C) { const t = gridTile(kind, step, major, C); return `<pattern id="${id}" width="${t.w}" height="${t.h}" patternUnits="userSpaceOnUse">${t.body}</pattern>`; }
+// kaplama deseni çokgeni; o.tx varsa (#249) desen bu nesneye özel döndürülmüş / kaydırılmış bir kopya olur (href: karoyu devralır)
+function finishPolySvg(pts, fk, o) {
+  const id = finishPat(fk), tx = txOf(o);
+  if (!tx) return `<polygon points="${pts}" fill="url(#${id})" pointer-events="none"/>`;
+  const pid = 'tx-' + o.id;
+  return `<pattern id="${pid}" href="#${id}" patternTransform="translate(${tx.x} ${tx.y}) rotate(${tx.a})"/><polygon points="${pts}" fill="url(#${pid})" pointer-events="none"/>`;
+}
 function defsSvg() {
   const C = pal(), G = gridScale(), s = G.minor || Math.max(1, +P.grid || 1), ms = G.major;
   return `
@@ -219,7 +226,7 @@ function roomSvg(r, live) {
   }
   s += `<polygon points="${pts}" fill="${r.color}" fill-opacity="${C.roomOp}" ${polyHit}/>`;
   const fk = finishKind(r.floor);
-  if (fk && !C.outline) s += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) s += finishPolySvg(pts, fk, r);
   const t1 = esc(r.name), t2 = fmtArea(area);
   const bw = Math.max(t1.length, t2.length) * fs * 0.58 + 10;
   let badge = '';
@@ -276,7 +283,7 @@ function slabSvg(s, live) {
   const hit = live ? `data-id="${s.id}" data-low="2" style="cursor:pointer"` : `pointer-events="none"`;
   let out = `<polygon points="${pts}" fill="${s.color || C.sub}" fill-opacity="${C.outline ? 0 : (s.color ? 0.35 : 0.12)}" ${hit}/>`;
   const fk = finishKind(s.floor);
-  if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) out += finishPolySvg(pts, fk, s);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${Math.max(1.5, 1.5 / z)}" stroke-dasharray="${6 / z} ${3 / z}" pointer-events="none"/>`;
   if (s.name) {
     const c = polyCentroid(s.pts), fs = clamp(Math.sqrt(Math.abs(polyArea(s.pts))) / 16, 12, 26);

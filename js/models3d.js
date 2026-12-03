@@ -187,6 +187,13 @@ function customTexture(id, C) {
   t.repeat.set(1 / m.w, 1 / m.h);
   C.floorTex[key] = t; C.texs.push(t); return t;
 }
+// Doku yönü (#249): UV'ler plan cm'dir; o.tx varsa 2B patternTransform'un tersiyle döndürülüp kaydırılır (aynı yön / başlangıç)
+function txApplyUV(geo, tx) {
+  if (!tx || !geo || !geo.attributes.uv) return geo;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const q = txPoint(uv.getX(i), uv.getY(i), tx); uv.setXY(i, q[0], q[1]); }
+  uv.needsUpdate = true; return geo;
+}
 /* Eğimli yüzey geometrisi (SURF-SLOPE): üçgen ağının üstü (grup 0, UV = plan cm → kaplama gerçek boyda) ve t > 0 ise
    sabit kalınlıkta altı + çevre yanları (grup 1). y = yüzeyin normal üstüne göre yükseklik; mesh.position.y taban kotu.
    holes: delikler (boşluklar) — ağırlık merkezi içinde kalan üçgenler atlanır. */

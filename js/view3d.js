@@ -79,7 +79,7 @@ function zones3D(S, X) {
     const geo = surfGeo3D(so, t, null), kind = finishKind(zoneFinish(o)), col = o.color || (X.lt ? '#c9c3b8' : '#4b5563');
     let top;
     if (kind === 'water') { top = new THREE.MeshPhongMaterial({ color: o.color || '#3f86ae', shininess: 90, specular: 0x6f9fc0, side: THREE.DoubleSide }); X.extraMats.push(top); }
-    else if (kind && X.det) { top = floorMat(kind, col, X.lt, { floorTex: X.floorTex, texs: X.texs }); X.extraMats.push(top); }
+    else if (kind && X.det) { top = floorMat(kind, col, X.lt, { floorTex: X.floorTex, texs: X.texs }); X.extraMats.push(top); txApplyUV(geo, txOf(o)); } // doku yönü (#249)
     else top = X.mat(col);
     const side = X.mat(X.lt ? 0xb8b2a6 : 0x5b6270);
     const m = new THREE.Mesh(geo, [top, side]); m.position.y = base; m.receiveShadow = true; m.castShadow = !!o.curb; m.userData.zoneId = o.id; S.add(m);

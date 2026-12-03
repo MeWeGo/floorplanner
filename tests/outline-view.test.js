@@ -80,6 +80,8 @@ const env = new Function(`
   ${fnSrc('convexHull')}
   ${fnSrc('wallJoints')}
   ${fnSrc('pal')}
+  const txOf = () => null; // doku yönü: tx-texture-dir.test.js
+  ${fnSrc('finishPolySvg')}
   ${fnSrc('roomSvg')}
   ${fnSrc('slabSvg')}
   ${fnSrc('voidSvg')}

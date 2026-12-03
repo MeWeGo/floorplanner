@@ -208,7 +208,7 @@ function renderProps() {
     if (n === 1) h += `<div class="row"><button class="btn sm" data-act="storepub" title="${L('Bu mobilyayı topluluk mağazasında paylaş: herkes kendi planında kullanabilir', 'Share this item in the community store: anyone can use it in their plans')}">🌐 ${L('Toplulukta yayınla', 'Publish to community')}</button></div>`;
     if (o.type === 'shape') h += `<div class="row"><button class="btn sm primary" data-act="saveshape">💾 ${L('Şekli kütüphaneye kaydet', 'Save shape to library')}</button></div>`;
   } else if (k === 'room') {
-    h += fld(L('Ad', 'Name'), 'room', 'name', o.name, { type: 'text' }) + fld(L('Renk', 'Color'), 'room', 'color', o.color, { type: 'color' }) + fld(L('Zemin', 'Flooring'), 'room', 'floor', o.floor || 'none', { sel: floorOpts() }) + glassFld('room', o) + (o.floor === 'glass' ? '' : fld(L('Döşeme kalınlığı (cm)', 'Slab thickness (cm)'), 'room', 'slabT', roomSlabT(o), { min: 0, max: 200, step: 5 })) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>`;
+    h += fld(L('Ad', 'Name'), 'room', 'name', o.name, { type: 'text' }) + fld(L('Renk', 'Color'), 'room', 'color', o.color, { type: 'color' }) + fld(L('Zemin', 'Flooring'), 'room', 'floor', o.floor || 'none', { sel: floorOpts() }) + glassFld('room', o) + (o.floor === 'glass' ? '' : fld(L('Döşeme kalınlığı (cm)', 'Slab thickness (cm)'), 'room', 'slabT', roomSlabT(o), { min: 0, max: 200, step: 5 })) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + (n === 1 ? texDirHtml('room', o, o.floor) : '');
     if (n === 1) {
       const rb = bboxOf('room', o);
       if (rb) {
@@ -228,7 +228,7 @@ function renderProps() {
       h += fld(L('Çekme mesafesi (cm)', 'Setback (cm)'), 'zone', 'setback', +o.setback || 0, { min: 0, max: ZONE_SB_MAX, step: 50 });
       if (n === 1 && o.pts.length <= 24) { h += `<h4>${L('Kenarlar', 'Edges')}</h4>`; o.pts.forEach((a, i) => { const b = o.pts[(i + 1) % o.pts.length]; h += `<div class="row" style="align-items:center;gap:6px"><span class="muted" style="min-width:5.5em">${i + 1}. ${fmtLen(Math.hypot(b.x - a.x, b.y - a.y))}</span><input type="number" min="0" step="50" data-k="zsb" data-p="sb" data-i="${i}" value="${Array.isArray(o.sb) ? o.sb[i] || 0 : +o.setback || 0}" style="width:6em" title="${L('Bu kenarın çekme mesafesi (cm)', 'Setback of this edge (cm)')}"><span class="muted">cm</span></div>`; }); }
     } else {
-      h += fld(L('Kaplama', 'Finish'), 'zone', 'floor', zoneFinish(o), { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>`
+      h += fld(L('Kaplama', 'Finish'), 'zone', 'floor', zoneFinish(o), { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + (n === 1 ? texDirHtml('zone', o, zoneFinish(o)) : '')
         + fld(L('Renk tonu', 'Tint'), 'zone', 'color', o.color || (isLight() ? '#c9c3b8' : '#4b5563'), { type: 'color' })
         + fld(L('Bordür yüksekliği (cm)', 'Curb height (cm)'), 'zone', 'curb', +o.curb || 0, { min: 0, max: ZONE_CURB_MAX });
       if (o.color) h += `<div class="row"><button class="btn sm" data-act="zonecolreset">${L('↺ Varsayılan renk', '↺ Default colour')}</button></div>`;
@@ -240,7 +240,7 @@ function renderProps() {
     // serbest döşeme (#22) / döşeme boşluğu (#23): ad, tür/malzeme, konum-boyut, alan
     h += fld(L('Ad', 'Name'), k, 'name', o.name || '', { type: 'text' });
     if (k === 'slab') {
-      h += fld(L('Kaplama', 'Finish'), 'slab', 'floor', o.floor || 'none', { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + glassFld('slab', o)
+      h += fld(L('Kaplama', 'Finish'), 'slab', 'floor', o.floor || 'none', { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + glassFld('slab', o) + (n === 1 ? texDirHtml('slab', o, o.floor) : '')
         + fld(L('Renk', 'Color'), 'slab', 'color', o.color || '#cbd5e1', { type: 'color' })
         + fld(L('Kalınlık (cm)', 'Thickness (cm)'), 'slab', 't', o.t ?? 20, { min: 5, max: 100 })
         + fld(L('Kot farkı (cm)', 'Level offset (cm)'), 'slab', 'off', o.off || 0, { min: -SLAB_OFF_MAX, max: SLAB_OFF_MAX });
@@ -335,7 +335,7 @@ const PROPS_ADV_GROUPS = {
   color: 'look', mat: 'look', glass: 'look', frameCol: 'look', gs: 'look', floor: 'look',
   paint: 'look', c1: 'look', c2: 'look', f1: 'look', f2: 'look', wfaces: 'look',
   walltex: 'look', wallfaceswap: 'look', wallfacereset: 'look',
-  texadd: 'look', opcolreset: 'look', slabcolreset: 'look', zonecolreset: 'look',
+  texadd: 'look', txa: 'look', txedge: 'look', txreset: 'look', opcolreset: 'look', slabcolreset: 'look', zonecolreset: 'look',
   rmat: 'look', belMat: 'look', belCol: 'look', belcolreset: 'look', fs: 'look', rs: 'look',
   w: 'look', dash: 'look', fill: 'look', fillCol: 'look', op: 'look',
   wt: 'struct', t: 'struct', len: 'struct', h: 'struct', wallhfloor: 'struct', walldetach: 'struct',
@@ -476,6 +476,15 @@ function fitOpsToWall(f, w, top = 5) {
   }
   return n;
 }
+// Doku yönü ve başlangıç çizgisi (#249): oda / döşeme / arsa bölgesi; yalnızca desenli bir kaplama varken
+function texDirHtml(k, o, fin) {
+  const fk = finishKind(fin); if (!fk || fk === 'glass') return '';
+  const tx = txOf(o) || { a: 0, x: 0, y: 0 }, on = !!txOf(o);
+  return `<details class="wfaces" ${on ? 'open' : ''}><summary>🧭 ${L('Doku yönü ve başlangıç çizgisi', 'Texture direction & start line')}</summary>`
+    + fld(L('Açı (°)', 'Angle (°)'), k, 'txa', tx.a, { min: 0, max: 360, step: 5 })
+    + fld(L('Başlangıç X (cm)', 'Start X (cm)'), k, 'txx', tx.x, { step: 1 }) + fld(L('Başlangıç Y (cm)', 'Start Y (cm)'), k, 'txy', tx.y, { step: 1 })
+    + `<div class="row"><button class="btn sm" data-act="txa" data-v="0">0°</button><button class="btn sm" data-act="txa" data-v="45">45°</button><button class="btn sm" data-act="txa" data-v="90">90°</button><button class="btn sm primary" data-act="txedge" title="${L('Bir kenara tıkla: desen o kenara paralel olur ve oradan başlar', 'Click an edge: the pattern runs parallel to it and starts from it')}">📐 ${L('Kenara hizala', 'Align to edge')}</button>${on ? `<button class="btn sm" data-act="txreset">↺ ${L('Sıfırla', 'Reset')}</button>` : ''}</div></details>`;
+}
 function glassFld(k, o) {
   if (k !== 'floor' && o.floor !== 'glass') return '';
   return fld(L('Cam', 'Glass'), k, 'glass', o.glass === 'frosted' ? 'frosted' : 'clear', { sel: biOpts(GLASS_KINDS) });
@@ -597,7 +606,7 @@ function affects3D(k, p) {
   // yalnızca 3B sahneyi gerçekten etkileyen özellikler yeniden insin
   if (k === 'wall' || k === 'op') return true;
   if (k === 'furn') return p !== 'label';
-  if (k === 'room') return p === 'color' || p === 'floor' || p === 'glass' || p === 'slabT';
+  if (k === 'room') return p === 'color' || p === 'floor' || p === 'glass' || p === 'slabT' || p.startsWith('tx');
   if (k === 'floor' || k === 'slab' || k === 'void' || k === 'zone') return p !== 'name';
   if (k === 'sketch') return p === 'w' || p === 'color';
   return false; // dim/text/bg/layer 3B'yi etkilemez
@@ -738,6 +747,7 @@ function applyProp(t, final) {
     else if (k === 'furn' && p === 'lon') { if (v) delete o.lon; else o.lon = 0; }
     else if (k === 'furn' && p === 'lk') { o.lk = +v; delete o.lcol; cleanLight(o); }
     else if (k === 'furn' && (p === 'lm' || p === 'beam' || p === 'lcol')) { o[p] = v; cleanLight(o); }
+    else if (p === 'txa' || p === 'txx' || p === 'txy') { o.tx = { a: 0, x: 0, y: 0, ...(o.tx || {}), [p.slice(2)]: v }; if (final) cleanTx(o); } // doku yönü (#249)
     else if (k === 'furn' && (p === 'rx' || p === 'ry')) { const a = Math.round(((v % 360) + 360) % 360 * 100) / 100; if (a && a !== 360 && !NO_TILT_K.has(o.k)) o[p] = a; else delete o[p]; }
     else if (k === 'draft' && p === 'r') { if (o.shape === 'circle') { const c = o.pts[0], q = o.pts[1], m = dist(c, q) || 1, r = Math.max(1, v); o.pts[1] = { x: c.x + (q.x - c.x) / m * r, y: c.y + (q.y - c.y) / m * r }; } }
     else if (k === 'draft' && p === 'w') { o.w = clamp(v, 0.5, 60); }
@@ -760,7 +770,7 @@ function applyProp(t, final) {
   if (final && k === 'op' && ['w', 'h', 'sill'].includes(p)) os.forEach(x => rememberOpSize(x.o));
   if (final && k === 'draft' && ['w', 'dash', 'color'].includes(p)) draftUi()[p] = v; // sonraki çizim aynı stille başlar
   if (k === 'zone') { for (const { o } of os) if (o.zt) cleanZone(o); if (p === 'zt') ui.zoneT = v; if (final && (p === 'zt' || p === 'color')) { commit(); return renderProps(); } } // arsa / dış zemin (#150): varsayılanlar düşer, son tür hatırlanır
-  if (final) { commit(); if (['type', 'mat', 'floor', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
+  if (final) { commit(); if (['type', 'mat', 'floor', 'txa', 'txx', 'txy', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
 }
 $('#props').addEventListener('input', e => { if (e.target.dataset.p && e.target.type !== 'checkbox') applyProp(e.target, false); });
 $('#props').addEventListener('change', e => { if (e.target.dataset.p) { applyProp(e.target, true); if (e.target.dataset.k === 'layer') renderProps(); } });
@@ -779,6 +789,8 @@ function onPropsClick(e) {
   if (a === 'storepub') return storePublishSel();
   if (a === 'parts') { if (os.length === 1 && os[0].kind === 'furn') pbStart(os[0].o); return; }
   if (a === 'opcolreset') { os.forEach(x => { if (x.kind === 'op') { delete x.o.color; delete x.o.frameCol; } }); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; }
+  if (a === 'txa' || a === 'txreset') { const x = os.length === 1 && os[0].o; if (!x) return; if (a === 'txreset') delete x.tx; else x.tx = { ...(x.tx || { x: 0, y: 0 }), a: +b.dataset.v }; cleanTx(x); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; }
+  if (a === 'txedge') { const x = os.length === 1 && os[0].o; if (!x || !x.pts) return; ui.txPick = x.id; toast(L('Kaplamanın hizalanacağı kenara tıkla (Esc: vazgeç)', 'Click the edge to align the finish to (Esc: cancel)')); return; }
   if (a === 'texadd') { ui.txWall = 0; return openTexDialog(); }
   if (a === 'axgrid') return axisGridPrompt();
   if (a === 'autodims') return autoDimsRun(); // #200
@@ -793,6 +805,7 @@ function onPropsClick(e) {
   if (a === 'unhideall') return unhideAll();
   if (a === 'copy') { copySel(); return renderProps(); }
   if (a === 'paste') return paste(false);
+  if (a === 'pasteInPlace') return paste(false, 'place');
   if (a === 'flipH' || a === 'flipV') return flipSel(a === 'flipH' ? 'h' : 'v');
   if (a === 'archview') return showElev(true, 'elev:south');
   if (a === 'floorlvlreset') { delete F().lvl; commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; } // kat yeniden alttakinin üstüne dizilir

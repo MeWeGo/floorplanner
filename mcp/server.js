@@ -223,6 +223,17 @@ function zoneSetback(o) {
   return out;
 }
 /* ZONE-PARAM:END */
+// texture direction + start point (#249): tx = { a: degrees, x, y }; same rules as js/core.js cleanTx
+const TX_MAX = 100000;
+function cleanTx(o) {
+  if (!o || typeof o !== 'object') return;
+  const t = o.tx;
+  if (!t || typeof t !== 'object') { delete o.tx; return; }
+  const a = ((+t.a || 0) % 360 + 360) % 360, x = +t.x || 0, y = +t.y || 0;
+  const r = (v, m) => Math.round(Math.max(-TX_MAX, Math.min(TX_MAX, v)) * m) / m;
+  const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
+  if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
+}
 /* LIGHT-PARAM:BEGIN — aydınlatma elemanları (#120): saf JS, mcp/server.js ile birebir aynı (tests/lights.test.js karşılaştırır).
    Alanların hepsi isteğe bağlı, eski projeler değişmez: lon (0 = kapalı; yoksa açık), lm (lümen), lk (Kelvin) ya da lcol (özel renk),
    beam (spot açısı). Tek okuyucu lightP(o); temizleyici cleanLight(o). Tavan montajı mount: 'ceil' (kat yüksekliğini izler) ayrı bir alan. */
@@ -4572,7 +4583,7 @@ tool('update_object',
   'Change properties of an existing object (wall t/h/wt or endpoints; a wall may take top: [[t, h], ...] or [[t, hP, hM], ...] = sloped top profile, t 0 to 1 along a→b, h/hP/hM cm above the wall base, null = flat; opening d/w/side..., furniture x/y/rot..., room name/pts/floor..., or hidden: true/false to hide/show an item (#174)). Parametric roofs (type "roof" with roofType): roofType flat|gable|hip|shed, pitch, ridge, ridgeDir, hip, over, th, rmat, pts (local [{x,y},...], null = rectangular); h is derived. Ramps (type "ramp"): w = width, d = horizontal length, h = rise, rampType accessible|vehicle|landscape, railing none|left|right|both. Rooms/slabs may use floor "glass" with glass clear|frosted. The "id" property cannot be changed.',
   {
     id: { type: 'string', description: 'Object id (see summarize).' },
-    props: { type: 'object', description: 'Properties to set, e.g. {"t":30} or {"name":"Mutfak"}.' },
+    props: { type: 'object', description: 'Properties to set, e.g. {"t":30} or {"name":"Mutfak"}. Rooms / slabs / zones with a finish also take tx: {a: pattern angle in degrees clockwise, x, y: pattern start point in cm} (null = default, tile grid at 0,0); to align to an edge use a = atan2(dy,dx) of the edge and x,y = its first end.' },
     floorIndex: floorArg,
   },
   ['id', 'props'],
@@ -4591,6 +4602,7 @@ tool('update_object',
     if (found.kind === 'op' && found.o.wall && !f.walls.some(w => w.id === found.o.wall))
       throw new Error('props.wall "' + found.o.wall + '" does not exist on this floor');
     if (found.kind === 'wall') { if (wLen(found.o) <= 0) throw new Error('Wall length must be > 0'); if (found.o.bulge === null) delete found.o.bulge; cleanBulge(found.o); if (!WALL_TYPES.includes(found.o.wt)) found.o.wt = 'solid'; cleanMullions(found.o, props); if (found.o.top === null) delete found.o.top; if (found.o.top != null) { const tp = cleanWallTop(found.o.top); if (!tp) throw new Error('top must be [[t, h], …] or [[t, hP, hM], …]: t from 0 to 1 increasing, h 10–2000 cm (height above the wall base)'); found.o.top = tp; found.o.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } if (found.o.elev != null) { const e = +found.o.elev || 0; if (e < -WALL_ELEV_MAX || e > WALL_ELEV_MAX) throw new Error('elev must be between -' + WALL_ELEV_MAX + ' and ' + WALL_ELEV_MAX + ' cm'); if (e) found.o.elev = e; else delete found.o.elev; } }
+    if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'zone') cleanTx(found.o); // tx: { a, x, y } texture direction / start point (null = default)
     if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'void') parsePts(found.o.pts, 3, 'pts');
     if (found.kind === 'draft') { parsePts(found.o.pts, found.o.shape === 'arc' ? 3 : 2, 'pts'); if (!DRAFT_SHAPES.includes(found.o.shape)) found.o.shape = 'pline'; }
     if (found.kind === 'furn' && 'parts' in props) cleanParts(found.o);

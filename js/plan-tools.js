@@ -471,7 +471,7 @@ function zoneSvg(o, live, ctx) {
   }
   const fk = finishKind(zoneFinish(o)), col = o.color || C.sub;
   let out = `<g${op}><polygon points="${pts}" fill="${col}" fill-opacity="${C.outline ? 0 : (o.color ? 0.3 : 0.1)}" ${hit}/>`;
-  if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) out += finishPolySvg(pts, fk, o);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${(o.curb ? 2 : 1.2) / z}" pointer-events="none"/>`;
   if (!ctx && area > 4e4) out += `<text x="${c.x}" y="${c.y}" text-anchor="middle" dominant-baseline="central" font-size="${fsz * 0.8}" font-style="italic" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.13}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${esc(o.name || L(...ZONE_TYPES[o.zt]))}</text>`;
   return out + '</g>';
@@ -716,7 +716,7 @@ function nearCenter(p, r) {
 function trackRefs(ignore, from) {
   const f = F(), out = [], skip = q => (ignore && ignore.has(q)) || (from && dist(q, from) < 0.5);
   for (const w of f.walls) { if (w.hidden || (ignore && ignore.has(w.id))) continue; for (const q of [w.a, w.b]) if (!skip(q)) out.push(q); }
-  for (const arr of ['rooms', 'slabs', 'voids', 'drafts']) for (const rm of f[arr] || []) { if (rm.hidden) continue; for (const q of rm.pts) if (!skip(q)) out.push(q); }
+  for (const arr of ['rooms', 'slabs', 'voids', 'drafts']) for (const rm of f[arr] || []) { if (rm.hidden || (ignore && ignore.has(rm.id))) continue; for (const q of rm.pts) if (!skip(q)) out.push(q); }
   if (ui.polyPts) for (const q of ui.polyPts) if (!skip(q)) out.push(q);
   for (const q of underlayPts()) if (!skip(q)) out.push(q);
   return out;
@@ -781,6 +781,65 @@ function snapPt(p, from, e, ignore) {
   if (bx) { q.x = bx.x; guides.push({ from: bx, axis: 'x' }); }
   if (by) { q.y = by.y; guides.push({ from: by, axis: 'y' }); }
   return { ...q, hit: null, guides };
+}
+// Taşıma sırasında başlangıç X/Y eksenlerine, yapısal akslara ve hizalama kılavuzlarına tutunma (#242)
+function snapMoveDelta(anchor, rawDx, rawDy, e, ignore) {
+  const rawX = anchor.x + rawDx, rawY = anchor.y + rawDy;
+  if (!ui.snap || (e && e.shiftKey)) return { dx: rawDx, dy: rawDy, x: rawX, y: rawY, guides: [] };
+  const tol = 10 / view.z, f = F(), guides = [];
+  let x = rawX, y = rawY, lockX = false, lockY = false, origLockX = false, origLockY = false;
+  const ax0 = Math.abs(rawDx), ay0 = Math.abs(rawDy);
+  if (ax0 <= tol && ay0 > ax0) { x = anchor.x; lockX = true; origLockX = true; }
+  else if (ay0 <= tol && ax0 >= ay0 && ax0 > 0) { y = anchor.y; lockY = true; origLockY = true; }
+  // Yapısal akslar (dikey / yatay / eğik): hareket eden aksın kendisi hariç
+  const axes = (f && f.axes || []).filter(a => !a.hidden && a.a && a.b && dist(a.a, a.b) >= 1 && !(ignore && ignore.has(a.id)));
+  let bestVx = null, bestVd = tol, bestHy = null, bestHd = tol, bestDg = null, bestDd = tol;
+  for (const a of axes) {
+    const L = dist(a.a, a.b), ux = (a.b.x - a.a.x) / L, uy = (a.b.y - a.a.y) / L;
+    if (Math.abs(ux) < 1e-4) {
+      if (!lockX) { const d = Math.abs(rawX - a.a.x); if (d <= bestVd) { bestVd = d; bestVx = a; } }
+    } else if (Math.abs(uy) < 1e-4) {
+      if (!lockY) { const d = Math.abs(rawY - a.a.y); if (d <= bestHd) { bestHd = d; bestHy = a; } }
+    } else {
+      if (!lockX && !lockY) {
+        const t = (rawX - a.a.x) * ux + (rawY - a.a.y) * uy, qx = a.a.x + ux * t, qy = a.a.y + uy * t, d = Math.hypot(rawX - qx, rawY - qy);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, x: Math.round(qx * 100) / 100, y: Math.round(qy * 100) / 100, both: true }; }
+      } else if (lockX && !lockY) {
+        const iy = a.a.y + uy * ((x - a.a.x) / ux), d = Math.abs(rawY - iy);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, y: Math.round(iy * 100) / 100 }; }
+      } else if (lockY && !lockX) {
+        const ix = a.a.x + ux * ((y - a.a.y) / uy), d = Math.abs(rawX - ix);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, x: Math.round(ix * 100) / 100 }; }
+      }
+    }
+  }
+  if (bestVx) { x = bestVx.a.x; lockX = true; guides.push({ from: bestVx.a, to: bestVx.b, axis: 'x', kind: 'axis' }); }
+  if (bestHy) { y = bestHy.a.y; lockY = true; guides.push({ from: bestHy.a, to: bestHy.b, axis: 'y', kind: 'axis' }); }
+  if (bestDg && (!bestVx && !bestHy || (bestDg.x != null && !lockX) || (bestDg.y != null && !lockY))) {
+    if (bestDg.both && !lockX && !lockY) { x = bestDg.x; y = bestDg.y; lockX = lockY = true; }
+    else if (bestDg.x != null && !lockX) { x = bestDg.x; lockX = true; }
+    else if (bestDg.y != null && !lockY) { y = bestDg.y; lockY = true; }
+    guides.push({ from: bestDg.a.a, to: bestDg.a.b, axis: 'diag', kind: 'axis' });
+  }
+  // Diğer nesnelerin köşeleriyle hizalama takibi (henüz kilitlenmemiş eksenlerde)
+  if (!lockX || !lockY) {
+    const refs = trackRefs(ignore, null);
+    let bx = null, by = null, dxb = tol, dyb = tol;
+    for (const o of refs) {
+      if (!lockX) { const ddx = Math.abs(rawX - o.x); if (ddx < dxb || (bx && ddx === dxb && Math.abs(rawY - o.y) < Math.abs(rawY - bx.y))) { dxb = ddx; bx = o; } }
+      if (!lockY) { const ddy = Math.abs(rawY - o.y); if (ddy < dyb || (by && ddy === dyb && Math.abs(rawX - o.x) < Math.abs(rawX - by.x))) { dyb = ddy; by = o; } }
+    }
+    if (bx) { x = bx.x; lockX = true; guides.push({ from: bx, axis: 'x', kind: 'track' }); }
+    if (by) { y = by.y; lockY = true; guides.push({ from: by, axis: 'y', kind: 'track' }); }
+  }
+  if (!lockX || !lockY) {
+    const sp = snapToGrid({ x: lockX ? x : rawX, y: lockY ? y : rawY });
+    if (!lockX) x = sp.x;
+    if (!lockY) y = sp.y;
+  }
+  if (origLockX && Math.abs(y - anchor.y) > 0.5) guides.unshift({ from: { x: anchor.x, y: anchor.y }, to: { x, y }, axis: 'x', kind: 'orig' });
+  if (origLockY && Math.abs(x - anchor.x) > 0.5) guides.unshift({ from: { x: anchor.x, y: anchor.y }, to: { x, y }, axis: 'y', kind: 'orig' });
+  return { dx: x - anchor.x, dy: y - anchor.y, x, y, guides };
 }
 function wallNear(p, maxD = 40, ok = null) {
   let best = null;
@@ -1926,11 +1985,17 @@ function drawPreview() {
     }
   }
   if (cur && cur.guides && cur.guides.length && (ui.drag || tool !== 'select')) {
-    // nokta takibi kılavuzları: referans köşeden imlece kesikli çizgi + halka
-    const gc = C.lt ? '#0891b2' : '#22d3ee';
+    // nokta takibi ve taşıma eksen kılavuzları (#16, #242): pal() renkleri
+    const gc = C.guide || C.accent;
     for (const gd of cur.guides) {
-      s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${cur.x}" y2="${cur.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
-      s += `<circle cx="${gd.from.x}" cy="${gd.from.y}" r="${5 / z}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      if (gd.kind === 'axis' && gd.to) {
+        s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${gd.to.x}" y2="${gd.to.y}" stroke="${ac}" stroke-opacity=".85" stroke-width="${1.6 / z}" stroke-dasharray="${7 / z} ${4 / z}" pointer-events="none"/>`;
+        s += `<circle cx="${cur.x}" cy="${cur.y}" r="${5 / z}" fill="none" stroke="${ac}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      } else {
+        const to = gd.to || cur;
+        s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${to.x}" y2="${to.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
+        s += `<circle cx="${gd.from.x}" cy="${gd.from.y}" r="${(gd.kind === 'orig' ? 4 : 5) / z}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      }
     }
   }
   if (tool === 'draft' && ui.dr && ui.dr.pts.length && cur) {

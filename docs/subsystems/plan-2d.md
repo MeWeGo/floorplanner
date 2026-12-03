@@ -28,9 +28,12 @@ Wall bodies end **butt** (flat) at their endpoints in 2D and 3D. `wallJoints(f)`
 `trim` tool (`X`): `wallCuts(w)` lists where other wall centrelines cross `w` (cm from `a`, ends excluded); `trimPlan(w, click)` picks the nearest crossing on each side of the click and `trimWall()` removes that piece — an end overhang moves the end, a piece between two crossings splits the wall (`splitWallAt`). Openings on the kept part are re-based, those on the removed part are deleted via `deleteIds`. The hover preview paints the doomed piece red. Wall panel: **✂ Split at intersection** (`splitx`, one wall) and **⌐ Join corner** (`corner`, exactly two walls → `joinCorner()` moves each wall's nearer end to the line intersection, trimming or extending). Guard: `tests/wall-trim.test.js`.
 
 ### Moving things (`startMove` / `doMove`)
-- Snapshot originals in `ui.drag.orig`; apply a snapped **delta** from the first object's anchor (so off-grid objects keep their offset).
+- Snapshot originals in `ui.drag.orig`; apply a snapped **delta** from the first object's anchor (`snapMoveDelta`, #242):
+  - **Original X/Y axis lock:** when dragging within `10 / view.z` of the anchor's starting X or Y along the orthogonal axis, locks exact `dx = 0` or `dy = 0` so off-grid coordinates never drift onto the grid while dragging straight vertically or horizontally.
+  - **Structural axes & alignment tracking:** snaps unlocked coordinates to structural axes (`f.axes`, vertical/horizontal/diagonal, skipping moving axes) and `trackRefs` alignment points (skipping moving objects), falling back to `snapToGrid()` only for still-unlocked axes. Holding `Shift` or turning off snap bypasses all axis snapping.
+  - **Guide lines:** `doMove` populates `ui.cur.guides` and `drawPreview()` draws dashed guide lines in `#gPv` using `pal().guide` (original axis / tracking) and `pal().accent` (structural axis). Guard: `tests/snap-tracking.test.js`.
 - Selected walls also drag coincident endpoints of non-selected walls (`conn`) so corners stay joined.
-- Single furniture runs `magnet()`; openings re-project onto the nearest wall within 60 cm.
+- Single furniture runs `stairSnap()` (for stairs), `nearCenter()`, and `magnet()` as before (clearing move guides when those take over); openings re-project onto the nearest wall within 60 cm.
 - Dragging a **single room** moves its contents too (`roomInner`: furniture + texts inside, captured in `startMove`); the panel's X/Y fields apply the same delta.
 
 ### Handles (`handleSvg` / `startHandle` / `doHandle`)

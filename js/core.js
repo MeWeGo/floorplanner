@@ -1718,6 +1718,27 @@ function finishKind(kind) {
   if (!id) return FLOORS[kind] ? kind : null;
   const e = TEX.get(id); return texMeta(id) && e && e.ready ? kind : null;
 }
+/* Doku yönü ve başlangıç çizgisi (#249): oda / döşeme / arsa bölgesinde o.tx = { a: derece, x, y } — desenin eksenleri a kadar
+   (saat yönü, ekranda) döner ve desen (x, y) noktasından başlar. tx yoksa ya da hepsi 0 ise önceki davranış (genel eksenler, 0,0).
+   2B: desene patternTransform (finishPolySvg); 3B: geometri UV'leri aynı dönüşümün tersiyle (txApplyUV). */
+const TX_MAX = 100000;
+function cleanTx(o) {
+  if (!o || typeof o !== 'object') return;
+  const t = o.tx;
+  if (!t || typeof t !== 'object') { delete o.tx; return; }
+  const a = ((+t.a || 0) % 360 + 360) % 360, x = +t.x || 0, y = +t.y || 0;
+  const r = (v, m) => Math.round(Math.max(-TX_MAX, Math.min(TX_MAX, v)) * m) / m;
+  const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
+  if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
+}
+const txOf = o => { const t = o && o.tx; return t && (t.a || t.x || t.y) ? t : null; };
+// seçilen kenar p → q: desen kenara paralel, başlangıç p noktasında
+const txFromEdge = (p, q) => ({ a: ((Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI) % 360 + 360) % 360, x: p.x, y: p.y });
+// plan noktası → desen koordinatı (3B UV): R(-a) · (p - başlangıç)
+function txPoint(x, y, tx) {
+  const r = tx.a * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), dx = x - tx.x, dy = y - tx.y;
+  return [dx * c + dy * s, -dx * s + dy * c];
+}
 const finishPat = kind => { const id = texIdOf(kind); return id ? 'p-tex-' + id : 'p-' + kind; };
 // kaplama seçicisi: yerleşik desenler + projenin özel dokuları
 function floorOpts() {
@@ -2054,9 +2075,9 @@ function normalizeProject(P) {
   cleanSite(P); // konum + plan kuzeyi (#205)
   cleanQty(P); // metraj birim fiyatları (#199)
   P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
-    for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); }
-    for (const r of f.rooms) cleanSurfHp(r);
-    for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
+    for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); cleanTx(s); }
+    for (const r of f.rooms) { cleanSurfHp(r); cleanTx(r); }
+    for (const z of f.zones || []) { cleanZone(z); cleanTx(z); } // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
     for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } } // çukur derinliği
     for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
