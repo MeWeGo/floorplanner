@@ -228,7 +228,7 @@ function roofFraming(roof, opt) {
 }
 /* STRUCT-PARAM:END */
 /* GROUND-PARAM:BEGIN — proje zemini (#147): saf JS, mcp/server.js ile birebir aynı (tests/ground-surface.test.js karşılaştırır).
-   P.ground = { kind?, color?, scale?, plinth?, tp?, ci?, snap? } isteğe bağlı; yok = 'auto' (CAD'de tema rengi, gerçekçi görünümde çim: eski görünüm).
+   P.ground = { kind?, color?, scale?, plinth?, tp?, ci?, snap?, clip? } isteğe bağlı; yok = 'auto' (CAD'de tema rengi, gerçekçi görünümde çim: eski görünüm).
    kind: hazır yüzeyler, 'studio' (nötr açık zemin), 'none' (zemin gizli) ya da proje dokusu 'tex:<id>'. color = ton (#rrggbb),
    scale = dokunun bir tekrarı (cm). groundP() tek okuyucu, cleanGround() normalizeProject'te geçersizleri ve varsayılanları siler. */
 const GROUND_KINDS = ['auto', 'grass', 'soil', 'sand', 'gravel', 'asphalt', 'concrete', 'stone', 'snow', 'water', 'studio', 'none'];
@@ -246,7 +246,7 @@ function groundP(P) {
   const tp = Array.isArray(g.tp) ? g.tp.filter(q => q && Number.isFinite(+q.x) && Number.isFinite(+q.y) && Number.isFinite(+q.z)).slice(0, GROUND_TP_MAX)
     .map(q => ({ x: Math.round(+q.x * 10) / 10, y: Math.round(+q.y * 10) / 10, z: Math.round(Math.max(-GROUND_TZ_MAX, Math.min(GROUND_TZ_MAX, +q.z)) * 10) / 10 })) : [];
   const ci = GROUND_CI.includes(+g.ci) ? +g.ci : GROUND_CI_DEF, snap = g.snap === true;
-  return { kind, color, scale, plinth, tp, ci, snap };
+  return { kind, color, scale, plinth, tp, ci, snap, clip: g.clip === true };
 }
 function cleanGround(P) {
   if (!P || P.ground == null) return;
@@ -258,6 +258,7 @@ function cleanGround(P) {
   if (g.tp.length) o.tp = g.tp; // arazi kot noktaları: plan cm, z = ±0.00'a göre cm
   if (g.ci !== GROUND_CI_DEF) o.ci = g.ci;
   if (g.snap) o.snap = true; // dış mekân eşyası araziye oturur
+  if (g.clip) o.clip = true; // zemin yalnızca arsa sınırının içinde (#243)
   if (Object.keys(o).length) P.ground = o; else delete P.ground;
 }
 /* GROUND-PARAM:END */
@@ -309,8 +310,9 @@ function siteSun(site, date, hour) {
    taşıma, döndürme, aynalama, kopyalama, geri alma, katman hazır gelir. zt: 'parcel' (arsa: sınır + çekme mesafesi, yüzeyi yok) ya da
    bir dış zemin (yol, yaya yolu, araç yolu, çim / bahçe, avlu, çakıl, su). Oda değildir: oda sayısına ve iç alan toplamına girmez. */
 const ZONE_TYPES = { parcel: ['Arsa sınırı', 'Site parcel', 'none'], road: ['Yol', 'Road', 'asphalt'], path: ['Yaya yolu / kaldırım', 'Path / sidewalk', 'stone'], drive: ['Araç yolu', 'Driveway', 'concrete'],
-  lawn: ['Çim / bahçe', 'Lawn / garden', 'grass'], patio: ['Avlu / teras', 'Courtyard / patio', 'deck'], gravel: ['Çakıl alan', 'Gravel yard', 'gravel'], water: ['Havuz / gölet', 'Pond / water', 'water'] };
-const ZONE_CURB_MAX = 50, ZONE_SB_MAX = 5000;
+  lawn: ['Çim / bahçe', 'Lawn / garden', 'grass'], patio: ['Avlu / teras', 'Courtyard / patio', 'deck'], gravel: ['Çakıl alan', 'Gravel yard', 'gravel'], water: ['Havuz / gölet', 'Pond / water', 'water'],
+  cut: ['Kazı (toprağı oy)', 'Excavation (cut the ground)', 'none'] }; // cut (#243): 3B toprakta, kesitte ve yürürken dep kadar çukur; yüzeyi / bordürü yok
+const ZONE_CURB_MAX = 50, ZONE_SB_MAX = 5000, ZONE_CUT_DEF = 100, ZONE_CUT_MAX = 1000; // kazı derinliği (cm, doğal topraktan aşağı)
 const zoneFinish = o => o.floor || (ZONE_TYPES[o.zt] || ZONE_TYPES.lawn)[2]; // kaplama: kendi seçimi, yoksa türünün varsayılanı
 function cleanZone(o) {
   if (!o || typeof o !== 'object') return;
@@ -319,7 +321,8 @@ function cleanZone(o) {
   if (typeof o.name !== 'string' || !o.name.trim()) delete o.name; else o.name = o.name.slice(0, 60);
   if (typeof o.floor !== 'string' || !o.floor || o.floor === (ZONE_TYPES[o.zt] || [])[2]) delete o.floor;
   if (typeof o.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(o.color)) delete o.color;
-  const c = +o.curb; if (Number.isFinite(c) && c > 0 && o.zt !== 'parcel') o.curb = Math.round(Math.min(ZONE_CURB_MAX, c)); else delete o.curb;
+  if (o.zt === 'cut') { const d = +o.dep; o.dep = Math.round(Math.max(10, Math.min(ZONE_CUT_MAX, Number.isFinite(d) && d > 0 ? d : ZONE_CUT_DEF))); delete o.floor; delete o.color; } else delete o.dep;
+  const c = +o.curb; if (Number.isFinite(c) && c > 0 && o.zt !== 'parcel' && o.zt !== 'cut') o.curb = Math.round(Math.min(ZONE_CURB_MAX, c)); else delete o.curb;
   const sb = +o.setback; if (o.zt === 'parcel' && Number.isFinite(sb) && sb > 0) o.setback = Math.round(Math.min(ZONE_SB_MAX, sb)); else delete o.setback;
   if (o.zt === 'parcel' && Array.isArray(o.sb) && o.sb.length === o.pts.length && o.sb.some(v => (+v || 0) !== (+o.setback || 0))) o.sb = o.sb.map(v => Math.round(Math.max(0, Math.min(ZONE_SB_MAX, +v || 0)))); else delete o.sb;
 }
@@ -4219,7 +4222,7 @@ function summarize() {
   const out = [];
   if (groundP(p).tp.length) { const tp = groundP(p).tp, zs = tp.map(q => q.z); out.push('Terrain: ' + tp.length + ' height point(s), ' + Math.min(...zs) + ' … ' + Math.max(...zs) + ' cm relative to ±0.00, contours every ' + groundP(p).ci + ' cm' + (groundP(p).snap ? ', outdoor items stand on it' : '')); }
   if (p.site) out.push(siteText(p));
-  const gr = groundP(p); if (gr.kind !== 'auto' || gr.color || gr.scale || gr.plinth !== GROUND_PLINTH_DEF) out.push('3D ground: ' + gr.kind + (gr.color ? ', tint ' + gr.color : '') + (gr.scale ? ', texture ' + gr.scale + ' cm' : '') + ', plinth ' + gr.plinth + ' cm (ground below ±0.00)');
+  const gr = groundP(p); if (gr.kind !== 'auto' || gr.color || gr.scale || gr.plinth !== GROUND_PLINTH_DEF || gr.clip) out.push('3D ground: ' + gr.kind + (gr.color ? ', tint ' + gr.color : '') + (gr.scale ? ', texture ' + gr.scale + ' cm' : '') + ', plinth ' + gr.plinth + ' cm (ground below ±0.00)');
   out.push('Project "' + p.name + '" — schema v' + p.v + ', grid ' + p.grid + ' cm (' + p.gridType + '), default wall ' + p.wallT + ' cm × ' + p.wallH + ' cm high, ' + p.floors.length + ' floor(s)');
   if ((p.textures || []).length) out.push('Custom textures: ' + p.textures.map(t => 'tex:' + t.id + ' "' + t.name + '" ' + t.w + '×' + t.h + ' cm').join(', '));
   p.floors.forEach((f, i) => {
@@ -4237,7 +4240,7 @@ function summarize() {
       const stTxt = sp.st === 'solid' ? ', t=' + sl.t + ' cm' : ', ' + sp.st + ' (top=' + sp.topT + '+rib=' + sp.ribH + '=' + sp.totalT + ' cm, w=' + sp.ribW + ', spacing=' + sp.ribS + (sp.st === 'waffle' && sp.ribS2 !== sp.ribS ? '×' + sp.ribS2 : '') + ' cm' + (sp.ribAng ? ', angle=' + sp.ribAng + '°' : '') + ')';
       out.push('  slab ' + sl.id + ': "' + sl.name + '" ' + fmtArea(polyArea(sl.pts)) + stTxt + ', offset=' + sl.off + ' cm, finish=' + sl.floor);
     }
-    for (const z of f.zones || []) out.push('  ' + (z.zt === 'parcel' ? 'site parcel' : 'outdoor zone (' + z.zt + ')') + ' ' + z.id + (z.name ? ' "' + z.name + '"' : '') + ': ' + fmtArea(Math.abs(polyArea(z.pts))) + (z.zt === 'parcel' ? (z.setback ? ', setback ' + z.setback + ' cm' : '') + (z.sb ? ', per-edge setbacks ' + z.sb.join('/') + ' cm' : '') : ', finish ' + zoneFinish(z) + (z.curb ? ', curb ' + z.curb + ' cm' : '')) + ' (not a room)');
+    for (const z of f.zones || []) out.push('  ' + (z.zt === 'parcel' ? 'site parcel' : 'outdoor zone (' + z.zt + ')') + ' ' + z.id + (z.name ? ' "' + z.name + '"' : '') + ': ' + fmtArea(Math.abs(polyArea(z.pts))) + (z.zt === 'parcel' ? (z.setback ? ', setback ' + z.setback + ' cm' : '') + (z.sb ? ', per-edge setbacks ' + z.sb.join('/') + ' cm' : '') : z.zt === 'cut' ? ', ' + z.dep + ' cm deep' : ', finish ' + zoneFinish(z) + (z.curb ? ', curb ' + z.curb + ' cm' : '')) + ' (not a room)');
     for (const v of f.voids || [])
       out.push('  void ' + v.id + ': ' + v.type + (v.name ? ' "' + v.name + '"' : '') + ' ' + fmtArea(polyArea(v.pts)));
     for (const t of f.furn)
@@ -4541,6 +4544,7 @@ tool('set_ground',
     color: { type: ['string', 'null'], description: 'Tint #rrggbb (null = the surface default).' },
     scale: { type: ['number', 'null'], description: 'Texture repeat in cm, ' + GROUND_SCALE_MIN + '–' + GROUND_SCALE_MAX + ' (null = default).' },
     plinth: { type: ['number', 'null'], description: 'Plinth (subasman): how far the ground lies below ±0.00, 0–' + GROUND_PLINTH_MAX + ' cm (null = default ' + GROUND_PLINTH_DEF + '). Above 20 cm a foundation skirt fills the gap under the ground floor in 3D and sections.' },
+    clip: { type: 'boolean', description: 'true = limit the ground to the site parcel (add_zone type parcel): outside the parcel boundary there is no ground. No effect without a parcel. false = default (the ground reaches the horizon).' },
   },
   [],
   a => {
@@ -4550,8 +4554,9 @@ tool('set_ground',
     if (a.color !== undefined) { if (a.color !== null && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Error('color must be #rrggbb'); g.color = a.color || undefined; }
     if (a.scale !== undefined) g.scale = a.scale === null ? undefined : num(a.scale, undefined, 'scale');
     if (a.plinth !== undefined) g.plinth = a.plinth === null ? undefined : num(a.plinth, undefined, 'plinth');
+    if (a.clip !== undefined) g.clip = a.clip === true ? true : undefined;
     P.ground = g; cleanGround(P);
-    const r = groundP(P); return '3D ground: ' + r.kind + (r.color ? ', tint ' + r.color : '') + (r.scale ? ', texture ' + r.scale + ' cm' : '') + ', plinth ' + r.plinth + ' cm';
+    const r = groundP(P); return '3D ground: ' + r.kind + (r.color ? ', tint ' + r.color : '') + (r.scale ? ', texture ' + r.scale + ' cm' : '') + ', plinth ' + r.plinth + ' cm' + (r.clip ? ', limited to the site parcel' : '');
   });
 
 const siteText = (p = P) => { const s = siteP(p); return s.has || s.north ? 'Site: ' + (s.has ? s.lat + '°, ' + s.lon + '°, UTC' + (s.tz >= 0 ? '+' : '') + s.tz : 'no location') + ', true north ' + s.north + '° clockwise from plan up' : 'Site: not set (north = plan up)'; };
@@ -4579,13 +4584,14 @@ tool('set_site',
   });
 
 tool('add_zone',
-  'Draw a site parcel boundary or an outdoor ground zone (not a room: it never counts in room areas). type: ' + Object.keys(ZONE_TYPES).join(', ') + '. pts = closed polygon in plan cm. A parcel can carry a uniform setback (cm) or one setback per edge (setbacks[i] = edge pts[i] → pts[i+1]); a zone gets the default finish of its type unless finish is given (an outdoor finish or tex:<id>), and an optional curb height (cm). Zones show on every floor as site context; draw them on the ground floor (default).',
+  'Draw a site parcel boundary or an outdoor ground zone (not a room: it never counts in room areas). type "cut" digs an excavation: it opens the 3D ground, sections and walking ground depth cm below the natural soil (default ' + ZONE_CUT_DEF + ' cm), its floor is earth. type: ' + Object.keys(ZONE_TYPES).join(', ') + '. pts = closed polygon in plan cm. A parcel can carry a uniform setback (cm) or one setback per edge (setbacks[i] = edge pts[i] → pts[i+1]); a zone gets the default finish of its type unless finish is given (an outdoor finish or tex:<id>), and an optional curb height (cm). Zones show on every floor as site context; draw them on the ground floor (default).',
   {
     type: { type: 'string', description: Object.keys(ZONE_TYPES).join(' | ') },
     pts: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] }, description: 'Polygon corners (≥ 3).' },
     name: { type: 'string' }, finish: { type: 'string' }, color: { type: 'string', description: '#rrggbb tint' },
     tx: { type: 'object', description: 'Optional texture direction and start point of the finish: { a: pattern angle in degrees clockwise, x, y: pattern start point in plan cm }. Omit = pattern on the global axes from 0,0.' },
     curb: { type: 'number', description: 'Curb / edging height in cm, 0–' + ZONE_CURB_MAX + '.' },
+    depth: { type: 'number', description: 'Type cut only: excavation depth in cm below the natural soil, 10–' + ZONE_CUT_MAX + ' (default ' + ZONE_CUT_DEF + ').' },
     setback: { type: 'number', description: 'Parcel only: uniform setback in cm.' },
     setbacks: { type: 'array', items: { type: 'number' }, description: 'Parcel only: one setback per edge in cm.' },
     floorIndex: floorArg,
@@ -4597,11 +4603,11 @@ tool('add_zone',
     const f = a.floorIndex == null ? P.floors[Math.max(0, P.floors.findIndex((x, i) => floorElevOf(P, i) > -1))] : floorOf(a);
     const o = { id: uid(), zt: a.type, pts: a.pts.map(p => ({ x: num(p.x, undefined, 'x'), y: num(p.y, undefined, 'y') })) };
     if (a.name) o.name = String(a.name); if (a.finish) o.floor = String(a.finish); if (a.color) o.color = String(a.color);
-    if (a.curb != null) o.curb = +a.curb; if (a.setback != null) o.setback = +a.setback;
+    if (a.curb != null) o.curb = +a.curb; if (a.setback != null) o.setback = +a.setback; if (a.depth != null) o.dep = +a.depth;
     if (Array.isArray(a.setbacks)) { if (a.setbacks.length !== o.pts.length) throw new Error('setbacks needs one value per edge (' + o.pts.length + ')'); o.sb = a.setbacks.map(Number); }
     if (a.tx != null) o.tx = a.tx;
     cleanZone(o); cleanTx(o); (f.zones = f.zones || []).push(o);
-    return 'Added ' + (o.zt === 'parcel' ? 'site parcel' : 'outdoor zone ' + o.zt) + ' ' + o.id + ' (' + fmtArea(Math.abs(polyArea(o.pts))) + ').';
+    return 'Added ' + (o.zt === 'parcel' ? 'site parcel' : o.zt === 'cut' ? 'excavation (' + o.dep + ' cm deep)' : 'outdoor zone ' + o.zt) + ' ' + o.id + ' (' + fmtArea(Math.abs(polyArea(o.pts))) + ').';
   });
 
 tool('add_roof_framing',
@@ -5189,6 +5195,7 @@ tool('update_object',
       throw new Error('props.wall "' + found.o.wall + '" does not exist on this floor');
     if (found.kind === 'wall') { if (wLen(found.o) <= 0) throw new Error('Wall length must be > 0'); if (found.o.bulge === null) delete found.o.bulge; cleanBulge(found.o); if (!WALL_TYPES.includes(found.o.wt)) found.o.wt = 'solid'; cleanMullions(found.o, props); if (found.o.top === null) delete found.o.top; if (found.o.top != null) { const tp = cleanWallTop(found.o.top); if (!tp) throw new Error('top must be [[t, h], …] or [[t, hP, hM], …]: t from 0 to 1 increasing, h 10–2000 cm (height above the wall base)'); found.o.top = tp; found.o.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } if (found.o.elev != null) { const e = +found.o.elev || 0; if (e < -WALL_ELEV_MAX || e > WALL_ELEV_MAX) throw new Error('elev must be between -' + WALL_ELEV_MAX + ' and ' + WALL_ELEV_MAX + ' cm'); if (e) found.o.elev = e; else delete found.o.elev; } }
     if (found.kind === 'wall') cleanWallFaces(found.o);
+    if (found.kind === 'zone') cleanZone(found.o);
     if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'zone') cleanTx(found.o); // tx: { a, x, y } texture direction / start point (null = default)
     if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'void') parsePts(found.o.pts, 3, 'pts');
     if (found.kind === 'draft') { parsePts(found.o.pts, found.o.shape === 'arc' ? 3 : 2, 'pts'); if (!DRAFT_SHAPES.includes(found.o.shape)) found.o.shape = 'pline'; }

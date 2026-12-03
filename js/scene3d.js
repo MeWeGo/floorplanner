@@ -420,7 +420,7 @@ function build3D(keepCam = false) {
     // dış mekân eşyası araziye oturur (#149, P.ground.snap): zemin katta, yapı izinin / odaların dışındaki eşya toprak kotunda
     const tSnap = groundP(P).snap && fidx === groundFloorIdx() ? slabPolys(f) : null;
     const terrainDrop = o => !tSnap || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || o.mount === 'ceil' || tSnap.some(q => pointInPoly(o, q)) || f.rooms.some(r => pointInPoly(o, r.pts)) ? null : terrainZ(o.x, o.y) + zoneLiftAt(o) - floorElev(fidx);
-    const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
+    const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.zt !== 'cut' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
     const furnOff = o => {
       let top = null;
       for (let i = 0; i < slabs.length; i++) if (pointInPoly(o, slabs[i].pts)) { const z = (+slabs[i].off || 0) + surfZAt(slabs[i], o.x, o.y); if (top === null || z > top) top = z; }
@@ -726,6 +726,10 @@ function build3D(keepCam = false) {
     if (ground.visible) {
       const em = new THREE.MeshLambertMaterial({ color: lt ? 0x8d7259 : 0x4d3e31, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }); extraMats.push(em);
       const es = earthSides3D(gCuts, tObj3 ? (x, y) => gd3 + terrainZ(x, y) - 1 : gy, em); if (es) S.add(es);
+      for (const z of groundCutZones()) { // kazı bölgesinin tabanı: döşeme değil toprak (#243)
+        const geo = new THREE.ExtrudeGeometry(new THREE.Shape(z.pts.map(p => new THREE.Vector2(p.x, p.y))), { depth: 20, bevelEnabled: false }); geo.rotateX(Math.PI / 2);
+        const m = new THREE.Mesh(geo, em); m.position.y = gy - zoneCutDep(z); m.receiveShadow = true; m.userData.zoneId = z.id; S.add(m);
+      }
     }
   }
   T3.ground = ground;                                 // the render swaps its material for a studio backdrop

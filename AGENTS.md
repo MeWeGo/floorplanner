@@ -94,7 +94,7 @@ Floor = {
                 parts?:[{ name?, type:"box|cyl|sphere|extrude", x, y, z, w, d, h, rot?, rx?, ry?, color?, mat?:"gloss|metal|glass", axis?:"x|y", pts? }], pbase?:{w,d,h}, partsV?:1, rx?, ry? (item tilt, see §8) } ],   // multi-part furniture (see §8)
   "rooms":  [ { id, name, color, wb?:"<sig>" (follows its walls, #201; legacy 1), floor:"none|wood|tile|carpet|marble|concrete|stone|grass|water|gravel|deck|asphalt|glass|tex:<id>", glass?:"clear|frosted", slabT?:20, pts:[{x,y},…], vars?:[{ label, poses:{id:pose}, base?, draft? }], vIdx?:0 } ],
   "slabs":  [ { id, name, floor:"concrete|…", glass?:"clear|frosted", color:null|"#hex", t:20, off:0, pts:[{x,y},…] } ],   // free slabs: balconies / terraces (issue #22)
-  "zones":  [ { id, zt:"parcel|road|path|drive|lawn|patio|gravel|water", name?, pts:[{x,y},…], floor?, color?, curb?, setback?, sb?:[cm per edge] } ],   // site parcel + outdoor zones (#150): not rooms
+  "zones":  [ { id, zt:"parcel|road|path|drive|lawn|patio|gravel|water|cut", dep?:cm (cut = ground excavation, #243), name?, pts:[{x,y},…], floor?, color?, curb?, setback?, sb?:[cm per edge] } ],   // site parcel + outdoor zones (#150): not rooms
   "voids":  [ { id, name, type:"stair|shaft|atrium", pts:[{x,y},…] } ],                     // holes in this floor's slab (issue #23)
   "sections": [ { id, name:"A", a:{x,y}, b:{x,y}, dir:1|-1 } ],
   "axes":     [ { id, name:"1"|"A", a:{x,y}, b:{x,y}, bub?:"a"|"b"|"none" } ],                // structural axes (aks), 2D only                            // section lines (issue #30); view direction = normal of a→b × dir

@@ -2827,6 +2827,46 @@ check('ground datum (#148): plinth skirt, merged basement excavation with earth 
   return 'one L cut to -310, skirt + earth sides, outside -101 / inside 0, section hatch';
 });
 
+check('ground cutouts (#243): cut zone digs the ground in 3D, sections and walking; clip to the parcel; undo', async page => {
+  await page.evaluate(`(() => {
+    show3D(false); closeModal();
+    loadProject(newProject()); addRectWalls(0, 0, 600, 500); commit();
+    F().zones.push(mkZone([{ x: 900, y: 0 }, { x: 1300, y: 0 }, { x: 1300, y: 400 }, { x: 900, y: 400 }], 'cut')); commit(); refresh();
+    document.getElementById('b3d').click();
+  })()`);
+  await sleep(1200);
+  if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
+  const r = await page.evaluate(`(() => {
+    const out = {}, hasPlate = () => { let n = 0; T3.scene.traverse(o => { if (o.isMesh && o.userData.zoneId && !o.userData.terrain) n++; }); return n; };
+    out.cuts = groundCuts(true).map(c => ({ n: c.pts.length, bot: c.bot }));
+    out.plate = hasPlate();
+    enterWalk({ i: 0, x: 1100, y: 200 }); out.walkIn = T3.walk.gz; exitWalk(false);
+    enterWalk({ i: 0, x: 1600, y: 200 }); out.walkOut = T3.walk.gz; exitWalk(false);
+    show3D(false);
+    F().sections = [{ id: 'sC', name: 'A', a: { x: -100, y: 200 }, b: { x: 1500, y: 200 }, dir: 1 }];
+    const sv = archSvg(sectionSpec(F().sections[0]), 'A'); out.hatch = !!sv && sv.svg.includes('url(#earthH)');
+    out.svg = exportSvg().svg.includes('zcut');
+    F().zones.push(mkZone([{ x: -200, y: -200 }, { x: 800, y: -200 }, { x: 800, y: 700 }, { x: -200, y: 700 }], 'parcel'));
+    P.ground = { clip: true }; cleanGround(P); commit(); refresh();
+    show3D(false); document.getElementById('b3d').click();
+    return out;
+  })()`);
+  await sleep(900);
+  const r2 = await page.evaluate(`(() => {
+    const out = { clip: !!groundClipPolys() };
+    out.vis = T3.ground.visible; out.verts = T3.ground.geometry.attributes.position.count;
+    let w = 0; T3.ground.geometry.computeBoundingBox(); const b = T3.ground.geometry.boundingBox; out.w = Math.round(b.max.x - b.min.x);
+    undo(); out.undone = !groundP(P).clip; show3D(false);
+    return out;
+  })()`);
+  if (r.cuts.length !== 1 || r.cuts[0].bot !== -141) throw new Error('a 100 cm cut zone should open the ground down to -141: ' + JSON.stringify(r));
+  if (r.plate < 1) throw new Error('no earth plate under the cut zone: ' + JSON.stringify(r));
+  if (r.walkIn !== -121 || r.walkOut !== -21) throw new Error('walking in the pit should stand 100 cm lower: ' + JSON.stringify(r));
+  if (!r.hatch || !r.svg) throw new Error('section earth hatch / 2D symbol missing: ' + JSON.stringify(r));
+  if (!r2.clip || r2.w > 1100 || r2.w < 900 || !r2.undone) throw new Error('clip to the parcel did not shrink the ground to the parcel / undo: ' + JSON.stringify(r2));
+  return 'cut to -141, plate, walk -121 / -21, section hatch, clipped ground ' + r2.w + ' cm wide, undo';
+});
+
 check('terrain (#149): hillside preset, contours in the export, point add / drag / delete with the mouse, 3D terrain, tree on the terrain, walk on the hill, IFC terrain', async page => {
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
