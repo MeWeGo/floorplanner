@@ -2827,6 +2827,46 @@ check('ground datum (#148): plinth skirt, merged basement excavation with earth 
   return 'one L cut to -310, skirt + earth sides, outside -101 / inside 0, section hatch';
 });
 
+check('ground cutouts (#243): cut zone digs the ground in 3D, sections and walking; clip to the parcel; undo', async page => {
+  await page.evaluate(`(() => {
+    show3D(false); closeModal();
+    loadProject(newProject()); addRectWalls(0, 0, 600, 500); commit();
+    F().zones.push(mkZone([{ x: 900, y: 0 }, { x: 1300, y: 0 }, { x: 1300, y: 400 }, { x: 900, y: 400 }], 'cut')); commit(); refresh();
+    document.getElementById('b3d').click();
+  })()`);
+  await sleep(1200);
+  if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
+  const r = await page.evaluate(`(() => {
+    const out = {}, hasPlate = () => { let n = 0; T3.scene.traverse(o => { if (o.isMesh && o.userData.zoneId && !o.userData.terrain) n++; }); return n; };
+    out.cuts = groundCuts(true).map(c => ({ n: c.pts.length, bot: c.bot }));
+    out.plate = hasPlate();
+    enterWalk({ i: 0, x: 1100, y: 200 }); out.walkIn = T3.walk.gz; exitWalk(false);
+    enterWalk({ i: 0, x: 1600, y: 200 }); out.walkOut = T3.walk.gz; exitWalk(false);
+    show3D(false);
+    F().sections = [{ id: 'sC', name: 'A', a: { x: -100, y: 200 }, b: { x: 1500, y: 200 }, dir: 1 }];
+    const sv = archSvg(sectionSpec(F().sections[0]), 'A'); out.hatch = !!sv && sv.svg.includes('url(#earthH)');
+    out.svg = exportSvg().svg.includes('zcut');
+    F().zones.push(mkZone([{ x: -200, y: -200 }, { x: 800, y: -200 }, { x: 800, y: 700 }, { x: -200, y: 700 }], 'parcel'));
+    P.ground = { clip: true }; cleanGround(P); commit(); refresh();
+    show3D(false); document.getElementById('b3d').click();
+    return out;
+  })()`);
+  await sleep(900);
+  const r2 = await page.evaluate(`(() => {
+    const out = { clip: !!groundClipPolys() };
+    out.vis = T3.ground.visible; out.verts = T3.ground.geometry.attributes.position.count;
+    let w = 0; T3.ground.geometry.computeBoundingBox(); const b = T3.ground.geometry.boundingBox; out.w = Math.round(b.max.x - b.min.x);
+    undo(); out.undone = !groundP(P).clip; show3D(false);
+    return out;
+  })()`);
+  if (r.cuts.length !== 1 || r.cuts[0].bot !== -141) throw new Error('a 100 cm cut zone should open the ground down to -141: ' + JSON.stringify(r));
+  if (r.plate < 1) throw new Error('no earth plate under the cut zone: ' + JSON.stringify(r));
+  if (r.walkIn !== -121 || r.walkOut !== -21) throw new Error('walking in the pit should stand 100 cm lower: ' + JSON.stringify(r));
+  if (!r.hatch || !r.svg) throw new Error('section earth hatch / 2D symbol missing: ' + JSON.stringify(r));
+  if (!r2.clip || r2.w > 1100 || r2.w < 900 || !r2.undone) throw new Error('clip to the parcel did not shrink the ground to the parcel / undo: ' + JSON.stringify(r2));
+  return 'cut to -141, plate, walk -121 / -21, section hatch, clipped ground ' + r2.w + ' cm wide, undo';
+});
+
 check('terrain (#149): hillside preset, contours in the export, point add / drag / delete with the mouse, 3D terrain, tree on the terrain, walk on the hill, IFC terrain', async page => {
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
@@ -3665,6 +3705,32 @@ check('stairs line up between walls, open a stairwell above that follows them, r
   if (!a.follows) throw new Error('stairwell did not follow the resized stair');
   if (!a.up || !a.undo) throw new Error('continue to the floor above failed or did not undo: ' + JSON.stringify(a));
   return 'fit 180 cm between the walls, stairwell follows, length ' + a.d0 + ' → ' + a.d1 + ' cm with the 3D arrow, continued upward';
+});
+
+check('3D: selected free slab shows vertical handles; dragging them changes off / t with one undo step (#235)', async page => {
+  await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); const s = mkSlab([{x:700,y:0},{x:1000,y:0},{x:1000,y:300},{x:700,y:300}]); F().slabs.push(s); commit(); sel = [s.id]; refresh(); document.getElementById('b3d').click(); })()`);
+  await sleep(1200);
+  if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL unavailable'; }
+  const r = await page.evaluate(`(() => {
+    refreshSel3D();
+    const s = F().slabs[0], n = T3.arr && T3.arr.meshes.map(m => m.userData.arrow).sort().join();
+    if (n !== 'bot,mv,top') return { err: 'handles missing: ' + n };
+    const cv = T3.r.domElement, rect = cv.getBoundingClientRect(), h0 = hist.length;
+    const scr = p => { T3.cam.updateMatrixWorld(); const v = p.clone().project(T3.cam); return { x: rect.left + (v.x + 1) / 2 * rect.width, y: rect.top + (1 - v.y) / 2 * rect.height }; };
+    const ev = (t, p, el) => el.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, shiftKey: true, bubbles: true, pointerId: 1, isPrimary: true }));
+    const m = T3.arr.meshes.find(x => x.userData.arrow === 'top'), p0 = m.position.clone();
+    T3.scene.updateMatrixWorld(true);
+    const a = scr(p0), b = scr(new THREE.Vector3(p0.x, p0.y + 40, p0.z));
+    ev('pointerdown', a, cv); ev('pointermove', b, window); ev('pointerup', b, window);
+    const out = { off: s.off, t: s.t, bottom: s.off - s.t, commits: hist.length - h0 };
+    undo(); out.undone = F().slabs[0].off === 0 && F().slabs[0].t === 20;
+    show3D(false);
+    return out;
+  })()`);
+  if (r.err) throw new Error(r.err);
+  if (!(r.off > 20 && Math.abs(r.bottom + 20) < 0.6 && r.t > 30)) throw new Error('top handle did not stretch the slab upward with the bottom fixed: ' + JSON.stringify(r));
+  if (r.commits !== 1 || !r.undone) throw new Error('drag was not exactly one undo step: ' + JSON.stringify(r));
+  return 'top handle stretched the slab to off ' + r.off + ' / t ' + r.t + ', one undo step';
 });
 
 check('3D wheel zoom keeps moving toward the cursor instead of stalling at the orbit target', async page => {

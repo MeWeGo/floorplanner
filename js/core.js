@@ -270,7 +270,7 @@ function roofFraming(roof, opt) {
 }
 /* STRUCT-PARAM:END */
 /* GROUND-PARAM:BEGIN — proje zemini (#147): saf JS, mcp/server.js ile birebir aynı (tests/ground-surface.test.js karşılaştırır).
-   P.ground = { kind?, color?, scale?, plinth?, tp?, ci?, snap? } isteğe bağlı; yok = 'auto' (CAD'de tema rengi, gerçekçi görünümde çim: eski görünüm).
+   P.ground = { kind?, color?, scale?, plinth?, tp?, ci?, snap?, clip? } isteğe bağlı; yok = 'auto' (CAD'de tema rengi, gerçekçi görünümde çim: eski görünüm).
    kind: hazır yüzeyler, 'studio' (nötr açık zemin), 'none' (zemin gizli) ya da proje dokusu 'tex:<id>'. color = ton (#rrggbb),
    scale = dokunun bir tekrarı (cm). groundP() tek okuyucu, cleanGround() normalizeProject'te geçersizleri ve varsayılanları siler. */
 const GROUND_KINDS = ['auto', 'grass', 'soil', 'sand', 'gravel', 'asphalt', 'concrete', 'stone', 'snow', 'water', 'studio', 'none'];
@@ -288,7 +288,7 @@ function groundP(P) {
   const tp = Array.isArray(g.tp) ? g.tp.filter(q => q && Number.isFinite(+q.x) && Number.isFinite(+q.y) && Number.isFinite(+q.z)).slice(0, GROUND_TP_MAX)
     .map(q => ({ x: Math.round(+q.x * 10) / 10, y: Math.round(+q.y * 10) / 10, z: Math.round(Math.max(-GROUND_TZ_MAX, Math.min(GROUND_TZ_MAX, +q.z)) * 10) / 10 })) : [];
   const ci = GROUND_CI.includes(+g.ci) ? +g.ci : GROUND_CI_DEF, snap = g.snap === true;
-  return { kind, color, scale, plinth, tp, ci, snap };
+  return { kind, color, scale, plinth, tp, ci, snap, clip: g.clip === true };
 }
 function cleanGround(P) {
   if (!P || P.ground == null) return;
@@ -300,6 +300,7 @@ function cleanGround(P) {
   if (g.tp.length) o.tp = g.tp; // arazi kot noktaları: plan cm, z = ±0.00'a göre cm
   if (g.ci !== GROUND_CI_DEF) o.ci = g.ci;
   if (g.snap) o.snap = true; // dış mekân eşyası araziye oturur
+  if (g.clip) o.clip = true; // zemin yalnızca arsa sınırının içinde (#243)
   if (Object.keys(o).length) P.ground = o; else delete P.ground;
 }
 /* GROUND-PARAM:END */
@@ -351,8 +352,9 @@ function siteSun(site, date, hour) {
    taşıma, döndürme, aynalama, kopyalama, geri alma, katman hazır gelir. zt: 'parcel' (arsa: sınır + çekme mesafesi, yüzeyi yok) ya da
    bir dış zemin (yol, yaya yolu, araç yolu, çim / bahçe, avlu, çakıl, su). Oda değildir: oda sayısına ve iç alan toplamına girmez. */
 const ZONE_TYPES = { parcel: ['Arsa sınırı', 'Site parcel', 'none'], road: ['Yol', 'Road', 'asphalt'], path: ['Yaya yolu / kaldırım', 'Path / sidewalk', 'stone'], drive: ['Araç yolu', 'Driveway', 'concrete'],
-  lawn: ['Çim / bahçe', 'Lawn / garden', 'grass'], patio: ['Avlu / teras', 'Courtyard / patio', 'deck'], gravel: ['Çakıl alan', 'Gravel yard', 'gravel'], water: ['Havuz / gölet', 'Pond / water', 'water'] };
-const ZONE_CURB_MAX = 50, ZONE_SB_MAX = 5000;
+  lawn: ['Çim / bahçe', 'Lawn / garden', 'grass'], patio: ['Avlu / teras', 'Courtyard / patio', 'deck'], gravel: ['Çakıl alan', 'Gravel yard', 'gravel'], water: ['Havuz / gölet', 'Pond / water', 'water'],
+  cut: ['Kazı (toprağı oy)', 'Excavation (cut the ground)', 'none'] }; // cut (#243): 3B toprakta, kesitte ve yürürken dep kadar çukur; yüzeyi / bordürü yok
+const ZONE_CURB_MAX = 50, ZONE_SB_MAX = 5000, ZONE_CUT_DEF = 100, ZONE_CUT_MAX = 1000; // kazı derinliği (cm, doğal topraktan aşağı)
 const zoneFinish = o => o.floor || (ZONE_TYPES[o.zt] || ZONE_TYPES.lawn)[2]; // kaplama: kendi seçimi, yoksa türünün varsayılanı
 function cleanZone(o) {
   if (!o || typeof o !== 'object') return;
@@ -361,7 +363,8 @@ function cleanZone(o) {
   if (typeof o.name !== 'string' || !o.name.trim()) delete o.name; else o.name = o.name.slice(0, 60);
   if (typeof o.floor !== 'string' || !o.floor || o.floor === (ZONE_TYPES[o.zt] || [])[2]) delete o.floor;
   if (typeof o.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(o.color)) delete o.color;
-  const c = +o.curb; if (Number.isFinite(c) && c > 0 && o.zt !== 'parcel') o.curb = Math.round(Math.min(ZONE_CURB_MAX, c)); else delete o.curb;
+  if (o.zt === 'cut') { const d = +o.dep; o.dep = Math.round(Math.max(10, Math.min(ZONE_CUT_MAX, Number.isFinite(d) && d > 0 ? d : ZONE_CUT_DEF))); delete o.floor; delete o.color; } else delete o.dep;
+  const c = +o.curb; if (Number.isFinite(c) && c > 0 && o.zt !== 'parcel' && o.zt !== 'cut') o.curb = Math.round(Math.min(ZONE_CURB_MAX, c)); else delete o.curb;
   const sb = +o.setback; if (o.zt === 'parcel' && Number.isFinite(sb) && sb > 0) o.setback = Math.round(Math.min(ZONE_SB_MAX, sb)); else delete o.setback;
   if (o.zt === 'parcel' && Array.isArray(o.sb) && o.sb.length === o.pts.length && o.sb.some(v => (+v || 0) !== (+o.setback || 0))) o.sb = o.sb.map(v => Math.round(Math.max(0, Math.min(ZONE_SB_MAX, +v || 0)))); else delete o.sb;
 }
@@ -2237,16 +2240,18 @@ function finishKind(kind) {
    (saat yönü, ekranda) döner ve desen (x, y) noktasından başlar. tx yoksa ya da hepsi 0 ise önceki davranış (genel eksenler, 0,0).
    2B: desene patternTransform (finishPolySvg); 3B: geometri UV'leri aynı dönüşümün tersiyle (txApplyUV). */
 const TX_MAX = 100000;
-function cleanTx(o) {
+function cleanTx(o, key = 'tx') {
   if (!o || typeof o !== 'object') return;
-  const t = o.tx;
-  if (!t || typeof t !== 'object') { delete o.tx; return; }
+  const t = o[key];
+  if (!t || typeof t !== 'object') { delete o[key]; return; }
   const a = ((+t.a || 0) % 360 + 360) % 360, x = +t.x || 0, y = +t.y || 0;
   const r = (v, m) => Math.round(Math.max(-TX_MAX, Math.min(TX_MAX, v)) * m) / m;
   const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
-  if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
+  if (!n.a && !n.x && !n.y) delete o[key]; else o[key] = n;
 }
-const txOf = o => { const t = o && o.tx; return t && (t.a || t.x || t.y) ? t : null; };
+const txOf = (o, key = 'tx') => { const t = o && o[key]; return t && (t.a || t.x || t.y) ? t : null; };
+// duvar yüzü (#249): w.tx1 / w.tx2 = { a, x, y } — x duvarın a ucundan boyunca (cm), y duvar tabanından yukarı (cm); yüz kaplaması yoksa yok sayılır
+const wallTx = (w, i) => txOf(w, 'tx' + i);
 // seçilen kenar p → q: desen kenara paralel, başlangıç p noktasında
 const txFromEdge = (p, q) => ({ a: ((Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI) % 360 + 360) % 360, x: p.x, y: p.y });
 // plan noktası → desen koordinatı (3B UV): R(-a) · (p - başlangıç)

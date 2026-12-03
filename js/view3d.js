@@ -23,6 +23,7 @@ function groundCuts(world, extra) {
   P.floors.forEach((f0, i) => {
     if (!world && !v3dShown(f0)) return;
     const f = visFloor(f0, world), e = world ? floorElev(i) : v3dElev(i);
+    for (const z of f.zones || []) if (z.zt === 'cut' && z.pts && z.pts.length > 2) cand.push({ pts: z.pts, bot: datum - groundP(P).plinth - 1 - zoneCutDep(z) - 20, zone: z.id }); // kazı bölgesi (#243): doğal topraktan dep kadar aşağı
     if (e < datum - 0.5) for (const pts of slabPolys(f)) cand.push({ pts, bot: e - 20 });
     else {
       for (const v of f.voids || []) { // çukur (dep) ya da toprağı delen açık boşluk (gc, #243)
@@ -60,12 +61,26 @@ function polyUnion(polys) {
   const loops = traceMaskLoops(mask, cw, ch, x0 - M * res, y0 - M * res, res).map(l => simplifyLoop(l, res * 1.5)).filter(l => l.length >= 3 && Math.abs(polyArea(l)) > 100);
   return loops.filter(l => !loops.some(o => o !== l && Math.abs(polyArea(o)) > Math.abs(polyArea(l)) && pointInPoly(l[0], o))).map(l => l.map(q => ({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 })));
 }
+// kazı tabanı (plakanın üstü): bölgenin kesilmiş çokgeni ya da kazı bölgesinin kendisi için 3B kotu
+function zoneCutDep(z) { const d = +z.dep; return Number.isFinite(d) && d > 0 ? Math.min(ZONE_CUT_MAX, d) : ZONE_CUT_DEF; }
+// zemini arsa sınırına kırp (#243, P.ground.clip): varsa arsa çokgenleri, yoksa null (zemin her yöne uzanır)
+function groundClipPolys() {
+  if (!groundP(P).clip) return null;
+  const out = []; for (const f of P.floors) for (const z of f.zones || []) if (z.zt === 'parcel' && z.pts && z.pts.length > 2 && !z.hidden) out.push(z.pts);
+  return out.length ? out : null;
+}
+function mergeShapeGeos3D(gs) { // THREE r128'de BufferGeometryUtils yok: ShapeGeometry'leri (konum + uv + indeks) tek geometride birleştirir
+  const pos = [], uv = [], idx = []; let off = 0;
+  for (const g of gs) { const p = g.attributes.position, u = g.attributes.uv; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); uv.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0); } for (const k of g.index.array) idx.push(k + off); off += p.count; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); return geo;
+}
+function groundCutZones() { return P.floors.filter(v3dShown).flatMap(g => (visFloor(g).zones || []).filter(z => z.zt === 'cut' && z.pts && z.pts.length > 2)); } // 3B'de görünen katların kazı bölgeleri (#243)
 function groundHoles3D() { return groundCuts(false).map(c => c.pts); }
 // dış zeminler (#150): her katın zeminleri toprakta (arazi varsa onun üstünde, köşeler + iç ızgara noktaları araziden), 2 cm + bordür;
 // arsa sınırı toprağa ince bir çizgi. Yüzeyler userData.zoneId taşır (seçilir); toprakla aynı düzlemde titremesinler diye 2 cm yukarıda.
 function zoneTopRel(o, x, y, X) { const t = X.tObj ? terrainZ(x, y) - (-groundP(P).plinth) : 0; return t + 2 + (+o.curb || 0); } // doğal topraktan yükseklik
 function zones3D(S, X) {
-  const all = []; P.floors.forEach(f0 => { if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.pts && z.pts.length > 2) all.push(z); });
+  const all = []; P.floors.forEach(f0 => { if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.pts && z.pts.length > 2 && z.zt !== 'cut') all.push(z); }); // kazı bölgesi yüzey değil, zemin deliği (groundCuts)
   if (!all.length || !layersVis.site) return;
   const base = X.gy;
   for (const o of all) {
@@ -132,7 +147,7 @@ function terrainZ(x, y) {
 // kalan üçgen atlanır. Konum yatay zeminin yerel çerçevesinde (y = doğal topraktan yükseklik), UV düzlemle aynı → doku dikişsiz.
 let _terrTin = { key: null, tin: null };
 function terrainMesh3D(o, cuts) {
-  const key = JSON.stringify([o.pts, o.hp, cuts.map(c => c.pts)]);
+  const clip = groundClipPolys(), key = JSON.stringify([o.pts, o.hp, cuts.map(c => c.pts)]);
   if (_terrTin.key !== key) {
     const extra = [];
     for (const c of cuts) for (let i = 0; i < c.pts.length; i++) {
@@ -145,7 +160,7 @@ function terrainMesh3D(o, cuts) {
   for (const v of V) { pos.push(v.x, v.z, v.y); uv.push((v.x + R) / (2 * R), (R - v.y) / (2 * R)); }
   for (const t of T) {
     const a = V[t[0]], b = V[t[1]], c = V[t[2]], m = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
-    if (cuts.some(k => pointInPoly(m, k.pts))) continue;
+    if (cuts.some(k => pointInPoly(m, k.pts)) || (clip && !clip.some(q => pointInPoly(m, q)))) continue; // arsa sınırı dışı (#243)
     const up = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0; // normal +y
     idx.push(t[0], up ? t[1] : t[2], up ? t[2] : t[1]);
   }
@@ -171,10 +186,15 @@ function earthSides3D(cuts, top, material) { // top(x, y) = toprağın 3B kotu (
 }
 function groundMesh3D(material, cuts) {
   cuts = cuts || groundCuts(false);
-  const tObj = terrainObj(), R = 20000, tb = tObj && tObj.box;
+  const tObj = terrainObj(), R = 20000, tb = tObj && tObj.box, clip = groundClipPolys();
   const holes = tb ? [[{ x: tb.x0, y: tb.y0 }, { x: tb.x1, y: tb.y0 }, { x: tb.x1, y: tb.y1 }, { x: tb.x0, y: tb.y1 }]] : cuts.map(c => c.pts); // arazi (#149): kapsamı düzlemden çıkar
   let geo;
-  if (!holes.length) { geo = new THREE.PlaneGeometry(2 * R, 2 * R); geo.rotateX(-Math.PI / 2); } // eskisiyle aynı
+  if (clip) { // arsa sınırına kırpılmış zemin (#243): arsa çokgenleri (içlerine tümüyle düşen kazılar delik); arazi varsa zemin düzlemi yok, arazi ağı arsayla kırpılır
+    const parts = [];
+    if (!tb) for (const q of clip) { const shp = new THREE.Shape(q.map(p => new THREE.Vector2(p.x, -p.y))); for (const c of cuts) if (c.pts.every(p => pointInPoly(p, q))) shp.holes.push(new THREE.Path(c.pts.map(p => new THREE.Vector2(p.x, -p.y)))); parts.push(new THREE.ShapeGeometry(shp)); }
+    if (parts.length) { geo = parts.length === 1 ? parts[0] : mergeShapeGeos3D(parts); geo.rotateX(-Math.PI / 2); const pos = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + R) / (2 * R), (R - pos.getZ(i)) / (2 * R)); }
+    else { geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(9).fill(0), 3)); } // yalnız arazi: boş kap
+  } else if (!holes.length) { geo = new THREE.PlaneGeometry(2 * R, 2 * R); geo.rotateX(-Math.PI / 2); } // eskisiyle aynı
   else {
     const shp = new THREE.Shape([[-R, -R], [R, -R], [R, R], [-R, R]].map(([x, y]) => new THREE.Vector2(x, y)));
     for (const h of holes) shp.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(p.x, -p.y))));
@@ -362,6 +382,16 @@ function init3D() {
     if (fp3DOn()) { e.stopImmediatePropagation(); e.preventDefault(); fp3DDown(e); return; } // sol çubuk aracı: tık / sürükle araca gider, yörünge başlamaz
     if (place3DOn()) return; // 3B yerleştirme: sürükle = yörünge, tık (pointerup) = yerleştir
     const rc = ray3(e);
+    if (T3.arr && tool === 'select' && T3.arr.meshes[0] && T3.arr.meshes[0].userData.slabArrow) { // döşeme okları (#235): üst / alt yüzü ya da tüm döşemeyi dikey sürükle
+      const ah = rc.intersectObjects(T3.arr.meshes, false)[0], fd = ah && findAnyFloor(ah.object.userData.slabArrow);
+      if (fd && fd.kind === 'slab') {
+        e.stopImmediatePropagation(); e.preventDefault();
+        const n = new THREE.Vector3(); T3.cam.getWorldDirection(n); n.y = 0; if (n.lengthSq() < 1e-4) n.set(0, 0, 1); n.normalize(); // kameraya bakan düşey düzlem
+        const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, ah.point);
+        d3 = { slab: true, mode: ah.object.userData.arrow, id: fd.o.id, pl, y0: ah.point.y, sx: e.clientX, sy: e.clientY, moved: false, locked: 0, o0: { off: +fd.o.off || 0, t: +fd.o.t || 20, hadT: fd.o.t != null }, bt: 0 };
+        return;
+      }
+    }
     if (T3.arr && tool === 'select') { // boyut oku: o kenarı sürükle, karşı kenar yerinde kalır
       const ah = rc.intersectObjects(T3.arr.meshes, false)[0], fd = ah && findAnyFloor(ah.object.userData.furnArrow);
       const p0 = new THREE.Vector3(), elev = ah ? ah.object.position.y : 0; // sürükleme düzlemi okun yüksekliğinde
@@ -433,6 +463,20 @@ function init3D() {
     if (!d3.moved && Math.hypot(e.clientX - d3.sx, e.clientY - d3.sy) < 4) return;
     if (d3.locked) { if (!d3.moved) lockToast(+d3.locked); d3.moved = true; return; } // kilitli: seçili kalır, taşınmaz
     d3.moved = true;
+    if (d3.slab) { // döşeme dikey sürükleme (#235): yerinde önizleme, sahne en çok ~150 ms'de bir yeniden kurulur (üstündeki eşya izlesin)
+      const fo = findAnyFloor(d3.id)?.o, p = new THREE.Vector3(); if (!fo || !ray3(e).ray.intersectPlane(d3.pl, p)) return;
+      const r2 = slabVDrag(d3.o0, d3.mode, p.y - d3.y0, ui.snap && !e.shiftKey ? 5 : 0);
+      fo.off = r2.off; fo.t = r2.t;
+      const m = T3.scene.children.find(c => c.isMesh && c.userData && c.userData.slabId === fo.id);
+      if (m && m.geometry && m.geometry.type === 'ExtrudeGeometry' && slabP(fo).st === 'solid') {
+        if (d3.base == null) d3.base = m.position.y - d3.o0.off; m.position.y = d3.base + r2.off; m.scale.y = r2.t / (d3.built || clamp(d3.o0.t, 5, 100)); m.updateMatrixWorld(true);
+        if (T3.arr) { const top = m.position.y, th = r2.t; for (const a of T3.arr.meshes) { const k = a.userData.arrow; a.position.y = k === 'top' ? top + (a.geometry.parameters.height || 20) * 0.67 : k === 'bot' ? top - th - (a.geometry.parameters.height || 20) * 0.67 : top - th / 2; } }
+        for (const h of h3) h.update(); markScene3D(); markShadows();
+      }
+      showSlabTip(e, fo);
+      if (!d3.bt) d3.bt = setTimeout(() => { if (d3) { d3.bt = 0; d3.built = clamp(+fo.t || 20, 5, 100); } if (T3 && ui.view3d) build3D(true); }, 150);
+      return;
+    }
     if (d3.op) {
       const fo = findAnyFloor(d3.id), w = fo && fo.floor.walls.find(x => x.id === d3.wallId); if (!w || d3.t0 == null) return;
       const p = opDragHit(ray3(e).ray, w, d3.elev); if (!p) return;
@@ -482,6 +526,12 @@ function init3D() {
   window.addEventListener('pointerup', e => {
     if (T3 && T3.walk) T3.walk.drag = null;
     if (!d3 || e.button !== 0) return;
+    if (d3.slab) { // döşeme dikey sürükleme bitti (#235): tek commit, panel ve 2B / kesit eşitlenir
+      const { id, moved, bt, o0 } = d3; d3 = null; clearTimeout(bt); showSlabTip(null);
+      const fd = findAnyFloor(id);
+      if (moved && fd) { if (fd.o.t === o0.t && !o0.hadT) delete fd.o.t; commit(); refresh(); build3D(true); }
+      return;
+    }
     if (d3.op) {
       const { id, moved, alt } = d3; d3 = null;
       const fd = findAnyFloor(id); if (!fd) return;
@@ -552,7 +602,10 @@ function init3D() {
     if (T3 && T3.walk) T3.walk.drag = null;
     if (!d3) return;
     if (d3.moved) {
-      if (d3.op) {
+      if (d3.slab) {
+        const fo = findAnyFloor(d3.id); clearTimeout(d3.bt); showSlabTip(null);
+        if (fo) { fo.o.off = d3.o0.off; if (d3.o0.hadT) fo.o.t = d3.o0.t; else delete fo.o.t; build3D(true); }
+      } else if (d3.op) {
         const fo = findAnyFloor(d3.id);
         if (fo && d3.d0 != null) { fo.o.d = d3.d0; schedBuild3D(); }
       } else if (d3.orig) {
@@ -859,7 +912,7 @@ function walkSurfAt(o, x, y) {
 function walkLevels(i) {
   const f = P.floors[i]; if (!f) return [];
   const gi = groundFloorIdx(), pl = groundP(P).plinth;
-  const lv = (f0, base, j) => { const f = visFloor(f0, false, true), L = { f, base, sp: () => walkSlabPolys(f0, f) }; if (j === gi) { L.gnd = base - floorElev(j) - pl - 1; if (terrainObj()) L.tz = p => terrainZ(p.x, p.y) + pl; L.zs = layersVis.site ? P.floors.filter(v3dShown).flatMap(g => visFloor(g).zones || []) : []; } return L; }; // zemin katın dışı toprak (#148), arazi kotu (#149)
+  const lv = (f0, base, j) => { const f = visFloor(f0, false, true), L = { f, base, sp: () => walkSlabPolys(f0, f) }; if (j === gi) { L.gnd = base - floorElev(j) - pl - 1; if (terrainObj()) L.tz = p => terrainZ(p.x, p.y) + pl; L.zs = layersVis.site ? P.floors.filter(v3dShown).flatMap(g => visFloor(g).zones || []) : []; L.cz = groundCutZones(); } return L; }; // zemin katın dışı toprak (#148), arazi kotu (#149)
   const out = [lv(f, 0, i)], dn = P.floors[i - 1], up = P.floors[i + 1];
   if (dn && v3dShown(dn)) out.push(lv(dn, -floorPitch(i - 1), i - 1)); // kat kotları: gerçek kot farkı
   if (up && v3dShown(up)) out.push(lv(up, floorPitch(i), i + 1));
@@ -896,8 +949,8 @@ function walkGroundAt(lv, p, z) {
     // zemin kat (#148): yapı izinin (otomatik döşeme, oda, serbest döşeme) dışı toprak; içinde kat düzlemi topraktan yükselir (subasman)
     const outdoor = L.gnd !== undefined && !vd && L.sp && !ss.length && !L.sp().some(q => pointInPoly(p, q)) && !(f.rooms || []).some(r => r.pts && r.pts.length > 2 && pointInPoly(p, r.pts));
     if (outdoor) {
-      const g0 = L.gnd + (L.tz ? L.tz(p) : 0); take(g0, null);
-      for (const z of L.zs || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(p, z.pts)) take(g0 + 2 + (+z.curb || 0), g0); // dış zemin (#150): bordür kadar yüksek
+      const cz = (L.cz || []).find(z => pointInPoly(p, z.pts)), g0 = L.gnd + (L.tz ? L.tz(p) : 0); take(cz ? L.gnd - zoneCutDep(cz) : g0, null); // kazı bölgesinde basılan yüzey çukurun tabanı (#243)
+      for (const z of L.zs || []) if (z.zt !== 'parcel' && z.zt !== 'cut' && z.pts && z.pts.length > 2 && pointInPoly(p, z.pts)) take(g0 + 2 + (+z.curb || 0), g0); // dış zemin (#150): bordür kadar yüksek
     }
     else if (!vd) { if (!sunk) take(base, L.gnd !== undefined ? L.gnd : null); } else if (+vd.dep > 0) take(base - +vd.dep, null); else if (+vd.gc > 0 && L.gnd !== undefined) take(base - +vd.gc, null); // çukur boşluğun tabanı
     for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (typeof slabP === 'function' ? slabP(s).totalT : (+s.t || 20)) : null);

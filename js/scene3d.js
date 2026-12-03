@@ -420,7 +420,7 @@ function build3D(keepCam = false) {
     // dış mekân eşyası araziye oturur (#149, P.ground.snap): zemin katta, yapı izinin / odaların dışındaki eşya toprak kotunda
     const tSnap = groundP(P).snap && fidx === groundFloorIdx() ? slabPolys(f) : null;
     const terrainDrop = o => !tSnap || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || o.mount === 'ceil' || tSnap.some(q => pointInPoly(o, q)) || f.rooms.some(r => pointInPoly(o, r.pts)) ? null : terrainZ(o.x, o.y) + zoneLiftAt(o) - floorElev(fidx);
-    const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
+    const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.zt !== 'cut' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
     const furnOff = o => {
       let top = null;
       for (let i = 0; i < slabs.length; i++) if (pointInPoly(o, slabs[i].pts)) { const z = (+slabs[i].off || 0) + surfZAt(slabs[i], o.x, o.y); if (top === null || z > top) top = z; }
@@ -506,10 +506,10 @@ function build3D(keepCam = false) {
         const fc = wallFace(w, i), fk = det ? finishKind(fc.fin) : null; if (!w['c' + i] && !fk && !(wComp && fc.col)) return null;
         const col = fc.col || (lt ? '#faf8f5' : '#e2e8f0'); let m;
         if (fk) { m = floorMat(fk, col, lt, { floorTex, texs }); extraMats.push(m); } else m = mat(col);
-        return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk) };
+        return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk), tx: fk ? wallTx(w, i) : null };
       }).filter(Boolean);
       const skin = (shp, shpM = shp) => { for (const k of skins) {
-        const geo = new THREE.ShapeGeometry(k.z < 0 ? shpM : shp); if (k.flipV) { const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setY(j, -uv.getY(j)); }
+        const geo = new THREE.ShapeGeometry(k.z < 0 ? shpM : shp); if (k.tx) wallTxUV(geo, k.tx, L / 2 + (w.po || 0)); if (k.flipV) { const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setY(j, -uv.getY(j)); }
         const m = new THREE.Mesh(geo, k.m); m.position.z = k.z; m.receiveShadow = true; g.add(m);
       } };
       const V2 = (x, y) => new THREE.Vector2(x, y);
@@ -726,6 +726,10 @@ function build3D(keepCam = false) {
     if (ground.visible) {
       const em = new THREE.MeshLambertMaterial({ color: lt ? 0x8d7259 : 0x4d3e31, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }); extraMats.push(em);
       const es = earthSides3D(gCuts, tObj3 ? (x, y) => gd3 + terrainZ(x, y) - 1 : gy, em); if (es) S.add(es);
+      for (const z of groundCutZones()) { // kazı bölgesinin tabanı: döşeme değil toprak (#243)
+        const geo = new THREE.ExtrudeGeometry(new THREE.Shape(z.pts.map(p => new THREE.Vector2(p.x, p.y))), { depth: 20, bevelEnabled: false }); geo.rotateX(Math.PI / 2);
+        const m = new THREE.Mesh(geo, em); m.position.y = gy - zoneCutDep(z); m.receiveShadow = true; m.userData.zoneId = z.id; S.add(m);
+      }
     }
   }
   T3.ground = ground;                                 // the render swaps its material for a studio backdrop
@@ -830,10 +834,46 @@ function furnArrowSpots(o, gap) {
   }
   return out;
 }
+// serbest döşemenin 3B'de dikey sürüklenmesi (#235): mode 'top' = üst yüzü, 'bot' = alt yüzü, 'mv' = tüm döşemeyi dy (cm) kaydır.
+// 'top' alt yüzü, 'bot' üst yüzü (off) sabit tutar; kalınlık 5..100, kot ±SLAB_OFF_MAX; st = adım (0 = yuvarlama yok, Shift)
+function slabVDrag(o0, mode, dy, st = 0) {
+  const off0 = +o0.off || 0, t0 = clamp(+o0.t || 20, 5, 100), bot = off0 - t0, q = v => st > 0 ? rnd(v, st) : Math.round(v * 10) / 10;
+  let off = off0, t = t0;
+  if (mode === 'mv') off = clamp(q(off0 + dy), -SLAB_OFF_MAX, SLAB_OFF_MAX);
+  else if (mode === 'top') { t = clamp(clamp(q(off0 + dy), -SLAB_OFF_MAX, SLAB_OFF_MAX) - bot, 5, 100); off = clamp(bot + t, -SLAB_OFF_MAX, SLAB_OFF_MAX); t = clamp(off - bot, 5, 100); }
+  else if (mode === 'bot') t = clamp(off0 - q(bot + dy), 5, 100);
+  return { off: Math.round(off * 10) / 10, t: Math.round(t * 10) / 10 };
+}
+// sürükleme ipucu: kot (üst yüz) ve kalınlık
+function showSlabTip(e, o) {
+  let t = document.getElementById('sizeTip');
+  if (!e) { if (t) t.style.display = 'none'; return; }
+  if (!t) { t = document.createElement('div'); t.id = 'sizeTip'; t.className = 'sizetip'; document.body.appendChild(t); }
+  t.textContent = '↕ ' + L('Kot ', 'Level ') + fmtLen(+o.off || 0) + ' · ' + L('Kalınlık ', 'Thickness ') + fmtLen(+o.t || 20);
+  t.style.left = (e.clientX + 14) + 'px'; t.style.top = (e.clientY + 14) + 'px'; t.style.display = '';
+}
+// serbest döşeme okları (#235): üst yüz oku (üst yüzü çeker), alt yüz oku, ortada elmas = tüm döşemeyi yukarı / aşağı taşır.
+// Yalnızca düz (solid, cam olmayan) döşemede kalınlık okları var; nervür / kaset / cam döşemede yalnızca taşıma elması.
+function slabArrows3D(o) {
+  if (isLocked(o) || !pickable(o.id) || !o.pts || o.pts.length < 3) return;
+  const g = T3.scene.children.find(c => c.isMesh && c.userData && c.userData.slabId === o.id); if (!g) return;
+  const sp = slabP(o), top = g.position.y, stretch = sp.st === 'solid' && finishKind(o.floor) !== 'glass', th = stretch ? clamp(+o.t || 20, 5, 100) : sp.totalT;
+  let c = polyCentroid(o.pts); if (!pointInPoly(c, o.pts)) c = o.pts[0];
+  let bb = 1e9, bx = -1e9; for (const p of o.pts) { bb = Math.min(bb, p.x); bx = Math.max(bx, p.x); }
+  const sz = clamp((bx - bb) / 10, 14, 30), col = isLight() ? 0x2563eb : 0x38bdf8;
+  const geo = new THREE.ConeGeometry(sz * 0.55, sz * 1.5, 14), geo2 = new THREE.OctahedronGeometry(sz * 0.6), mat = new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.95 });
+  const meshes = [], add = (key, gm, y, flip) => {
+    const m = new THREE.Mesh(gm, mat); m.position.set(c.x, y, c.y); if (flip) m.rotation.x = Math.PI;
+    m.renderOrder = 999; m.userData = { arrow: key, slabArrow: o.id }; T3.scene.add(m); meshes.push(m);
+  };
+  if (stretch) { add('top', geo, top + sz * 1.0, false); add('bot', geo, top - th - sz * 1.0, true); }
+  add('mv', geo2, top - th / 2, false);
+  T3.arr = { meshes, geo, geo2, mat }; markScene3D(); req3D();
+}
 function arrows3D() {
-  if (T3.arr) { for (const m of T3.arr.meshes) T3.scene.remove(m); T3.arr.geo.dispose(); T3.arr.mat.dispose(); T3.arr = null; }
+  if (T3.arr) { for (const m of T3.arr.meshes) T3.scene.remove(m); T3.arr.geo.dispose(); if (T3.arr.geo2) T3.arr.geo2.dispose(); T3.arr.mat.dispose(); T3.arr = null; }
   if (!ui.view3d || T3.walk || sel.length !== 1 || tool !== 'select') return;
-  const fd = findAnyFloor(sel[0]); if (!fd || fd.kind !== 'furn') return;
+  const fd = findAnyFloor(sel[0]); if (fd && fd.kind === 'slab') { slabArrows3D(fd.o); return; } if (!fd || fd.kind !== 'furn') return;
   const o = fd.o; if (isLocked(o) || furnTilted(o) || !pickable(o.id)) return;
   const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id); if (!g) return;
   const sz = clamp(Math.min(o.w, o.d) / 5, 14, 30), ay = (g.userData.elev || 0) + clamp((+o.h || 0) / 2, 5, 150); // seçim kutusunun yan yüzlerinde (orta yükseklik)

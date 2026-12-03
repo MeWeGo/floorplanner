@@ -404,6 +404,7 @@ function groundPanelHtml() {
     if (g.color || g.scale) h += `<div class="row"><button class="btn sm" data-act="groundreset">${L('↺ Varsayılan ton / ölçek', '↺ Default tint / scale')}</button></div>`;
   }
   h += fld(L('Subasman: toprak ±0.00’ın altında (cm)', 'Plinth: ground below ±0.00 (cm)'), 'ground', 'plinth', g.plinth, { min: 0, max: GROUND_PLINTH_MAX });
+  h += `<label class="f" title="${L('Arsa sınırı çizildiyse zemin yalnızca onun içinde kalır; arsa yoksa etkisi yok', 'Needs a site parcel: the ground then stops at its boundary; no effect without a parcel')}"><span>${L('Zemini arsa sınırıyla sınırla', 'Limit the ground to the site parcel')}</span><input type="checkbox" data-k="ground" data-p="clip" ${g.clip ? 'checked' : ''}></label>`;
   h += `<div class="row" style="align-items:center"><span class="muted">⛰ ${terrainSummary()}</span><button class="btn sm" data-act="terrainedit">✏ ${L('Araziyi düzenle', 'Edit terrain')}</button></div>`;
   h += `<p class="muted" style="margin:0 0 6px">${L('Binanın çevresindeki 3B zemin: CAD görünümü, canlı gerçekçi görünüm (gündüz / akşam / gece) ve render stüdyosu bu yüzeyi kullanır; uzak kenar ufukta sise karışır.', 'The 3D ground around the building: the CAD view, the live realistic view (day / evening / night) and the render studio use this surface; its far edge fades into the horizon.')}</p>`;
   return h;
@@ -468,6 +469,12 @@ function zoneSvg(o, live, ctx) {
       out += `<text x="${c.x}" y="${c.y}" text-anchor="middle" font-size="${fsz}" font-weight="600" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.16}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${esc(o.name || L('Arsa', 'Parcel'))} · ${fmtArea(area)}</text>`;
     }
     return out + '</g>';
+  }
+  if (o.zt === 'cut') { // kazı (#243): çapraz taramalı kesikli çizgili alan + ad ve derinlik
+    const hid = 'zcut' + o.id, lab = `${esc(o.name || L('Kazı', 'Excavation'))} −${fmtLen(zoneCutDep(o))}`;
+    return `<g${op}><defs><pattern id="${hid}" width="${14 / z}" height="${14 / z}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${14 / z}" stroke="${C.sub}" stroke-width="${1 / z}"/></pattern></defs><polygon points="${pts}" fill="${C.outline ? 'transparent' : `url(#${hid})`}" ${hit}/>`
+      + `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${1.6 / z}" stroke-dasharray="${10 / z} ${5 / z}" pointer-events="none"/>`
+      + (!ctx && area > 1e4 ? `<text x="${c.x}" y="${c.y}" text-anchor="middle" dominant-baseline="central" font-size="${fsz * 0.8}" font-style="italic" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.13}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${lab}</text>` : '') + '</g>';
   }
   const fk = finishKind(zoneFinish(o)), col = o.color || C.sub;
   let out = `<g${op}><polygon points="${pts}" fill="${col}" fill-opacity="${C.outline ? 0 : (o.color ? 0.3 : 0.1)}" ${hit}/>`;
@@ -1479,10 +1486,15 @@ function wallCuts(w, f = F()) {
 const wallPt = (w, s) => { const L = wLen(w) || 1; return { x: w.a.x + (w.b.x - w.a.x) * s / L, y: w.a.y + (w.b.y - w.a.y) * s / L }; };
 // Duvarı a ucundan s cm'de ikiye böler; s'nin ötesindeki açıklıklar yeni parçaya geçer
 // #202: eğri duvarı kirişin t oranında (yay açısında) iki yaya böl; her yarı kendi sehimini alır, açıklıklar yay boyunca taşınır
+// bölünen duvarın yüz doku başlangıcı (#249): yeni parça s cm ileriden başlar, desen kesintisiz sürer
+function splitWallTx(w, nw, s) {
+  for (const i of [1, 2]) { const t = w['tx' + i]; if (!t) continue; nw['tx' + i] = { a: t.a, x: t.x - s, y: t.y }; cleanTx(nw, 'tx' + i); }
+}
 function splitArcAt(w, s, f) {
   const A = wallArc(w), t = clamp(s / (wLen(w) || 1), 0, 1), m = arcAt(A, A.len * t), dm = A.len * t, sg = Math.sign(A.s);
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
   for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  splitWallTx(w, nw, dm);
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
   if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = { x: m.x, y: m.y }; delete w.top; f.walls.push(nw); setBulge(w, sag(A.sweep * t)); setBulge(nw, sag(A.sweep * (1 - t)));
@@ -1493,6 +1505,7 @@ function splitWallAt(w, s, f = F()) {
   if (isCurved(w)) return splitArcAt(w, s, f);
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
   for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  splitWallTx(w, nw, s);
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
   if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = m; f.walls.push(nw); setWallTop(w, tA); setWallTop(nw, tB);

@@ -29,9 +29,9 @@ test('(1) GROUND-PARAM block is byte-identical in app.js and mcp/server.js', () 
 test('(2) groundP defaults, validation, clamping and rounding in sandbox', () => {
   const { GROUND_SCALE_MIN, GROUND_SCALE_MAX, groundP } = loadGroundParam();
 
-  assert.deepStrictEqual(groundP(null), { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false });
-  assert.deepStrictEqual(groundP({}), { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false });
-  assert.deepStrictEqual(groundP({ ground: null }), { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false });
+  assert.deepStrictEqual(groundP(null), { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false, clip: false });
+  assert.deepStrictEqual(groundP({}), { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false, clip: false });
+  assert.deepStrictEqual(groundP({ ground: null }), { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false, clip: false });
 
   for (const bad of ['lava', 123, '', 'tex:', 'tex:bad id!']) {
     assert.strictEqual(groundP({ ground: { kind: bad } }).kind, 'auto', `invalid kind ${bad} -> auto`);
@@ -129,7 +129,7 @@ test('(5) MCP stdio: set_ground, get_project, summarize, error handling, reset',
   const badRes = await c.tool('set_ground', { kind: 'lava' });
   assert.ok(badRes.err, 'unknown ground kind should return an error');
 
-  const resetRes = await c.tool('set_ground', { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false });
+  const resetRes = await c.tool('set_ground', { kind: 'auto', color: null, scale: null, plinth: 20, tp: [], ci: 50, snap: false, clip: false });
   assert.ok(!resetRes.err, resetRes.text);
 
   const projAfter = JSON.parse((await c.tool('get_project', {})).text);
@@ -550,4 +550,126 @@ test('(16) MCP stdio: set_terrain roundtrip, add, validation errors, clear', asy
   assert.ok(!clr.err, clr.text);
   const p3 = JSON.parse((await c.tool('get_project', {})).text);
   assert.ok(!p3.ground || !('tp' in p3.ground), 'clear: true removes tp from ground');
+});
+
+test('(14) ground cutouts (#243): cut zone -> groundCuts polygon + depth, merge with a basement, clip option, old projects unchanged', () => {
+  const ptLine = src.match(/function pointInPoly\([^\n]+/)[0];
+  const mk = (floors, elevs, ground) => new Function('floors', 'elevs', 'ground', `
+    const P = { floors, ground };
+    const floorElev = i => elevs[i];
+    const visFloor = f => f;
+    const v3dShown = () => true;
+    const v3dElev = floorElev;
+    const slabPolys = f => f.rect ? [f.rect] : [];
+    const groundDatum3D = () => 0;
+    const polyUnion = polys => polys.slice(0, 1);
+    ${markerBlock(src, 'GROUND-PARAM')}
+    ${markerBlock(src, 'ZONE-PARAM')}
+    ${ptLine}
+    ${fnSrcOf(src, 'zoneCutDep')}
+    ${fnSrcOf(src, 'segX')}
+    ${fnSrcOf(src, 'groundCuts')}
+    ${fnSrcOf(src, 'groundClipPolys')}
+    return { groundCuts, groundClipPolys, cleanZone };
+  `)(floors, elevs, ground);
+  const rect = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+
+  // cut zone: depth below the natural soil (-plinth - 1), bottom = soil - dep - 20
+  const z = { id: 'z1', zt: 'cut', dep: 150, pts: rect(0, 0, 200, 200) };
+  let api = mk([{ zones: [z] }], [0]);
+  let c = api.groundCuts(false);
+  assert.strictEqual(c.length, 1);
+  assert.deepStrictEqual(c[0].pts, z.pts);
+  assert.strictEqual(c[0].bot, -21 - 150 - 20, 'default plinth 20: soil -21, minus depth, minus plate');
+  assert.strictEqual(api.groundCuts(true)[0].bot, c[0].bot, 'sections use the same depth');
+  // plinth follows
+  api = mk([{ zones: [z] }], [0], { plinth: 50 });
+  assert.strictEqual(api.groundCuts(false)[0].bot, -51 - 150 - 20);
+  // other zone types and a cut with < 3 points open nothing
+  assert.deepStrictEqual(mk([{ zones: [{ zt: 'lawn', pts: rect(0, 0, 100, 100) }, { zt: 'cut', dep: 50, pts: rect(0, 0, 1, 1).slice(0, 2) }] }], [0]).groundCuts(false), []);
+  // no zones at all: unchanged
+  assert.deepStrictEqual(mk([{}], [0]).groundCuts(false), []);
+  // missing dep falls back to the default
+  assert.strictEqual(mk([{ zones: [{ zt: 'cut', pts: rect(0, 0, 100, 100) }] }], [0]).groundCuts(false)[0].bot, -21 - 100 - 20);
+  // touching a basement: one deeper hole
+  const both = mk([{ rect: rect(150, 0, 400, 200) }, { zones: [z] }], [-290, 0]).groundCuts(false);
+  assert.strictEqual(both.length, 1);
+  assert.strictEqual(both[0].bot, -310);
+
+  // cleanZone: cut keeps dep (10..max), drops finish / colour / curb; other types drop dep
+  const { cleanZone } = api;
+  const o = { zt: 'cut', dep: 99999, floor: 'wood', color: '#ff0000', curb: 20, pts: rect(0, 0, 10, 10) }; cleanZone(o);
+  assert.strictEqual(o.dep, 1000); assert.ok(!('floor' in o) && !('color' in o) && !('curb' in o));
+  const o2 = { zt: 'cut', dep: 'x', pts: rect(0, 0, 10, 10) }; cleanZone(o2); assert.strictEqual(o2.dep, 100);
+  const o3 = { zt: 'cut', dep: 3, pts: rect(0, 0, 10, 10) }; cleanZone(o3); assert.strictEqual(o3.dep, 10);
+  const o4 = { zt: 'lawn', dep: 80, pts: rect(0, 0, 10, 10) }; cleanZone(o4); assert.ok(!('dep' in o4));
+
+  // clip to the parcel: off by default; needs the option AND a parcel; hidden parcels do not count
+  const parcel = { zt: 'parcel', pts: rect(-100, -100, 900, 900) };
+  assert.strictEqual(mk([{ zones: [parcel] }], [0]).groundClipPolys(), null, 'default off');
+  assert.strictEqual(mk([{}], [0], { clip: true }).groundClipPolys(), null, 'on without a parcel: no clip');
+  assert.deepStrictEqual(mk([{ zones: [parcel] }], [0], { clip: true }).groundClipPolys(), [parcel.pts]);
+  assert.strictEqual(mk([{ zones: [{ ...parcel, hidden: true }] }], [0], { clip: true }).groundClipPolys(), null);
+  assert.strictEqual(mk([{ zones: [{ zt: 'lawn', pts: parcel.pts }] }], [0], { clip: true }).groundClipPolys(), null);
+
+  // groundP / cleanGround keep clip only when true
+  const { groundP, cleanGround } = loadGroundParam();
+  assert.strictEqual(groundP({ ground: { clip: 'yes' } }).clip, false);
+  const P1 = { ground: { clip: true, kind: 'auto' } }; cleanGround(P1); assert.deepStrictEqual(P1.ground, { clip: true });
+  const P2 = { ground: { clip: false } }; cleanGround(P2); assert.ok(!('ground' in P2), 'old / default projects keep no ground field');
+});
+
+test('(15) ground cutouts (#243): walking, 3D plate / clip wiring, 2D symbol, panel and MCP', async t => {
+  // walking: the surface inside a cut zone is the pit floor, the lawn lift is skipped
+  const walkLine = src.match(/const WALK\s*=[^;\n]+;/)[0], ptLine = src.match(/function pointInPoly\([^\n]+/)[0];
+  const api = new Function(`
+    const surfZAt = () => 0, surfSloped = () => false;
+    const furnElev = o => +o.elev || 0, walkSurfAt = () => null;
+    ${markerBlock(src, 'ZONE-PARAM')}
+    ${walkLine}
+    ${ptLine}
+    ${fnSrcOf(src, 'zoneCutDep')}
+    ${fnSrcOf(src, 'walkGround')}
+    ${fnSrcOf(src, 'walkGroundAt')}
+    return { walkGroundAt };
+  `)();
+  const rect = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const cz = { zt: 'cut', dep: 80, pts: rect(0, 0, 100, 100) }, lawn = { zt: 'lawn', pts: rect(200, 0, 300, 100), curb: 5 };
+  const lv = [{ f: { furn: [], voids: [], rooms: [], slabs: [] }, base: 0, sp: () => [rect(1000, 1000, 1100, 1100)], gnd: -21, zs: [cz, lawn], cz: [cz] }];
+  assert.strictEqual(api.walkGroundAt(lv, { x: 400, y: 50 }, -21).g, -21, 'plain soil');
+  assert.strictEqual(api.walkGroundAt(lv, { x: 50, y: 50 }, -101).g, -101, 'inside the pit: soil - dep');
+  assert.strictEqual(api.walkGroundAt(lv, { x: 250, y: 50 }, -21).g, -21 + 2 + 5, 'lawn still lifts');
+
+  // wiring
+  for (const [name, text] of [['app', src], ['mcp', mcpSrc]]) assert.ok(/cut: \['Kazı/.test(text), name + ': ZONE_TYPES has cut');
+  assert.ok(/z\.zt !== 'cut'/.test(fnSrcOf(src, 'zones3D')), 'cut zones get no surface in zones3D');
+  const b3 = fnSrcOf(src, 'build3D');
+  assert.ok(/groundCutZones\(\)/.test(b3) && /zoneCutDep\(z\)/.test(b3), 'earth plate under each cut zone');
+  assert.ok(/groundClipPolys\(\)/.test(fnSrcOf(src, 'groundMesh3D')) && /groundClipPolys\(\)/.test(fnSrcOf(src, 'terrainMesh3D')), 'clip applies to the plane and the terrain');
+  assert.ok(/zt === 'cut'/.test(fnSrcOf(src, 'zoneSvg')) && /pal\(\)/.test(fnSrcOf(src, 'zoneSvg')), '2D symbol');
+  assert.ok(/data-p="clip"/.test(src), 'ground panel checkbox');
+  assert.ok(src.includes("z.zt !== 'cut'); // kazı bölgesi IFC"), 'cut zones are not exported to IFC');
+
+  // MCP
+  const c = mcpClient();
+  t.after(() => c.stop());
+  await c.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ground-cut-test', version: '1' } });
+  assert.ok(!(await c.tool('new_project', { name: 'Cut' })).err);
+  const pts = [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }];
+  const r = await c.tool('add_zone', { type: 'cut', pts, depth: 175, name: 'Pit' });
+  assert.ok(!r.err && /excavation/.test(r.text), r.text);
+  const d = await c.tool('add_zone', { type: 'cut', pts });
+  assert.ok(!d.err);
+  const g = await c.tool('set_ground', { clip: true });
+  assert.ok(!g.err && /parcel/.test(g.text), g.text);
+  const p = JSON.parse((await c.tool('get_project', {})).text);
+  assert.deepStrictEqual(p.floors[0].zones.map(z => [z.zt, z.dep]), [['cut', 175], ['cut', 100]]);
+  assert.strictEqual(p.ground.clip, true);
+  const u = await c.tool('update_object', { id: p.floors[0].zones[0].id, props: { dep: 5000 } });
+  assert.ok(!u.err, u.text);
+  assert.strictEqual(JSON.parse((await c.tool('get_project', {})).text).floors[0].zones[0].dep, 1000, 'dep clamped');
+  const off = await c.tool('set_ground', { clip: false });
+  assert.ok(!off.err);
+  assert.ok(!JSON.parse((await c.tool('get_project', {})).text).ground, 'clip off leaves no ground field');
+  assert.ok(/175|cm deep/.test((await c.tool('summarize', {})).text));
 });
