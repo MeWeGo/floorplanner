@@ -150,7 +150,7 @@ function revitExport(proj = P) {
       }
     });
     { // arsa / dış zeminler (#150): plan çokgeni (fit) + üst kot (toprak / arazi + 2 cm + bordür)
-      const pl0 = groundP(P).plinth, zs = proj.floors.flatMap(f => visFloor(f).zones || []).filter(z => z.pts && z.pts.length > 2);
+      const pl0 = groundP(P).plinth, zs = proj.floors.flatMap(f => visFloor(f).zones || []).filter(z => z.pts && z.pts.length > 2 && z.zt !== 'cut'); // kazı bölgesi IFC'ye gitmez (#243)
       if (zs.length) out.site = zs.map(z => { const c = polyCentroid(z.pts), top = (terrainObj() ? terrainZ(c.x, c.y) : -pl0) + (z.zt === 'parcel' ? 0 : 2 + (+z.curb || 0)); return { id: z.id, zt: z.zt, name: z.name || '', loop: z.pts.map(pt), top: rvFt(top), t: rvFt(2 + (+z.curb || 0)), finish: zoneFinish(z), color: z.color || '' }; });
     }
     const to = terrainObj(); // arazi (#149): üçgenler, gerçek kotlar

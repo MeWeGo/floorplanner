@@ -251,6 +251,8 @@ function renderProps() {
     if (o.zt === 'parcel') {
       h += fld(L('Çekme mesafesi (cm)', 'Setback (cm)'), 'zone', 'setback', +o.setback || 0, { min: 0, max: ZONE_SB_MAX, step: 50 });
       if (n === 1 && o.pts.length <= 24) { h += `<h4>${L('Kenarlar', 'Edges')}</h4>`; o.pts.forEach((a, i) => { const b = o.pts[(i + 1) % o.pts.length]; h += `<div class="row" style="align-items:center;gap:6px"><span class="muted" style="min-width:5.5em">${i + 1}. ${fmtLen(Math.hypot(b.x - a.x, b.y - a.y))}</span><input type="number" min="0" step="50" data-k="zsb" data-p="sb" data-i="${i}" value="${Array.isArray(o.sb) ? o.sb[i] || 0 : +o.setback || 0}" style="width:6em" title="${L('Bu kenarın çekme mesafesi (cm)', 'Setback of this edge (cm)')}"><span class="muted">cm</span></div>`; }); }
+    } else if (o.zt === 'cut') {
+      h += fld(L('Kazı derinliği (cm)', 'Excavation depth (cm)'), 'zone', 'dep', zoneCutDep(o), { min: 10, max: ZONE_CUT_MAX, step: 10 });
     } else {
       h += fld(L('Kaplama', 'Finish'), 'zone', 'floor', zoneFinish(o), { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + (n === 1 ? texDirHtml('zone', o, zoneFinish(o)) : '')
         + fld(L('Renk tonu', 'Tint'), 'zone', 'color', o.color || (isLight() ? '#c9c3b8' : '#4b5563'), { type: 'color' })
@@ -258,7 +260,7 @@ function renderProps() {
       if (o.color) h += `<div class="row"><button class="btn sm" data-act="zonecolreset">${L('↺ Varsayılan renk', '↺ Default colour')}</button></div>`;
     }
     if (n === 1) { let per = 0; for (let i = 0; i < o.pts.length; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length]; per += Math.hypot(b.x - a.x, b.y - a.y); } h += `<div class="stat"><span>${L('Alan', 'Area')}</span><b>${fmtArea(Math.abs(polyArea(o.pts)))}</b></div><div class="stat"><span>${L('Çevre', 'Perimeter')}</span><b>${fmtLen(per)}</b></div>`; }
-    h += `<p class="muted" style="margin:6px 0">${o.zt === 'parcel' ? L('Arsa sınırı yalnızca çizimdir: 3B\'de yere ince bir çizgi olarak düşer, oda alanlarına girmez.', 'The parcel is a drawing only: in 3D it is a thin line on the ground; it is not counted in room areas.') : L('3B\'de zemine (ya da araziye) oturan bir yüzey olur, üstünde yürünür; oda sayısına ve iç alan toplamına girmez.', 'In 3D this becomes a surface on the ground (or draped on the terrain) you can walk on; it is not counted as a room or in indoor area totals.')}</p>`;
+    h += `<p class="muted" style="margin:6px 0">${o.zt === 'cut' ? L('Zemini doğal topraktan bu derinlikte oyar: 3B\'de, kesitte ve yürürken çukur olur; tabanı topraktır. Zemin kat izinin dışında çizin.', 'Cuts the ground this deep below the natural soil: a pit in 3D, in sections and when walking; its floor is earth. Draw it outside the ground-floor footprint.') : o.zt === 'parcel' ? L('Arsa sınırı yalnızca çizimdir: 3B\'de yere ince bir çizgi olarak düşer, oda alanlarına girmez.', 'The parcel is a drawing only: in 3D it is a thin line on the ground; it is not counted in room areas.') : L('3B\'de zemine (ya da araziye) oturan bir yüzey olur, üstünde yürünür; oda sayısına ve iç alan toplamına girmez.', 'In 3D this becomes a surface on the ground (or draped on the terrain) you can walk on; it is not counted as a room or in indoor area totals.')}</p>`;
     h += acts();
   } else if (k === 'slab' || k === 'void') {
     // serbest döşeme (#22) / döşeme boşluğu (#23): ad, tür/malzeme, konum-boyut, alan
@@ -753,7 +755,7 @@ function applyProp(t, final) {
   }
   if (k === 'ground') { // 3B zemin (#147)
     const g = P.ground = Object.assign({}, P.ground);
-    if (p === 'kind') g.kind = v; else if (p === 'color') g.color = v; else if (p === 'scale') g.scale = +v; else if (p === 'plinth') { const o0 = groundP(P).plinth; g.plinth = +v; const o1 = groundP({ ground: g }).plinth; if (o1 !== o0 && Array.isArray(g.tp)) g.tp = g.tp.map(q => Object.assign({}, q, { z: Math.round((q.z - (o1 - o0)) * 10) / 10 })); } else if (p === 'ci') g.ci = +v; else if (p === 'snap') g.snap = !!v;
+    if (p === 'kind') g.kind = v; else if (p === 'color') g.color = v; else if (p === 'scale') g.scale = +v; else if (p === 'plinth') { const o0 = groundP(P).plinth; g.plinth = +v; const o1 = groundP({ ground: g }).plinth; if (o1 !== o0 && Array.isArray(g.tp)) g.tp = g.tp.map(q => Object.assign({}, q, { z: Math.round((q.z - (o1 - o0)) * 10) / 10 })); } else if (p === 'ci') g.ci = +v; else if (p === 'snap') g.snap = !!v; else if (p === 'clip') g.clip = !!v;
     cleanGround(P); if (ui.view3d && T3) schedBuild3D(); if (final) { commit(); renderProps(); } return;
   }
   if (k === 'zsb') { // arsanın kenar çekme mesafesi (#150)
