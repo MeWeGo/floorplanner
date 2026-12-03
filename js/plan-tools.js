@@ -315,6 +315,43 @@ function cleanLw(P) {
   const out = {}; if (P.lw && typeof P.lw === 'object') for (const [c] of LW_CATS) { const v = +P.lw[c]; if (LW_STEPS.includes(v) && v !== 1) out[c] = v; }
   if (Object.keys(out).length) P.lw = out; else delete P.lw;
 }
+/* ---------- Mimari CAD kalem hiyerarşisi (#245, ISO 128 / AIA) ----------
+   Yalnızca CAD (çizgisel) görünümde ve "Mimari CAD" çıktı stilinde: kolon > kalın / taşıyıcı duvar > bölme duvar > cam cephe /
+   alçak duvar > kapı-pencere > merdiven-rampa / döşeme-boşluk kenarı > mobilya (soluk gri) > ölçü / aks (açık gri). CAD_PENS kağıtta
+   mm (1:100 kalem takımı); cadPenAdj ölçeğe göre takımı hafifçe büyütür / küçültür (1:50 kalın, 1:200 ince) ve CAD_PEN_MIN_MM altına
+   inmez. ui.pen = { N, cmPerMm } çıktıda gerçek ölçeği verir (plotSheetSvg); yoksa ekran 1:100 kabul edilir (1 mm = 10 cm) ve çizgi
+   CAD_PEN_MIN_PX'ten ince olmaz. P.lw çarpanları kalemlerin üstüne uygulanır (CAD_PEN_LW). Renkler pal().pen'den. */
+const CAD_PENS = { col: 0.7, wallHeavy: 0.5, wall: 0.35, wallLight: 0.25, op: 0.25, stair: 0.18, slab: 0.18, furn: 0.13, anno: 0.09 };
+const CAD_PEN_LW = { col: 'wall', wallHeavy: 'wall', wall: 'wall', wallLight: 'wall', op: 'op', stair: 'furn', slab: 'room', furn: 'furn', anno: 'anno' };
+const CAD_PEN_MIN_MM = 0.07, CAD_PEN_MIN_PX = 0.5, CAD_PEN_REF = 10, CAD_WALL_HEAVY_T = 20;
+const cadPenAdj = N => clamp(Math.pow(100 / (N > 0 ? N : 100), 0.2), 0.75, 1.25);
+const cadPenMm = (role, N = 100) => Math.max(CAD_PEN_MIN_MM, (CAD_PENS[role] || CAD_PENS.furn) * cadPenAdj(N));
+// kalem kalınlığı, çizim birimi (cm) cinsinden
+function cadPen(role) {
+  const pn = ui.pen, cm = cadPenMm(role, pn ? pn.N : 100) * (pn ? pn.cmPerMm : CAD_PEN_REF) * lwK(CAD_PEN_LW[role] || 'furn');
+  return ui.exporting ? cm : Math.max(cm, CAD_PEN_MIN_PX / (view.z || 1));
+}
+const isColumnFurn = o => o.type === 'column' || o.type === 'colSq';
+const cadWallRole = w => w.wt === 'curtain' || isLowWall(w) ? 'wallLight' : (+w.t || 0) >= CAD_WALL_HEAVY_T ? 'wallHeavy' : 'wall';
+const cadFurnRole = o => isColumnFurn(o) ? 'col' : o.k === 'stairs' || o.k === 'ramp' ? 'stair' : 'furn';
+// furnBody'nin CAD dış çizgisi: dikdörtgen gövdeler 1.5, daire / çokgen / merdiven / rampa 2
+const furnPenBase = o => o.k === 'round' || o.k === 'poly' || o.k === 'stairs' || o.k === 'ramp' ? 2 : 1.5;
+/* Bir katman parçasını kaleme çevirir: base verilirse kalınlıklar cadPen(role) / base oranında ölçeklenir (iç çizgi oranları korunur),
+   verilmezse hepsi kaleme eşitlenir. Mürekkep renkleri rol tonuna (kapı açılış yayı ölçü tonuna), yazılar net etiket tonuna boyanır;
+   yazı haleleri, tıklama alanları, tutamaklar ve zemin (C.bg) oymaları dokunulmaz. Ekrana sabit çizgi (non-scaling) kaldırılır. */
+function cadInk(str, role, base) {
+  if (!str) return str;
+  const C = pal(), pn = C.pen, col = pn[role] || pn.furn, w = cadPen(role), k = base ? w / base : 0;
+  const inks = new Set([C.wall, C.stroke, C.furnStroke, C.dim, C.sub, C.text]);
+  return str.replace(/<[a-z][^<>]*>/g, tag => {
+    if (tag.startsWith('<text')) return tag.replace(/\bfill="([^"]+)"/, (m, c) => inks.has(c) || c === C.swing ? `fill="${pn.label}"` : m);
+    if (/stroke="transparent"|data-h=|paint-order="stroke"/.test(tag)) return tag;
+    return tag.replace(' vector-effect="non-scaling-stroke"', '')
+      .replace(/\bstroke="([^"]+)"/, (m, c) => c === C.swing ? `stroke="${pn.anno}"` : inks.has(c) ? `stroke="${col}"` : m)
+      .replace(/\bfill="([^"]+)"/, (m, c) => inks.has(c) ? `fill="${col}"` : m)
+      .replace(/stroke-width="([-\d.eE+]+)"/, (m, v) => `stroke-width="${Math.round((k ? +v * k : w) * 1000) / 1000}"`);
+  });
+}
 // 🌍 3B çevre zemini (#147): yüzey türü, ton, doku ölçeği
 const GROUND_NAMES = { auto: ['Otomatik (tema; gerçekçide çim)', 'Automatic (theme; grass when realistic)'], grass: ['Çim', 'Grass'], soil: ['Toprak', 'Soil / earth'], sand: ['Kum', 'Sand'], gravel: ['Çakıl', 'Gravel'],
   asphalt: ['Asfalt', 'Asphalt'], concrete: ['Beton', 'Concrete'], stone: ['Taş döşeme', 'Stone paving'], snow: ['Kar', 'Snow'], water: ['Su', 'Water'], studio: ['Nötr (stüdyo)', 'Neutral (studio)'], none: ['Gizli (zemin yok)', 'Hidden (no ground)'] };
@@ -441,6 +478,7 @@ function zoneSvg(o, live, ctx) {
 }
 function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
+  if (ui.outline) return cadLayerStrings(f, live); // CAD görünümü: mimari kalem hiyerarşisi (#245)
   return {
     // döşemeler odaların altında, boşluklar oda dolgusunun üstünde (delik oda zeminini de keser)
     rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + lwScale((f.slabs || []).map(s => slabSvg(s, live)).join('') + f.rooms.map(r => roomSvg(r, live)[0]).join('') + (f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), lwK('room')),
@@ -449,6 +487,23 @@ function layerStrings(f, live) {
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
     furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + lwScale(f.furn.map(x => furnSvg(x, live)).join('') + (f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
+    texts: f.texts.map(t => textSvg(t, live)).join(''),
+    sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
+  };
+}
+/* CAD görünümünün katmanları (#245): layerStrings ile aynı sıra ve içerik, ama her öğe kendi kalemiyle (cadInk):
+   kolonlar 'col', merdiven / rampa 'stair', diğer eşya 'furn'; kapı-pencere 'op'; döşeme / boşluk kenarı 'slab'; ölçü + aks 'anno'.
+   Duvar kenarları wallHollowSvg / wallSvg / lowWallSvg içinde cadPen'den gelir. Kesit çizgileri sembol olarak kalır (lwScale). 2D çizim
+   ve eskiz çizgileri kendi kalınlıklarını taşır. */
+function cadLayerStrings(f, live) {
+  const sb = Math.max(1.5, 1.5 / view.z), az = live ? view.z : 0.5; // slabSvg / voidSvg / axisSvg'nin kendi kalınlıkları (oran için)
+  return {
+    rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + cadInk((f.slabs || []).map(s => slabSvg(s, live)).join(''), 'slab', sb) + f.rooms.map(r => roomSvg(r, live)[0]).join('') + cadInk((f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), 'slab', sb),
+    roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
+    walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
+    ops: f.ops.map(o => cadInk(opSvg(o, live, f), 'op', 2)).join(''),
+    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))).join('') + cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb),
+    dims: cadInk(f.dims.map(d => dimSvg(d, live)).join(''), 'anno', 1.3) + lwScale((f.sections || []).map(x => sectionSvg(x, live)).join(''), lwK('anno')) + cadInk((f.axes || []).map(x => axisSvg(x, live)).join(''), 'anno', 1.3 / az),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
   };
