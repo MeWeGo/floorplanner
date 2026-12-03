@@ -200,6 +200,7 @@ test('(6) 2D slabSvg draws dashed rib projection lines using pal() for ribbed/wa
     const esc = s => String(s);
     const finishKind = k => k && k !== 'none' ? k : null;
     const finishPat = k => 'p-' + k;
+    const finishPolySvg = (pts, k) => '<polygon points="' + pts + '" fill="url(#' + finishPat(k) + ')" pointer-events="none"/>';
     ${fnSrc('polyArea')}
     ${fnSrc('polyCentroid')}
     ${fnSrc('pal')}

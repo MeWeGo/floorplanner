@@ -265,7 +265,7 @@ function renderProps() {
     h += fld(L('Ad', 'Name'), k, 'name', o.name || '', { type: 'text' });
     if (k === 'slab') {
       const sp = slabP(o), isGlass = o.floor === 'glass';
-      h += fld(L('Kaplama', 'Finish'), 'slab', 'floor', o.floor || 'none', { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + glassFld('slab', o)
+      h += fld(L('Kaplama', 'Finish'), 'slab', 'floor', o.floor || 'none', { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + glassFld('slab', o) + (n === 1 ? texDirHtml('slab', o, o.floor) : '')
         + fld(L('Renk', 'Color'), 'slab', 'color', o.color || '#cbd5e1', { type: 'color' });
       if (!isGlass) h += fld(L('Döşeme türü', 'Slab type'), 'slab', 'st', sp.st, { sel: Object.fromEntries(Object.entries(SLAB_TYPES).map(([id, [tr, en]]) => [id, L(tr, en)])) });
       if (isGlass || sp.st === 'solid') {
