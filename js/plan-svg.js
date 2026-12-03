@@ -1052,6 +1052,30 @@ function furnBody(f) {
   const md = furnPlanSvg(f); if (md) return md; // katalog eşyası: 3B modelin üstten görünüşü (stüdyoya açılınca görülenle aynı)
   const C = pal(), hw = f.w / 2, hd = f.d / 2, col = f.color, sk = C.furnStroke, fop = `fill-opacity="${C.outline ? 0 : C.furnOp}"`;
   let s = '';
+  if (typeof isColFurn === 'function' && isColFurn(f)) {
+    // kolon (#248): düz kolon tam w × d, kaidesiz; kaideli/yivli stillerde ince dış iz, pahlıda sekizgen/pahlı kesit
+    const cs = colStyleOf(f), sw = C.outline ? 1.5 : 2;
+    if (cs === 'plinth' || cs === 'base' || cs === 'fluted') {
+      const m = cs === 'fluted' ? 1.22 : 1.25, da = cs === 'fluted' ? '' : ' stroke-dasharray="4 3"';
+      s += (f.type === 'column' && cs !== 'fluted')
+        ? `<ellipse rx="${hw * m}" ry="${hd * m}" fill="none" stroke="${sk}" stroke-opacity="0.45" stroke-width="1"${da} pointer-events="none"/>`
+        : `<rect x="${-hw * m}" y="${-hd * m}" width="${f.w * m}" height="${f.d * m}" fill="none" stroke="${sk}" stroke-opacity="0.45" stroke-width="1"${da} pointer-events="none"/>`;
+    }
+    if (cs === 'chamfered') {
+      const pts = f.type === 'colSq'
+        ? (() => { const c = Math.min(f.w, f.d) * 0.16; return [[-hw + c, -hd], [hw - c, -hd], [hw, -hd + c], [hw, hd - c], [hw - c, hd], [-hw + c, hd], [-hw, hd - c], [-hw, -hd + c]]; })()
+        : Array.from({ length: 8 }, (_, i) => { const a = (i + 0.5) * Math.PI / 4; return [Math.cos(a) * hw, Math.sin(a) * hd]; });
+      s += `<polygon points="${pts.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+    } else if (f.type === 'column') {
+      s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+      if (cs === 'fluted') s += `<ellipse rx="${hw * 0.78}" ry="${hd * 0.78}" fill="none" stroke="${sk}" stroke-opacity="0.55" stroke-width="0.9" stroke-dasharray="3 2" pointer-events="none"/>`;
+    } else {
+      s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+      if (cs === 'fluted') s += `<rect x="${-hw * 0.76}" y="${-hd * 0.76}" width="${f.w * 0.76}" height="${f.d * 0.76}" fill="none" stroke="${sk}" stroke-opacity="0.55" stroke-width="0.9" pointer-events="none"/>`;
+    }
+    if (C.outline) s += furnCadSvg(f, hw, hd, sk);
+    return s;
+  }
   if (f.k === 'round') s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>` + (C.outline ? furnCadSvg(f, hw, hd, sk) : '');
   else if (f.k === 'poly') s += `<polygon points="${(f.pts || []).map(p => p.x + ',' + p.y).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>`;
   else if (f.k === 'roof') s += roofSvg(f, col, fop, sk);

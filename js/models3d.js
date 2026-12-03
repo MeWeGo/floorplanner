@@ -1131,14 +1131,64 @@ function furn3D(g, o, C) {
       break;
     }
     case 'column': case 'colSq': {
-      if (o.type === 'colSq') {
-        bb(w * 1.25, h * 0.05, d * 1.25, sh(-0.1), 0, 0, 0, 0, ed);
-        bb(w, h * 0.9, d, col, 0, h * 0.05, 0, 0, ed);
-        bb(w * 1.25, h * 0.05, d * 1.25, sh(-0.1), 0, h * 0.95, 0, 0, ed);
+      // kolon (#248): varsayılan düz (0..h, tam w × d, otomatik kaide/başlık yok); isteğe bağlı stil: plinth | base | chamfered | fluted
+      const cs = typeof colStyleOf === 'function' ? colStyleOf(o) : (o.colStyle || 'plain');
+      const sq = o.type === 'colSq';
+      if (cs === 'plinth' || cs === 'base') {
+        const ph = Math.min(h * 0.12, Math.max(8, h * 0.05)), topCap = cs === 'plinth';
+        const shH = Math.max(4, h - (topCap ? 2 * ph : ph));
+        if (sq) {
+          bb(w * 1.25, ph, d * 1.25, sh(-0.1), 0, 0, 0, 0, ed);
+          bb(w, shH, d, col, 0, ph, 0, 0, ed);
+          if (topCap) bb(w * 1.25, ph, d * 1.25, sh(-0.1), 0, h - ph, 0, 0, ed);
+        } else {
+          cy(w * 0.625, ph, sh(-0.1), 0, 0, 0, 24, d * 0.625);
+          cy(w * 0.5, shH, col, 0, ph, 0, 24, d * 0.5);
+          if (topCap) cy(w * 0.625, ph, sh(-0.1), 0, h - ph, 0, 24, d * 0.625);
+        }
+      } else if (cs === 'chamfered') {
+        if (sq) {
+          const ch = Math.min(w, d) * 0.16, cd = ch * Math.SQRT2;
+          bb(w, h, Math.max(2, d - 2 * ch), col, 0, 0, 0, 0, ed);
+          bb(Math.max(2, w - 2 * ch), Math.max(1, h - 0.1), d, col, 0, 0.05, 0, 0, ed);
+          for (const sx of [-1, 1]) for (const sz of [-1, 1])
+            bb(cd, Math.max(1, h - 0.2), cd, sh(-0.04), sx * (w / 2 - ch), 0.1, sz * (d / 2 - ch), Math.PI / 4);
+        } else {
+          const bh = Math.min(h * 0.1, Math.max(6, h * 0.04));
+          cy(w * 0.46, bh, sh(-0.08), 0, 0, 0, 8, d * 0.46);
+          cy(w / 2, Math.max(2, h - 2 * bh), col, 0, bh, 0, 8, d / 2);
+          cy(w * 0.46, bh, sh(-0.08), 0, h - bh, 0, 8, d * 0.46);
+        }
+      } else if (cs === 'fluted') {
+        const ph = Math.min(h * 0.1, Math.max(8, h * 0.045)), mh = Math.min(h * 0.06, Math.max(5, h * 0.03));
+        const sy0 = ph + mh, shH = Math.max(4, h - 2 * sy0);
+        if (sq) {
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, 0, 0, 0, ed);
+          bb(w * 1.08, mh, d * 1.08, sh(-0.06), 0, ph, 0, 0, ed);
+          bb(w * 0.9, shH, d * 0.9, sh(-0.08), 0, sy0, 0, 0, ed);
+          const rw = Math.max(2, w * 0.12), rd = Math.max(2, d * 0.12);
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) bb(rw, shH, rd, col, sx * (w / 2 - rw / 2), sy0, sz * (d / 2 - rd / 2));
+          for (const s of [-1, 1]) {
+            bb(rw * 0.7, shH, rd * 0.5, col, 0, sy0, s * (d / 2 - rd * 0.25));
+            bb(rw * 0.5, shH, rd * 0.7, col, s * (w / 2 - rw * 0.25), sy0, 0);
+          }
+          bb(w * 1.08, mh, d * 1.08, sh(-0.06), 0, h - ph - mh, 0, 0, ed);
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, h - ph, 0, 0, ed);
+        } else {
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, 0, 0, 0, ed);
+          cy(w * 0.54, mh, sh(-0.06), 0, ph, 0, 20, d * 0.54);
+          cy(w * 0.43, shH, sh(-0.08), 0, sy0, 0, 20, d * 0.43);
+          const nF = 12, rf = Math.max(1.2, Math.min(w, d) * 0.055);
+          for (let i = 0; i < nF; i++) {
+            const a = i * Math.PI * 2 / nF;
+            cy(rf, shH, col, Math.cos(a) * w * 0.44, sy0, Math.sin(a) * d * 0.44, 8);
+          }
+          cy(w * 0.54, mh, sh(-0.06), 0, h - ph - mh, 0, 20, d * 0.54);
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, h - ph, 0, 0, ed);
+        }
       } else {
-        cyl(g, w * 0.62, h * 0.05, sh(-0.1), 0, h * 0.025, 0, 24);
-        cyl(g, w * 0.45, h * 0.9, col, 0, h * 0.5, 0, 24);
-        cyl(g, w * 0.62, h * 0.05, sh(-0.1), 0, h * 0.975, 0, 24);
+        if (sq) bb(w, h, d, col, 0, 0, 0, 0, ed);
+        else cy(w / 2, h, col, 0, 0, 0, 24, d / 2);
       }
       break;
     }

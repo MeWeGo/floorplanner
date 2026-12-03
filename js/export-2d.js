@@ -339,12 +339,26 @@ function archPrims(spec) {
       const z0 = E + fe, z1 = z0 + Math.max(5, +o.h || 50);
       const th = (+o.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
       const hw = (+o.w || 40) / 2, hd = (+o.d || 40) / 2;
-      const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => pr({ x: o.x + lx * c - ly * sn, y: o.y + lx * sn + ly * c }));
+      const wPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => ({ x: o.x + lx * c - ly * sn, y: o.y + lx * sn + ly * c }));
+      const isCol = o.type === 'column' || o.type === 'colSq';
+      if (cut && isCol) {
+        const ivs = lineCutIntervals(wPts, O, u);
+        if (ivs.length) {
+          for (const [cs0, cs1] of ivs) {
+            const cc = inCrop(cs0, cs1);
+            if (cc[1] - cc[0] > 0.5) prims.push({ t: 'cut', s0: cc[0], s1: cc[1], z0, z1, depth: 0, id: o.id, kind: 'furn', subkind: 'col', floorIdx: i, color: o.color || null });
+          }
+          continue;
+        }
+      }
+      const corners = wPts.map(pr);
       const depth = corners.reduce((a, q) => a + q.d, 0) / 4;
       if (cut && depth <= 0) continue;
       const sv = corners.map(q => q.s), [s0, s1] = inCrop(Math.min(...sv), Math.max(...sv));
       if (s1 - s0 < 0.5) continue;
-      prims.push({ t: 'furn', id: o.id, kind: 'furn', floorIdx: i, s0, s1, z0, z1, depth, color: o.color || null, k: o.k || 'rect', type: o.type || '', name: o.name || '', icon: o.icon || '' });
+      const fp = { t: 'furn', id: o.id, kind: 'furn', floorIdx: i, s0, s1, z0, z1, depth, color: o.color || null, k: o.k || 'rect', type: o.type || '', name: o.name || '', icon: o.icon || '' };
+      if (isCol && o.colStyle && o.colStyle !== 'plain') fp.colStyle = o.colStyle;
+      prims.push(fp);
     }
     // kesilen odaların adları
     if (cut) for (const r of f.rooms) for (const [s0, s1] of lineCutIntervals(r.pts, O, u)) {
@@ -486,6 +500,19 @@ function archSvg(spec, title, opts) {
         const nSt = Math.max(2, Math.min(24, Math.round(ht / 18)));
         let stp = ''; for (let k = 1; k < nSt; k++) { const yy = yt + ht * k / nSt; stp += `M${x0} ${yy}H${x0 + wd}`; }
         fsvg += `<path d="${stp}" stroke="${st}" stroke-width="0.6" stroke-opacity="0.65" fill="none"/>`;
+      } else if ((p.type === 'column' || p.type === 'colSq') && p.colStyle && p.colStyle !== 'plain' && ht > 20) {
+        // kaideli / başlıklı / yivli kolonlar (#248): düz kolonda ekstra kaide çizgisi yok
+        const ph = Math.min(ht * 0.12, Math.max(8, ht * 0.05));
+        if (p.colStyle === 'plinth' || p.colStyle === 'base' || p.colStyle === 'fluted') {
+          fsvg += `<line x1="${x0}" y1="${yt + ht - ph}" x2="${x0 + wd}" y2="${yt + ht - ph}" stroke="${st}" stroke-width="0.8"/>`;
+        }
+        if (p.colStyle === 'plinth' || p.colStyle === 'fluted') {
+          fsvg += `<line x1="${x0}" y1="${yt + ph}" x2="${x0 + wd}" y2="${yt + ph}" stroke="${st}" stroke-width="0.8"/>`;
+        }
+        if (p.colStyle === 'fluted' && wd > 10) {
+          let fl = ''; for (let k = 1; k <= 3; k++) { const xx = x0 + wd * k / 4; fl += `M${xx} ${yt + ph}V${yt + ht - ph}`; }
+          fsvg += `<path d="${fl}" stroke="${st}" stroke-width="0.5" stroke-opacity="0.55" fill="none"/>`;
+        }
       }
       out += `<g${attr(p.id, 'furn')}>${p.name ? `<title>${esc(p.name)}</title>` : ''}${fsvg}</g>`;
       continue;
