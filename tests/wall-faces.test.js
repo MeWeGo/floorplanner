@@ -77,7 +77,7 @@ test('wiring: panel, whole-wall paint clears face paints, mirror / split / textu
   assert.match(src, /if \(os\.every\(x => isSolidWall\(x\.o\)\)\) h \+= wallFacesHtml\(o, n, os\);/);
   assert.match(src, /k === 'wall' && p === 'color'\) \{ o\.color = v; delete o\.c1; delete o\.c2; \}/);
   assert.match(src, /else delete o\.color; delete o\.c1; delete o\.c2; \}/, 'paint swatches cover both faces');
-  assert.match(fnSrcOf(src, 'mirrorObjs'), /if \(wallFaced\(m\)\) wallFaceSwap\(m\);/);
+  assert.match(fnSrcOf(src, 'mirrorObjs'), /wallFaceSwap\(m\);/);
   assert.match(fnSrcOf(src, 'splitWallAt'), /'color', 'c1', 'c2', 'f1', 'f2'/);
   assert.match(fnSrcOf(src, 'deleteTexture'), /for \(const fk of \['f1', 'f2'\]\) if \(w\[fk\] === k\)/);
   assert.match(fnSrcOf(src, 'addTexture'), /else if \(ui\.txWall\)[^\n]*o\['f' \+ ui\.txWall\] = 'tex:' \+ id/);

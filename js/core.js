@@ -880,6 +880,307 @@ function curtainBays(w) {
   const L = wallLen(w) || 1, m = +w.mul > 0 ? +w.mul : MUL_DEF;
   return Math.max(1, Math.round(L / m));
 }
+// cam cephe yatay kayıt (transom) sıra sayısı (#250): trN (ara yatay profil adedi) varsa o + 1,
+// yoksa tr (aralık cm) varsa round(H / tr), ikisi de yoksa 1 (ara yatay profil yok — eski projeler değişmez)
+function curtainRows(w, H = +w.h || 270) {
+  if (!w) return 1;
+  if (w.trN != null && +w.trN >= 0) return Math.max(1, Math.min(101, Math.round(+w.trN) + 1));
+  if (w.tr != null && +w.tr > 0) return Math.max(1, Math.min(101, Math.round(H / +w.tr)));
+  return 1;
+}
+function curtainTransoms(w, H = +w.h || 270) {
+  const nR = curtainRows(w, H), out = [];
+  for (let i = 1; i < nR; i++) out.push(H * i / nR);
+  return out;
+}
+// tek bir yatay kaydın [0, L] boyunca görünür aralıkları: eğimli üstün altında ve açıklıkların dışında kalır (#250)
+function curtainTransomRuns(w, L, y, ops = [], rail = 5) {
+  const H = +w.h || 270;
+  if (!(L > 0) || y <= rail + 1 || y >= H - rail - 1) return [];
+  let runs;
+  if (typeof wallTopOn === 'function' && wallTopOn(w)) {
+    const tp = wallTopPts(w, 0, L), thr = y + rail;
+    runs = [];
+    for (let i = 0; i + 1 < tp.length; i++) {
+      const [d0, h0] = tp[i], [d1, h1] = tp[i + 1];
+      if (d1 <= d0) continue;
+      let a = null, b = null;
+      if (h0 >= thr && h1 >= thr) { a = d0; b = d1; }
+      else if (h0 >= thr && h1 < thr) { a = d0; b = d0 + (d1 - d0) * (thr - h0) / (h1 - h0); }
+      else if (h0 < thr && h1 >= thr) { a = d0 + (d1 - d0) * (thr - h0) / (h1 - h0); b = d1; }
+      if (a != null && b > a + 0.01) {
+        if (runs.length && a <= runs[runs.length - 1][1] + 0.05) runs[runs.length - 1][1] = Math.max(runs[runs.length - 1][1], b);
+        else runs.push([a, b]);
+      }
+    }
+  } else runs = [[0, L]];
+  for (const o of ops || []) {
+    const sy0 = (+o.sill || 0) - 2, sy1 = (+o.sill || 0) + (+o.h || 0) + 2;
+    if (y <= sy0 || y >= sy1) continue;
+    const ox0 = (+o.d || 0) - (+o.w || 0) / 2, ox1 = (+o.d || 0) + (+o.w || 0) / 2;
+    const next = [];
+    for (const [r0, r1] of runs) {
+      if (ox1 <= r0 || ox0 >= r1) { next.push([r0, r1]); continue; }
+      if (ox0 > r0) next.push([r0, ox0]);
+      if (ox1 < r1) next.push([ox1, r1]);
+    }
+    runs = next;
+  }
+  return runs.filter(([a, b]) => b - a >= 2);
+}
+function cleanCurtain(w) {
+  if (!w) return;
+  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; return; }
+  if (w.trN != null) {
+    const n = Number.isFinite(+w.trN) ? clamp(Math.round(+w.trN), 0, 100) : -1;
+    delete w.tr;
+    if (n > 0) w.trN = n; else delete w.trN;
+  } else if (w.tr != null) {
+    const m = Number.isFinite(+w.tr) ? Math.round(+w.tr) : 0;
+    if (m > 0) w.tr = clamp(m, 20, 1000); else delete w.tr;
+  }
+}
+/* COMP-LAYERS:BEGIN — katmanlı duvar, döşeme ve çatı yapısı (#236); app.js ve mcp/server.js aynı bloğu paylaşır */
+const COMP_MAX = 12;
+const COMP_ROLES = {
+  cladding:   { tr: 'Dış kaplama',      en: 'Exterior cladding',  col: '#d6c7b2', hatch: 'solid' },
+  plaster:    { tr: 'Sıva',             en: 'Plaster / Render',   col: '#ece7df', hatch: 'dots' },
+  insul:      { tr: 'Isı yalıtımı',     en: 'Insulation',         col: '#f6d365', hatch: 'insul' },
+  brick:      { tr: 'Tuğla / duvar',    en: 'Brick / Masonry',    col: '#c26b4a', hatch: 'brick' },
+  concrete:   { tr: 'Betonarme',        en: 'Concrete',           col: '#9ca3af', hatch: 'concrete' },
+  stud:       { tr: 'U-C profil + yün', en: 'Stud + Rockwool',    col: '#cbd5e1', hatch: 'stud' },
+  drywall:    { tr: 'Alçıpan',          en: 'Drywall / Gypsum',   col: '#f1f5f9', hatch: 'dots' },
+  screed:     { tr: 'Şap',              en: 'Screed',             col: '#b8bec7', hatch: 'dots' },
+  waterproof: { tr: 'Su yalıtımı',      en: 'Waterproofing',      col: '#334155', hatch: 'solid' },
+  timber:     { tr: 'Ahşap / karkas',   en: 'Timber / Framing',   col: '#b08968', hatch: 'wood' },
+  finish:     { tr: 'Kaplama / döşeme', en: 'Surface finish',     col: '#c79b6d', hatch: 'solid' },
+  air:        { tr: 'Hava boşluğu',     en: 'Air cavity',         col: '#e0f2fe', hatch: 'none' },
+};
+const COMP_PRESETS = {
+  wall_brick_insul: {
+    kind: 'wall', tr: 'Mantolamalı tuğla (29 cm)', en: 'Insulated brick (29 cm)',
+    layers: [
+      { role: 'plaster', t: 2, col: '#ece7df' },
+      { role: 'insul', t: 6, col: '#f6d365' },
+      { role: 'brick', t: 19, col: '#c26b4a' },
+      { role: 'plaster', t: 2, col: '#f5f1e8' },
+    ],
+  },
+  wall_drywall: {
+    kind: 'wall', tr: 'Alçıpan bölme (12.5 cm)', en: 'Drywall partition (12.5 cm)',
+    layers: [
+      { role: 'drywall', t: 1.5, col: '#f1f5f9' },
+      { role: 'stud', t: 9.5, col: '#cbd5e1' },
+      { role: 'drywall', t: 1.5, col: '#f1f5f9' },
+    ],
+  },
+  wall_concrete: {
+    kind: 'wall', tr: 'Yalıtımlı beton (32 cm)', en: 'Insulated concrete (32 cm)',
+    layers: [
+      { role: 'cladding', t: 2, col: '#d6c7b2' },
+      { role: 'insul', t: 8, col: '#f6d365' },
+      { role: 'concrete', t: 20, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#f5f1e8' },
+    ],
+  },
+  slab_floor: {
+    kind: 'slab', tr: 'Standart döşeme (24 cm)', en: 'Standard floor slab (24 cm)',
+    layers: [
+      { role: 'finish', t: 2, col: '#c79b6d', fin: 'wood' },
+      { role: 'screed', t: 5, col: '#b8bec7' },
+      { role: 'concrete', t: 15, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#ece7df' },
+    ],
+  },
+  slab_terrace: {
+    kind: 'slab', tr: 'Yalıtımlı teras (32 cm)', en: 'Insulated terrace (32 cm)',
+    layers: [
+      { role: 'finish', t: 2, col: '#cbd5e1', fin: 'tile' },
+      { role: 'screed', t: 5, col: '#b8bec7' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 8, col: '#f6d365' },
+      { role: 'concrete', t: 15, col: '#9ca3af' },
+      { role: 'plaster', t: 1, col: '#ece7df' },
+    ],
+  },
+  roof_pitched: {
+    kind: 'roof', tr: 'Eğimli çatı (26 cm)', en: 'Pitched roof build-up (26 cm)',
+    layers: [
+      { role: 'finish', t: 3, col: '#b45309' },
+      { role: 'air', t: 3, col: '#e0f2fe' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 12, col: '#f6d365' },
+      { role: 'timber', t: 5, col: '#b08968' },
+      { role: 'drywall', t: 2, col: '#f1f5f9' },
+    ],
+  },
+  roof_flat: {
+    kind: 'roof', tr: 'Düz sıcak çatı (30 cm)', en: 'Flat warm roof (30 cm)',
+    layers: [
+      { role: 'finish', t: 4, col: '#a8a29e', fin: 'gravel' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 10, col: '#f6d365' },
+      { role: 'concrete', t: 13, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#ece7df' },
+    ],
+  },
+};
+const hasComp = o => !!(o && Array.isArray(o.comp) && o.comp.length > 0);
+function compTotalT(comp) {
+  if (!Array.isArray(comp) || !comp.length) return 0;
+  return Math.round(comp.reduce((s, l) => s + (+l.t || 0), 0) * 10) / 10;
+}
+function compPreset(id) {
+  const p = COMP_PRESETS[id];
+  return p ? p.layers.map(l => Object.assign({}, l)) : null;
+}
+function compLayerCol(l) {
+  return (l && /^#[0-9a-f]{6}$/i.test(l.col)) ? l.col : ((COMP_ROLES[l && l.role] || COMP_ROLES.concrete).col);
+}
+function compLayerHatch(l) {
+  return (COMP_ROLES[l && l.role] || COMP_ROLES.concrete).hatch || 'solid';
+}
+function syncCompThickness(o, kind) {
+  if (!hasComp(o)) return;
+  const tot = compTotalT(o.comp);
+  if (!(tot > 0)) return;
+  if (kind === 'wall') o.t = clamp(tot, 3, 100);
+  else if (kind === 'slab') o.t = clamp(tot, 5, 100);
+  else if (kind === 'room') o.slabT = clamp(tot, 0, 200);
+  else if (kind === 'roof' || o.k === 'roof') {
+    o.th = clamp(tot, 2, 80);
+    if (typeof isParamRoof === 'function' && isParamRoof(o) && typeof roofHeight === 'function') o.h = roofHeight(o);
+  }
+}
+function scaleCompThickness(o, newT, kind) {
+  if (!hasComp(o) || !(newT > 0)) return;
+  const oldT = compTotalT(o.comp); if (!(oldT > 0)) return;
+  const k = newT / oldT;
+  let big = 0;
+  o.comp.forEach((l, i) => {
+    l.t = Math.max(0.5, Math.round(l.t * k * 10) / 10);
+    if (l.t > o.comp[big].t) big = i;
+  });
+  const diff = Math.round((newT - compTotalT(o.comp)) * 10) / 10;
+  if (Math.abs(diff) >= 0.1 && o.comp[big].t + diff >= 0.5) o.comp[big].t = Math.round((o.comp[big].t + diff) * 10) / 10;
+  syncCompThickness(o, kind);
+}
+const COMP_FIN_RE = /^(wood|tile|carpet|marble|concrete|stone|grass|water|gravel|deck|asphalt|tex:[\w-]{1,32})$/;
+function cleanComp(o, kind) {
+  if (!o || o.comp == null) return;
+  if (kind === 'wall' && o.wt && o.wt !== 'solid') { delete o.comp; return; }
+  const src = typeof o.comp === 'string' ? compPreset(o.comp) : o.comp;
+  if (!Array.isArray(src) || !src.length) { delete o.comp; return; }
+  const out = [];
+  for (const raw of src) {
+    if (!raw || typeof raw !== 'object' || out.length >= COMP_MAX) continue;
+    const t = Math.round((+raw.t || 0) * 10) / 10;
+    if (!(t > 0)) continue;
+    const role = Object.prototype.hasOwnProperty.call(COMP_ROLES, raw.role) ? raw.role : 'concrete';
+    const l = { role, t: clamp(t, 0.5, 100) };
+    if (typeof raw.name === 'string' && raw.name.trim()) l.name = raw.name.trim().slice(0, 40);
+    if (typeof raw.col === 'string' && /^#[0-9a-f]{6}$/i.test(raw.col)) l.col = raw.col.toLowerCase();
+    if (typeof raw.fin === 'string' && COMP_FIN_RE.test(raw.fin)) l.fin = raw.fin;
+    out.push(l);
+  }
+  if (!out.length) { delete o.comp; return; }
+  o.comp = out;
+  syncCompThickness(o, kind);
+}
+/* COMP-LAYERS:END */
+/* VENT-FACADE:BEGIN — giydirme (havalandırmalı) cephe kaplaması (#239); app.js ve mcp/server.js aynı bloğu paylaşır */
+// w.vf = { 1?: cfg, 2?: cfg }: duvarın yüz 1 (+n) ve yüz 2 (−n) tarafı. cfg yalnız kullanıcının yazdığı değerleri tutar (yoksa otomatik).
+const VF_MATS = {
+  ceramic: { tr: 'Seramik / porselen', en: 'Ceramic / porcelain', col: '#c9b8a3', pt: 1.2, pw: 60, ph: 60, gap: 0.8, prof: 4 },
+  stone:   { tr: 'Doğal taş',          en: 'Natural stone',       col: '#b8b2a7', pt: 3,   pw: 60, ph: 40, gap: 0.8, prof: 5 },
+  acp:     { tr: 'Kompozit panel (ACP)', en: 'Composite panel (ACP)', col: '#8fa3b8', pt: 0.4, pw: 120, ph: 60, gap: 1.5, prof: 3 },
+  timber:  { tr: 'Ahşap / HPL çıta',   en: 'Timber / HPL slats',  col: '#a97c50', pt: 2,   pw: 14, ph: 270, gap: 1, prof: 3 },
+};
+const VF_RANGE = { pw: [5, 400], ph: [5, 600], pt: [0.2, 10], gap: [0, 5], ins: [0, 30], air: [1, 20], prof: [1, 15], sp: [20, 300], anc: [2, 60] };
+const VF_INS = 10, VF_MAX_CELLS = 3000;
+const vfMatOk = m => typeof m === 'string' && (Object.prototype.hasOwnProperty.call(VF_MATS, m) || /^tex:[\w-]{1,32}$/.test(m));
+const vfOn = w => !!(w && w.vf && typeof w.vf === 'object' && (w.vf[1] || w.vf[2]) && (!w.wt || w.wt === 'solid'));
+function vfRaw(w, side) { return vfOn(w) && w.vf[side] && typeof w.vf[side] === 'object' ? w.vf[side] : null; }
+// Çözülmüş ölçüler: yazılan değer kazanır, yoksa malzemeye göre türetilir. air = profil derinliği + 1; ankraj = yalıtım + hava boşluğu;
+// ankraj elle yazıldıysa ve hava boşluğu yazılmadıysa hava boşluğu ankrajdan türer; T profil aralığı = panel genişliği + derz.
+function vfCfg(w, side) {
+  const r = vfRaw(w, side); if (!r) return null;
+  const k = VF_MATS[r.mat] || VF_MATS.ceramic, auto = {}, c = { side, mat: vfMatOk(r.mat) ? r.mat : 'ceramic', manual: [] };
+  const pick = (key, def) => { if (r[key] != null && Number.isFinite(+r[key])) { c[key] = +r[key]; c.manual.push(key); } else { c[key] = def; auto[key] = true; } };
+  pick('pw', k.pw); pick('ph', k.ph); pick('pt', k.pt); pick('gap', k.gap); pick('ins', VF_INS); pick('prof', k.prof);
+  const airDef = r.anc != null && Number.isFinite(+r.anc) ? Math.max(VF_RANGE.air[0], +r.anc - c.ins) : Math.round((c.prof + 1) * 10) / 10;
+  pick('air', airDef);
+  pick('sp', Math.round((c.pw + c.gap) * 10) / 10);
+  pick('anc', Math.round((c.ins + c.air) * 10) / 10);
+  c.col = typeof r.col === 'string' && /^#[0-9a-f]{6}$/i.test(r.col) ? r.col.toLowerCase() : k.col; c.auto = auto;
+  c.total = Math.round((c.ins + c.air + c.pt) * 10) / 10;
+  return c;
+}
+// Kaplama + yalıtım + hava boşluğunun duvar yüzünden toplam dışa taşması (cm)
+const vfDepth = (w, side) => { const c = vfCfg(w, side); return c ? c.total : 0; };
+// Açıklık dikdörtgenlerini bir dikdörtgenden çıkarır: kalan parçalar (düz kapı / pencere / kemer = dikdörtgen)
+function vfSubtract(rect, holes) {
+  let out = [rect];
+  for (const h of holes) {
+    const next = [];
+    for (const r of out) {
+      if (h.s1 <= r.s0 || h.s0 >= r.s1 || h.z1 <= r.z0 || h.z0 >= r.z1) { next.push(r); continue; }
+      if (h.s0 > r.s0) next.push({ s0: r.s0, s1: h.s0, z0: r.z0, z1: r.z1 });
+      if (h.s1 < r.s1) next.push({ s0: h.s1, s1: r.s1, z0: r.z0, z1: r.z1 });
+      const a = Math.max(r.s0, h.s0), b = Math.min(r.s1, h.s1);
+      if (h.z0 > r.z0) next.push({ s0: a, s1: b, z0: r.z0, z1: h.z0 });
+      if (h.z1 < r.z1) next.push({ s0: a, s1: b, z0: h.z1, z1: r.z1 });
+    }
+    out = next;
+  }
+  return out.filter(r => r.s1 - r.s0 > 0.5 && r.z1 - r.z0 > 0.5);
+}
+const vfHoles = (ops, L) => (ops || []).map(o => ({ s0: Math.max(0, o.d - o.w / 2), s1: Math.min(L, o.d + o.w / 2), z0: Math.max(0, +o.sill || 0), z1: (+o.sill || 0) + (+o.h || 0) }));
+// Yalıtımın kapladığı alan (duvar yüzü − açıklıklar)
+function vfSolidRects(L, H, ops) { return vfSubtract({ s0: 0, s1: L, z0: 0, z1: H }, vfHoles(ops, L)); }
+// Panel ızgarası: duvar tabanından ve a ucundan başlar, açıklıklarda kırpılır, her panel derz kadar içeri çekilir; çok sık ızgara VF_MAX_CELLS ile sınırlı
+function vfCells(L, H, c, ops) {
+  let pw = Math.max(VF_RANGE.pw[0], c.pw), ph = Math.max(VF_RANGE.ph[0], c.ph);
+  const cols = Math.ceil(L / pw), rows = Math.ceil(H / ph);
+  if (cols * rows > VF_MAX_CELLS) { const k = Math.sqrt(cols * rows / VF_MAX_CELLS); pw *= k; ph *= k; }
+  const holes = vfHoles(ops, L), g = c.gap / 2, out = [];
+  for (let s = 0; s < L - 0.5; s += pw) for (let z = 0; z < H - 0.5; z += ph) {
+    const r = { s0: s + g, s1: Math.min(L, s + pw) - g, z0: z + g, z1: Math.min(H, z + ph) - g };
+    if (r.s1 - r.s0 < 0.5 || r.z1 - r.z0 < 0.5) continue;
+    for (const q of vfSubtract(r, holes)) out.push(q);
+  }
+  return out;
+}
+// Taşıyıcı profiller: T profiller panel modülünde (açıklık içindekiler atlanır), L profiller duvar uçlarında ve açıklık söve kenarlarında
+function vfProfiles(L, c, ops) {
+  const holes = vfHoles(ops, L), inHole = s => holes.some(h => s > h.s0 + 0.5 && s < h.s1 - 0.5);
+  const t = [], l = [0, L];
+  for (let s = c.sp; s < L - 1; s += c.sp) if (!inHole(s)) t.push(Math.round(s * 10) / 10);
+  for (const h of holes) { if (h.s0 > 1) l.push(h.s0); if (h.s1 < L - 1) l.push(h.s1); }
+  return { t, l: [...new Set(l.map(v => Math.round(v * 10) / 10))].sort((a, b) => a - b) };
+}
+// Dikey bir kaymanın yüksekliği boyunca yalıtılmış (açıklık olmayan) aralıklar
+const vfSpans = (rects, s) => rects.filter(r => s >= r.s0 - 0.01 && s <= r.s1 + 0.01).map(r => [r.z0, r.z1]);
+// Kullanıcı verisini temizler: yalnız solid duvarda; geçersiz yüz / malzeme düşer; yazılan ölçüler aralığa çekilir
+function cleanVf(w) {
+  if (!w || w.vf == null) return;
+  if (w.wt && w.wt !== 'solid') { delete w.vf; return; }
+  if (!w.vf || typeof w.vf !== 'object') { delete w.vf; return; }
+  const out = {};
+  for (const side of [1, 2]) {
+    const r = w.vf[side]; if (!r || typeof r !== 'object') continue;
+    const c = { mat: vfMatOk(r.mat) ? r.mat : 'ceramic' };
+    for (const key of Object.keys(VF_RANGE)) {
+      if (r[key] == null || r[key] === '') continue;
+      const n = +r[key]; if (!Number.isFinite(n)) continue;
+      c[key] = Math.round(Math.max(VF_RANGE[key][0], Math.min(VF_RANGE[key][1], n)) * 10) / 10;
+    }
+    if (typeof r.col === 'string' && /^#[0-9a-f]{6}$/i.test(r.col)) c.col = r.col.toLowerCase();
+    out[side] = c;
+  }
+  if (out[1] || out[2]) w.vf = out; else delete w.vf;
+}
+/* VENT-FACADE:END */
 // korkuluk / çit dikme konumları (a ucundan cm; uçlar dahil), açıklık aralıkları atlanır
 function lowWallSolid(L, ops) {
   const out = []; let p = 0;
@@ -1168,7 +1469,7 @@ function mirrorObjs(os, o, u, opsOf = w => F().ops.filter(op => op.wall === w.id
         if (Array.isArray(m.angles) && m.angles.length) m.angles = m.angles.map(a => normDeg(2 * ax - a));
         if (m.bulge) m.bulge = -m.bulge; // #202: yansıyan yay öbür yana bükülür
         for (const op of opsOf(m)) op.side = -(op.side || 1);
-        if (wallFaced(m)) wallFaceSwap(m); // yansıma yüzleri yer değiştirir: boya / kaplama aynı tarafta kalsın
+        if (wallFaced(m) || (typeof hasComp === 'function' && hasComp(m)) || (typeof vfOn === 'function' && vfOn(m))) wallFaceSwap(m); // yansıma yüzleri yer değiştirir: boya / kaplama aynı tarafta kalsın
         if (Array.isArray(m.top)) m.top = m.top.map(p => p.length >= 3 ? [p[0], p[2], p[1]] : p); // +n / -n eğimli üst yüzleri yer değiştirir (#178)
       }
     } else if (PTS_KINDS.has(kind)) { m.pts = kind === 'draft' && m.shape === 'circle' ? m.pts.map(R) : m.pts.map(R).reverse(); xfHp(m, m, R); } // daire: [merkez, çember noktası] sırası korunur
@@ -1194,7 +1495,7 @@ function scaleObjs(os, orig, tx, ty, sx, sy, scaleT = false) {
     if (AB_KINDS.has(kind)) {
       mo.a = { x: tx(g.a.x), y: ty(g.a.y) }; mo.b = { x: tx(g.b.x), y: ty(g.b.y) };
       if (kind === 'wall') {
-        if (scaleT && g.t) mo.t = clamp(Math.round(g.t * Math.sqrt(sx * sy)), 3, 200);
+        if (scaleT && g.t) { mo.t = clamp(Math.round(g.t * Math.sqrt(sx * sy)), 3, 200); if (typeof hasComp === 'function' && hasComp(mo)) scaleCompThickness(mo, mo.t, 'wall'); }
         if (g.bulge) { const gl = dist(g.a, g.b) || 1, nx = -(g.b.y - g.a.y) / gl, ny = (g.b.x - g.a.x) / gl; setBulge(mo, g.bulge * Math.hypot(sx * nx, sy * ny) * (Math.sign(sx * sy) || 1)); } // #202
         // menteşeli duvar: açı ön ayarlarını yeni yönelime göre kaydır (eski preset'e sıçramasın)
         if (Array.isArray(g.angles) && g.angles.length) {
@@ -2058,8 +2359,9 @@ function deleteTexture(id) {
   const t = texMeta(id); if (!t) return;
   const k = 'tex:' + id; let n = 0;
   for (const f of P.floors) {
-    for (const o of [...f.rooms, ...f.slabs]) if (o.floor === k) { o.floor = 'none'; n++; }
-    for (const w of f.walls) for (const fk of ['f1', 'f2']) if (w[fk] === k) { delete w[fk]; n++; }
+    for (const o of [...f.rooms, ...f.slabs]) { if (o.floor === k) { o.floor = 'none'; n++; } if (Array.isArray(o.comp)) for (const l of o.comp) if (l.fin === k) { delete l.fin; n++; } }
+    for (const w of f.walls) { for (const fk of ['f1', 'f2']) if (w[fk] === k) { delete w[fk]; n++; } if (Array.isArray(w.comp)) for (const l of w.comp) if (l.fin === k) { delete l.fin; n++; } }
+    for (const o of f.furn || []) if (Array.isArray(o.comp)) for (const l of o.comp) if (l.fin === k) { delete l.fin; n++; }
     if (f.slabFloor === k) { f.slabFloor = 'none'; n++; }
   }
   P.textures = P.textures.filter(x => x.id !== id);
@@ -2288,13 +2590,13 @@ function normalizeProject(P) {
   cleanGround(P); // 3B zemin (#147)
   cleanSite(P); // konum + plan kuzeyi (#205)
   cleanQty(P); // metraj birim fiyatları (#199)
-  P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
-    for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); cleanSlabStruct(s); cleanTx(s); }
-    for (const r of f.rooms) { cleanSurfHp(r); cleanTx(r); }
+  P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; if (typeof cleanCurtain === 'function') cleanCurtain(w); cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); if (typeof cleanComp === 'function') cleanComp(w, 'wall'); if (typeof cleanVf === 'function') cleanVf(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
+    for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); cleanSlabStruct(s); cleanTx(s); if (typeof cleanComp === 'function') cleanComp(s, 'slab'); }
+    for (const r of f.rooms) { cleanSurfHp(r); cleanTx(r); if (typeof cleanComp === 'function') cleanComp(r, 'room'); }
     for (const z of f.zones || []) { cleanZone(z); cleanTx(z); } // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
     for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } if (v.type === 'roof') delete v.gc; else if (v.gc != null) { const g = clamp(Math.round(+v.gc || 0), 0, VOID_DEP_MAX); if (g) v.gc = g; else delete v.gc; } } // çukur derinliği
-    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (typeof cleanBeam === 'function') cleanBeam(o); if (typeof cleanProf === 'function') cleanProf(o); if (typeof o.fr !== 'string') delete o.fr; if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
+    for (const o of f.furn) { cleanParts(o); cleanRoof(o); if (o.k === 'roof' && typeof cleanComp === 'function') cleanComp(o, 'roof'); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (typeof cleanBeam === 'function') cleanBeam(o); if (typeof cleanProf === 'function') cleanProf(o); if (typeof o.fr !== 'string') delete o.fr; if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
   return P;
 }
 function loadProject(obj, msg) {

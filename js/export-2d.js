@@ -258,13 +258,16 @@ function archPrims(spec) {
     f = visFloor(f, true, true);
     // döşemeler
     const pl0 = groundP(P).plinth, skirt = pl0 > 20 && i === groundFloorIdx() ? slabPolys(f).map(pts => ({ pts, z0: E - pl0, z1: E - 20, id: null, kind: 'floorslab', floorIdx: i, color: f.slabColor || null })) : []; // subasman eteği (#148)
+    const compRooms = (f.rooms || []).filter(r => r.pts && r.pts.length > 2 && typeof hasComp === 'function' && hasComp(r) && typeof roomSlabT === 'function' && roomSlabT(r) > 0)
+      .map(r => ({ pts: r.pts, z0: E - roomSlabT(r), z1: E, id: r.id, kind: 'room', floorIdx: i, color: r.color || null, comp: r.comp }));
     const plates = [
       ...skirt,
       ...slabPolys(f).map(pts => ({ pts, z0: E - 20, z1: E, id: null, kind: 'floorslab', floorIdx: i, color: f.slabColor || null })),
+        ...compRooms,
       ...(f.slabs || []).filter(s => s.pts && s.pts.length > 2).map(s => {
         const sp = typeof slabP === 'function' ? slabP(s) : null, top = E + (+s.off || 0);
         const isRib = !!(sp && sp.st !== 'solid' && s.floor !== 'glass');
-        return { pts: s.pts, z0: top - (isRib ? sp.totalT : (+s.t || 20)), z1: top, id: s.id, kind: 'slab', floorIdx: i, color: s.color || null, slabObj: isRib ? s : null, sp: isRib ? sp : null };
+        return { pts: s.pts, z0: top - (isRib ? sp.totalT : (+s.t || 20)), z1: top, id: s.id, kind: 'slab', floorIdx: i, color: s.color || null, slabObj: isRib ? s : null, sp: isRib ? sp : null, comp: !isRib && typeof hasComp === 'function' && hasComp(s) ? s.comp : null };
       })
     ];
     const voidIv = cut ? (f.voids || []).filter(v => v.type !== 'roof').flatMap(v => lineCutIntervals(v.pts, O, u)) : [];
@@ -284,10 +287,10 @@ function archPrims(spec) {
         } else {
           for (const [s0, s1] of slabIvs) {
             const c = inCrop(s0, s1);
-            if (c[1] - c[0] > 0.5) prims.push({ t: 'cut', s0: c[0], s1: c[1], z0: pl.z0, z1: pl.z1, depth: 0, slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
+            if (c[1] - c[0] > 0.5) prims.push({ t: 'cut', s0: c[0], s1: c[1], z0: pl.z0, z1: pl.z1, depth: 0, slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color, comp: pl.comp || null });
           }
         }
-      } else face(pl.pts, pl.z0, pl.z1, { slab: true, id: pl.id, kind: pl.kind, floorIdx: pl.floorIdx, color: pl.color });
+      } else face(pl.pts, pl.z0, pl.z1, { slab: true, id: pl.id, kind: pl.kind, floorIdx: i, color: pl.color });
     }
     // duvarlar (+ kapı/pencereler)
     for (const w of f.walls) {
@@ -325,15 +328,39 @@ function archPrims(spec) {
               prims.push({ t: 'face', s0: g0, s1: g1, z0: WE + 3, z1: WE + Hg, depth: dq.d - 0.5, gate: o.type, gk, gcol, edge: !!lv.edge, id: o.id, kind: 'op', wallId: w.pid || w.id, floorIdx: i });
             }
           }
-        } else face(corners, WE, WE + H, { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, top });
+        } else {
+          const transoms = curtain && typeof curtainTransoms === 'function' ? (() => {
+            const out = [], dA = t0 * L, dB = t1 * L;
+            for (const y of curtainTransoms(w, H)) {
+              for (const [r0, r1] of curtainTransomRuns(w, L, y, ops)) {
+                const a = Math.max(r0, dA), b = Math.min(r1, dB); if (b - a < 1) continue;
+                const q0 = pr(at(a / L)), q1 = pr(at(b / L)), [s0, s1] = inCrop(Math.min(q0.s, q1.s), Math.max(q0.s, q1.s));
+                if (s1 - s0 > 0.5) out.push({ s0, s1, z: WE + y });
+              }
+            }
+            return out.length ? out : null;
+          })() : null;
+          face(corners, WE, WE + H, { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, transoms, top });
+        }
       };
       if (cut && (A.d > 0) !== (B.d > 0)) {
         const t = A.d / (A.d - B.d), sc = A.s + (B.s - A.s) * t, sin = Math.abs(B.d - A.d) / L, cw = w.t / Math.max(sin, 0.2);
         const pos = t * L, op = ops.find(o => Math.abs(pos - o.d) < o.w / 2), Hc = wallTopOn(w) ? wallTopFaceAt(w, pos, 2) : H; // eğimli üst (#96): kesitteki yükseklik
         const [c0, c1] = inCrop(sc - cw / 2, sc + cw / 2);
         if (c1 - c0 > 0.2) {
+          const trZs = curtain && typeof curtainTransoms === 'function' ? curtainTransoms(w, H).map(y => WE + y) : null;
+          const nDotU = (-wy) * u.x + wx * u.y;
+          const wComp = isSolidWall(w) && typeof hasComp === 'function' && hasComp(w) ? (nDotU < 0 ? w.comp : w.comp.slice().reverse()) : null;
           const bands = op ? [[WE, WE + (+op.sill || 0)], [WE + (+op.sill || 0) + (+op.h || 0), WE + Hc]] : [[WE, WE + Hc]];
-          for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'cut', s0: c0, s1: c1, z0, z1, depth: 0, curtain, id: w.pid || w.id, kind: 'wall', floorIdx: i, color: faceCol, uProj });
+          for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'cut', s0: c0, s1: c1, z0, z1, depth: 0, curtain, trZs: trZs && trZs.length ? trZs : null, comp: wComp, id: w.pid || w.id, kind: 'wall', floorIdx: i, color: faceCol, uProj });
+          if (isSolidWall(w) && typeof vfOn === 'function' && vfOn(w)) { // giydirme cephe (#239): yalıtım + hava boşluğu + panel, duvarın kesilen yüzünün dışında
+            const kk = cw / (w.t || 1);
+            for (const side of [1, 2]) {
+              const c = vfCfg(w, side); if (!c) continue;
+              const dir = (side === 1) === (nDotU < 0) ? -1 : 1, a = dir < 0 ? sc - cw / 2 : sc + cw / 2, b = a + dir * c.ins * kk, c2 = b + dir * c.air * kk, d = c2 + dir * c.pt * kk;
+              for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'vfcut', s0: Math.min(a, d), s1: Math.max(a, d), z0, z1, depth: 0, dir, a, b, c2, d, kk, col: c.col, prof: c.prof, anc: c.anc, ins: c.ins, air: c.air, id: w.pid || w.id, kind: 'wall', floorIdx: i });
+            }
+          }
           if (op && op.type === 'window') prims.push({ t: 'glass', s0: c0, s1: c1, z0: WE + (+op.sill || 0), z1: WE + (+op.sill || 0) + (+op.h || 0), depth: 0, id: op.id, kind: 'op', wallId: w.pid || w.id, floorIdx: i });
         }
         if (A.d > 0) faceOf(0, t); else faceOf(t, 1);
@@ -344,12 +371,45 @@ function archPrims(spec) {
       const fe = typeof furnElev === 'function' ? furnElev(o) : (+o.elev || 0);
       if (o.k === 'roof') {
         const th = (o.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th), base = E + fe;
-        for (const q of roofFaces(o)) {
+        const rfs = roofFaces(o), rComp = cut && typeof hasComp === 'function' && hasComp(o) ? o.comp : null, cutSegs = [];
+        for (const q of rfs) {
           const ps = q.map(p => { const w = pr({ x: o.x + p[0] * c - p[1] * sn, y: o.y + p[0] * sn + p[1] * c }); return { s: w.s, d: w.d, z: base + p[2] }; });
+          if (rComp && q.length >= 3) {
+            // yukarı bakan çatı üst yüzlerini kesit düzlemiyle (d = 0) kes (#236)
+            let nz = 0;
+            for (let k = 0; k < q.length; k++) { const a = q[k], b = q[(k + 1) % q.length]; nz += (a[0] - b[0]) * (a[1] + b[1]); }
+            if (nz < -1e-2 || (typeof roofFaceN === 'function' && roofFaceN(q)[2] > 0.05)) {
+              const hits = [];
+              for (let k = 0; k < ps.length; k++) {
+                const a = ps[k], b = ps[(k + 1) % ps.length];
+                if (Math.abs(a.d) < 1e-6) hits.push({ s: a.s, z: a.z });
+                else if ((a.d > 0) !== (b.d > 0)) { const tt = a.d / (a.d - b.d); hits.push({ s: a.s + (b.s - a.s) * tt, z: a.z + (b.z - a.z) * tt }); }
+              }
+              if (hits.length >= 2) {
+                hits.sort((a, b) => a.s - b.s);
+                let p0 = hits[0], p1 = hits[hits.length - 1];
+                if (p1.s - p0.s > 0.5) {
+                  if (crop) {
+                    const c0 = Math.max(p0.s, crop[0]), c1 = Math.min(p1.s, crop[1]);
+                    if (c1 - c0 > 0.5) {
+                      const zAt = ss => p0.z + (p1.z - p0.z) * (ss - p0.s) / (p1.s - p0.s);
+                      cutSegs.push({ sA: c0, zA: zAt(c0), sB: c1, zB: zAt(c1) });
+                    }
+                  } else cutSegs.push({ sA: p0.s, zA: p0.z, sB: p1.s, zB: p1.z });
+                }
+              }
+            }
+          }
           const depth = ps.reduce((a, p) => a + p.d, 0) / ps.length; if (cut && depth <= 0) continue;
           const sv = ps.map(p => p.s), zv = ps.map(p => p.z), s0 = Math.min(...sv), s1 = Math.max(...sv);
           if (s1 - s0 < 0.5 || (crop && (s1 < crop[0] || s0 > crop[1]))) continue;
           prims.push({ t: 'rpoly', id: o.id, kind: 'furn', subkind: 'roof', floorIdx: i, color: o.color || null, pts: ps.map(p => ({ s: p.s, z: p.z })), s0, s1, z0: Math.min(...zv), z1: Math.max(...zv), depth });
+        }
+        if (rComp && cutSegs.length) {
+          const rTh = typeof isParamRoof === 'function' && isParamRoof(o) ? roofP(o).th : Math.max(4, compTotalT(rComp));
+          const s0 = Math.min(...cutSegs.map(g => g.sA)), s1 = Math.max(...cutSegs.map(g => g.sB));
+          const z0 = Math.min(...cutSegs.map(g => Math.min(g.zA, g.zB))) - rTh, z1 = Math.max(...cutSegs.map(g => Math.max(g.zA, g.zB)));
+          prims.push({ t: 'rcut', id: o.id, kind: 'furn', subkind: 'roof', floorIdx: i, segs: cutSegs, th: rTh, comp: rComp, s0, s1, z0, z1, depth: 0 });
         }
         continue;
       }
@@ -468,6 +528,56 @@ function fenceElevSvg(p, X, Y, st, C, mode) {
   return s;
 }
 // Çizimi kağıda veya canlı düzenleyiciye bas. opts: { mode: '2d'|'cad', live: false, showFurn: true }
+// Katmanlı kesit bantları (#236): her katman gerçek kalınlığıyla, rengi ve deseniyle (duvar: s yönünde, döşeme: z yönünde, çatı: eğimli üst çizgiden aşağı)
+function compHatchDefs(C) {
+  const k = C.sub, p = (id, w, h, body, rot) => `<pattern id="comp-${id}" width="${w}" height="${h}" patternUnits="userSpaceOnUse"${rot ? ` patternTransform="rotate(${rot})"` : ''}>${body}</pattern>`;
+  return p('insul', 14, 14, `<path d="M0 7 Q3.5 0 7 7 T14 7" fill="none" stroke="${k}" stroke-width="1"/>`)
+    + p('brick', 24, 12, `<path d="M0 0H24M0 6H24M0 12H24M12 0V6M6 6V12M18 6V12" fill="none" stroke="${k}" stroke-width="0.9"/>`)
+    + p('concrete', 16, 16, `<circle cx="4" cy="4" r="1.2" fill="${k}"/><circle cx="12" cy="10" r="0.9" fill="${k}"/><circle cx="7" cy="14" r="0.7" fill="${k}"/>`)
+    + p('dots', 10, 10, `<circle cx="5" cy="5" r="0.9" fill="${k}"/>`)
+    + p('stud', 16, 16, `<path d="M0 0L16 16M16 0L0 16" fill="none" stroke="${k}" stroke-width="0.8"/>`)
+    + p('wood', 14, 14, `<path d="M0 3H14M0 9H14" fill="none" stroke="${k}" stroke-width="0.9"/>`);
+}
+function compBandFills(l, mode, C) {
+  const h = compLayerHatch(l), col = mode === 'cad' ? C.bg : compLayerCol(l);
+  return { col, pat: h && h !== 'solid' && h !== 'none' ? 'url(#comp-' + h + ')' : null };
+}
+function compBandsSvg(p, X, Y, C, mode, st) {
+  const comp = p.comp; if (!Array.isArray(comp) || !comp.length) return '';
+  const tot = compTotalT(comp) || 1, sw = mode === 'cad' ? 1.1 : 0.8; let o = '';
+  const one = (d, l) => { const fl = compBandFills(l, mode, C); return `<path d="${d}" fill="${fl.col}" stroke="${st}" stroke-width="${sw}" stroke-linejoin="round" pointer-events="none"/>` + (fl.pat ? `<path d="${d}" fill="${fl.pat}" stroke="none" pointer-events="none"/>` : ''); };
+  if (p.t === 'rcut') {
+    let acc = 0;
+    for (const l of comp) {
+      const a0 = p.th * acc / tot; acc += (+l.t || 0); const a1 = p.th * acc / tot;
+      for (const g of p.segs) o += one(`M${X(g.sA)} ${Y(g.zA - a0)}L${X(g.sB)} ${Y(g.zB - a0)}L${X(g.sB)} ${Y(g.zB - a1)}L${X(g.sA)} ${Y(g.zA - a1)}Z`, l);
+    }
+    return o;
+  }
+  const horiz = !!p.slab; let acc = 0;
+  for (const l of comp) {
+    const f0 = acc / tot; acc += (+l.t || 0); const f1 = acc / tot;
+    if (horiz) { const za = p.z1 - (p.z1 - p.z0) * f0, zb = p.z1 - (p.z1 - p.z0) * f1; o += one(`M${X(p.s0)} ${Y(za)}H${X(p.s1)}V${Y(zb)}H${X(p.s0)}Z`, l); }
+    else { const sa = p.s0 + (p.s1 - p.s0) * f0, sb = p.s0 + (p.s1 - p.s0) * f1; o += one(`M${X(sa)} ${Y(p.z1)}H${X(sb)}V${Y(p.z0)}H${X(sa)}Z`, l); }
+  }
+  return o;
+}
+// Giydirme cephe kesiti (#239): yalıtım (taramalı), hava boşluğu (kesik çizgi), panel; profil ve ankrajlar
+function vfCutSvg(p, X, Y, C, mode, st) {
+  const sw = mode === 'cad' ? 1.1 : 0.8, rect = (a, b, fill, extra) => '<rect x="' + X(Math.min(a, b)) + '" y="' + Y(p.z1) + '" width="' + Math.abs(b - a) + '" height="' + (p.z1 - p.z0) + '" fill="' + fill + '" ' + extra + '/>';
+  const insFill = mode === 'cad' ? C.bg : (C.lt ? '#f3dc8a' : '#a68a2b'), panFill = mode === 'cad' ? C.bg : p.col;
+  let o = rect(p.a, p.b, insFill, 'stroke="' + st + '" stroke-width="' + sw + '" pointer-events="none"');
+  if (p.ins > 0) o += rect(p.a, p.b, 'url(#comp-insul)', 'stroke="none" pointer-events="none"');
+  o += rect(p.b, p.c2, 'none', 'stroke="' + C.sub + '" stroke-width="' + sw + '" stroke-dasharray="4 3" pointer-events="none"');
+  o += rect(p.c2, p.d, panFill, 'stroke="' + st + '" stroke-width="' + (sw * 1.2) + '" pointer-events="none"');
+  // taşıyıcı profil (arkada, kesik çizgi) + ankraj ayakları her 60 cm
+  const pf = Math.min(p.prof, p.air) * p.kk * p.dir;
+  o += rect(p.c2 - pf, p.c2, 'none', 'stroke="' + st + '" stroke-width="' + sw + '" stroke-dasharray="2 2" opacity="0.7" pointer-events="none"');
+  let d = '';
+  for (let z = p.z0 + 30; z < p.z1 - 10; z += 60) d += 'M' + X(p.a) + ' ' + Y(z) + 'H' + X(p.c2 - pf) + 'v-3h' + (pf ? X(p.c2) - X(p.c2 - pf) : 0);
+  if (d) o += '<path d="' + d + '" stroke="' + st + '" stroke-width="' + (sw * 1.6) + '" fill="none" pointer-events="none"/>';
+  return o;
+}
 function archSvg(spec, title, opts) {
   opts = opts || {};
   const mode = opts.mode === 'cad' ? 'cad' : '2d', live = !!opts.live, showFurn = opts.showFurn !== false;
@@ -496,7 +606,7 @@ function archSvg(spec, title, opts) {
   const X = live ? (s => s) : (s => s - s0 + LM);
   const Y = live ? (z => -z) : (z => zTop - z + M);
   const attr = (id, kind) => live && id ? ` data-arch-id="${esc(id)}" data-arch-kind="${esc(kind)}" style="cursor:pointer"` : '';
-  const defs = `<pattern id="arch-cut-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="${C.bg}"/><line x1="0" y1="0" x2="0" y2="12" stroke="${st}" stroke-width="1.6"/></pattern><pattern id="earthH" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="22" stroke="${C.sub}" stroke-width="1"/><circle cx="11" cy="6" r="1.1" fill="${C.sub}"/><circle cx="15" cy="16" r="0.8" fill="${C.sub}"/></pattern>`;
+  const defs = (typeof compHatchDefs === 'function' ? compHatchDefs(C) : '') + `<pattern id="arch-cut-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="${C.bg}"/><line x1="0" y1="0" x2="0" y2="12" stroke="${st}" stroke-width="1.6"/></pattern><pattern id="earthH" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="22" stroke="${C.sub}" stroke-width="1"/><circle cx="11" cy="6" r="1.1" fill="${C.sub}"/><circle cx="15" cy="16" r="0.8" fill="${C.sub}"/></pattern>`;
   let out = '';
   /* toprak (#148): toprak çizgisinin altı arka plan + tarama; görünüşte ve kesitte arkadaki yüzlerin üstüne, kesilen bantların
      altına çizilir (toprağın arkası görünmez). Kesitte kazıların (bodrum / çukur) içi açık kalır, tabanlarının altı taranır. */
@@ -572,6 +682,11 @@ function archSvg(spec, title, opts) {
       for (const ms of msL) { const mx = X(ms); md += `M${mx} ${Y(topAt(ms))}V${Y(p.z0)}`; }
       if (md) out += `<path d="${md}" stroke="${st}" stroke-width="${mode === 'cad' ? 0.9 : 1.1}" fill="none" pointer-events="none"/>`;
     }
+    if (p.curtain && p.transoms && p.transoms.length) {
+      let td = '';
+      for (const tr of p.transoms) td += `M${X(tr.s0)} ${Y(tr.z)}H${X(tr.s1)}`;
+      if (td) out += `<path d="${td}" stroke="${st}" stroke-width="${mode === 'cad' ? 0.9 : 1.1}" fill="none" pointer-events="none"/>`;
+    }
     for (const hh of p.holes || []) {
       const win = hh.type === 'window', x = X(hh.s0), y = Y(hh.z1), ww = hh.s1 - hh.s0, hgt = hh.z1 - hh.z0;
       const opFill = mode === 'cad'
@@ -591,7 +706,15 @@ function archSvg(spec, title, opts) {
     const cFill = mode === 'cad' ? (p.curtain ? C.bg : 'url(#arch-cut-hatch)') : (p.curtain ? C.glass : C.wall);
     const cStroke = mode === 'cad' ? st : C.wall;
     out += `<rect${attr(p.id, p.kind || 'wall')} x="${X(p.s0)}" y="${Y(p.z1)}" width="${p.s1 - p.s0}" height="${p.z1 - p.z0}" fill="${cFill}" stroke="${cStroke}" stroke-width="${mode === 'cad' ? 1.8 : 1}"/>`;
+    if (p.comp && !p.curtain) out += compBandsSvg(p, X, Y, C, mode, cStroke);
+    if (p.curtain && p.trZs && p.trZs.length) {
+      let td = '';
+      for (const z of p.trZs) if (z > p.z0 + 1 && z < p.z1 - 1) td += `M${X(p.s0)} ${Y(z)}H${X(p.s1)}`;
+      if (td) out += `<path d="${td}" stroke="${cStroke}" stroke-width="${mode === 'cad' ? 1.4 : 1.6}" fill="none" pointer-events="none"/>`;
+    }
   }
+  for (const p of prims.filter(p => p.t === 'vfcut')) out += `<g${attr(p.id, 'wall')}>${vfCutSvg(p, X, Y, C, mode, mode === 'cad' ? st : C.wall)}</g>`;
+  for (const p of prims.filter(p => p.t === 'rcut')) out += `<g${attr(p.id, 'furn')}>${compBandsSvg(p, X, Y, C, mode, mode === 'cad' ? st : C.wall)}</g>`;
   for (const p of prims.filter(p => p.t === 'glass')) {
     out += `<rect${attr(p.id, 'op')} x="${X(p.s0) + (p.s1 - p.s0) * 0.4}" y="${Y(p.z1)}" width="${(p.s1 - p.s0) * 0.2}" height="${p.z1 - p.z0}" fill="${mode === 'cad' ? C.bg : C.glass}" stroke="${st}" stroke-width="0.8"/>`;
   }
@@ -986,8 +1109,11 @@ function archRenderProps() {
     if (os.every(x => x.o.wt === 'fence')) h += fld(L('Çit stili', 'Fence style'), 'wall', 'fs', fenceStyle(o), { sel: Object.fromEntries(Object.entries(FENCE_STYLES).map(([kk, v]) => [kk, L(...v)])) });
     if (os.every(x => x.o.wt === 'curtain')) {
       const bays = curtainBays(o), fixed = o.mulN != null;
+      const trH = +o.h || curFloorH(), rows = curtainRows(o, trH), trFixed = o.trN != null;
       h += fld(L('Dikme aralığı (cm)', 'Mullion spacing (cm)'), 'wall', 'mul', fixed ? Math.round(wLen(o) / bays) : (+o.mul || MUL_DEF), { min: 20, max: 1000, step: 10 })
-        + fld(L('Ara dikme adedi', 'Intermediate mullions'), 'wall', 'mulN', bays - 1, { min: 0, max: 200, step: 1 });
+        + fld(L('Ara dikme adedi', 'Intermediate mullions'), 'wall', 'mulN', bays - 1, { min: 0, max: 200, step: 1 })
+        + fld(L('Yatay profil aralığı (cm)', 'Transom spacing (cm)'), 'wall', 'tr', rows > 1 ? (trFixed ? Math.round(trH / rows) : (+o.tr || Math.round(trH / rows))) : 0, { min: 0, max: 1000, step: 10 })
+        + fld(L('Ara yatay profil adedi', 'Intermediate transoms'), 'wall', 'trN', rows - 1, { min: 0, max: 100, step: 1 });
     }
     h += fld(L('🎨 Duvar boyası', '🎨 Wall paint'), 'wall', 'color', o.color || '#f5f1e8', { type: 'color' });
     h += `<div class="row swatches">${PAINTS.map(([c, tr, en]) => `<button class="btn sm swatch${o.color === c ? ' on' : ''}" data-act="paint" data-c="${c}" title="${L(tr, en)}" style="background:${c}"></button>`).join('')}<button class="btn sm" data-act="paint" data-c="">${L('↺ Varsayılan', '↺ Default')}</button></div>`;
@@ -1508,12 +1634,12 @@ function secCapPolys(sec, opts = {}) {
       if (dep > 0.5) for (const pts of sPolys) sliceFlat(pts, null, gy, elev - 20, 'slab', 'plinth', fidx, null);
     }
     // serbest döşemeler (#22, eğimli / kotlu dahil)
-    const slabLv = typeof stackLevels === 'function' ? stackLevels(slabs, 'slab') : slabs.map(() => 0);
-    slabs.forEach((s, si) => {
+    // çakışan döşemeler birbirini itmez (#233): kesit kapağı 3B'deki gibi koyulan kotta; nervürlü döşemede (#237) üst plak kapanır
+    slabs.forEach(s => {
       if (finOf(s.floor) === 'glass') return;
-      const t = clamp(+s.t || 20, 5, 100), yTop = elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si] || 0, 3) * 0.1;
+      const sp = typeof slabP === 'function' ? slabP(s) : null, t = sp ? sp.totalT : clamp(+s.t || 20, 5, 100), plateT = sp && sp.st !== 'solid' ? sp.topT : t, yTop = elev + (+s.off || 0) + 0.2;
       if (isSloped(s)) sliceSloped(s, t, yTop, vHoles(voids, s.pts), 'freeSlab', fidx, s.id);
-      else sliceFlat(s.pts, vHoles([...voids, ...glassCuts], s.pts), yTop - t, yTop, 'slab', 'freeSlab', fidx, s.id);
+      else sliceFlat(s.pts, vHoles([...voids, ...glassCuts], s.pts), yTop - plateT, yTop, 'slab', 'freeSlab', fidx, s.id);
     });
     // oda döşeme blokları (#63, eğimli oda zeminleri dahil)
     const roomLv = typeof stackLevels === 'function' ? stackLevels(rooms, 'room') : rooms.map(() => 0);
