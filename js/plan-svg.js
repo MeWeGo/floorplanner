@@ -1076,6 +1076,13 @@ function furnBody(f) {
     if (C.outline) s += furnCadSvg(f, hw, hd, sk);
     return s;
   }
+  if (typeof isBeamFurn === 'function' && isBeamFurn(f)) {
+    // kiriş (#247): üstten taşıyıcı kesik çizgili izdüşüm (koyu / açık / beyaz kağıt çıktıda pal() ile okunaklı)
+    const sw = C.outline ? 1.3 : 1.6, bfop = C.outline ? 0 : 0.16;
+    s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" fill-opacity="${bfop}" stroke="${sk}" stroke-width="${sw}" stroke-dasharray="8 5"/>`;
+    s += `<line x1="${-hw}" y1="0" x2="${hw}" y2="0" stroke="${sk}" stroke-opacity="0.45" stroke-width="0.9" stroke-dasharray="10 4 2 4" pointer-events="none"/>`;
+    return s;
+  }
   if (f.k === 'round') s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>` + (C.outline ? furnCadSvg(f, hw, hd, sk) : '');
   else if (f.k === 'poly') s += `<polygon points="${(f.pts || []).map(p => p.x + ',' + p.y).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>`;
   else if (f.k === 'roof') s += roofSvg(f, col, fop, sk);

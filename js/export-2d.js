@@ -340,13 +340,13 @@ function archPrims(spec) {
       const th = (+o.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
       const hw = (+o.w || 40) / 2, hd = (+o.d || 40) / 2;
       const wPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => ({ x: o.x + lx * c - ly * sn, y: o.y + lx * sn + ly * c }));
-      const isCol = o.type === 'column' || o.type === 'colSq';
-      if (cut && isCol) {
+      const isCol = o.type === 'column' || o.type === 'colSq', isBm = o.type === 'beam';
+      if (cut && (isCol || isBm)) {
         const ivs = lineCutIntervals(wPts, O, u);
         if (ivs.length) {
           for (const [cs0, cs1] of ivs) {
             const cc = inCrop(cs0, cs1);
-            if (cc[1] - cc[0] > 0.5) prims.push({ t: 'cut', s0: cc[0], s1: cc[1], z0, z1, depth: 0, id: o.id, kind: 'furn', subkind: 'col', floorIdx: i, color: o.color || null });
+            if (cc[1] - cc[0] > 0.5) prims.push({ t: 'cut', s0: cc[0], s1: cc[1], z0, z1, depth: 0, id: o.id, kind: 'furn', subkind: isBm ? 'beam' : 'col', floorIdx: i, color: o.color || null });
           }
           continue;
         }
@@ -357,6 +357,7 @@ function archPrims(spec) {
       const sv = corners.map(q => q.s), [s0, s1] = inCrop(Math.min(...sv), Math.max(...sv));
       if (s1 - s0 < 0.5) continue;
       const fp = { t: 'furn', id: o.id, kind: 'furn', floorIdx: i, s0, s1, z0, z1, depth, color: o.color || null, k: o.k || 'rect', type: o.type || '', name: o.name || '', icon: o.icon || '' };
+      if (isCol || isBm) fp.struct = true;
       if (isCol && o.colStyle && o.colStyle !== 'plain') fp.colStyle = o.colStyle;
       prims.push(fp);
     }
@@ -443,7 +444,7 @@ function archSvg(spec, title, opts) {
   opts = opts || {};
   const mode = opts.mode === 'cad' ? 'cad' : '2d', live = !!opts.live, showFurn = opts.showFurn !== false;
   const C = pal(!live), { prims, levels } = archPrims(spec), st = mode === 'cad' ? C.wall : C.text;
-  const geo = prims.filter(p => p.t !== 'label' && (showFurn || p.t !== 'furn'));
+  const geo = prims.filter(p => p.t !== 'label' && (showFurn || p.t !== 'furn' || p.struct));
   if (!geo.length) return null;
   let s0 = Math.min(...geo.map(p => p.s0)), s1 = Math.max(...geo.map(p => p.s1));
   const M = 90, LM = 170, w = Math.round(s1 - s0 + LM + M), zBot = -groundP(P).plinth;
@@ -485,7 +486,7 @@ function archSvg(spec, title, opts) {
     out += `<text x="${lvX0 + 2}" y="${y + 20}" font-size="13" fill="${C.sub}" font-family="Segoe UI,sans-serif">${esc(lv.name)}</text></g>`;
   }
   // uzaktan yakına: yüzler (duvar, döşeme, çatı, mobilya), sonra kesilenler, en son etiketler
-  const faces = prims.filter(p => p.t === 'face' || p.t === 'rpoly' || (showFurn && p.t === 'furn')).sort((a, b) => b.depth - a.depth);
+  const faces = prims.filter(p => p.t === 'face' || p.t === 'rpoly' || ((showFurn || p.struct) && p.t === 'furn')).sort((a, b) => b.depth - a.depth);
   for (const p of faces) {
     if (p.t === 'rpoly') {
       const rf = mode === 'cad' ? C.bg : (p.color || C.gMin);

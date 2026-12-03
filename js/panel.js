@@ -152,8 +152,17 @@ function renderProps() {
     h += acts();
   } else if (k === 'furn') {
     h += fld(L('Etiket', 'Label'), 'furn', 'label', o.label || '', { type: 'text' });
-    h += fld(L('Genişlik (cm)', 'Width (cm)'), 'furn', 'w', o.w, { min: 5 }) + fld(L('Derinlik (cm)', 'Depth (cm)'), 'furn', 'd', o.d, { min: 5 }) + (isParamRoof(o) ? '' : fld(L('Yükseklik 3B (cm)', '3D Height (cm)'), 'furn', 'h', o.h, { min: 1 })) + fld(L('Açı (°)', 'Angle (°)'), 'furn', 'rot', o.rot, { min: 0, max: 360 }) + fld(L('Renk', 'Color'), 'furn', 'color', o.color, { type: 'color' });
+    const isBm = isBeamFurn(o);
+    h += fld(isBm ? L('Uzunluk (cm)', 'Length (cm)') : L('Genişlik (cm)', 'Width (cm)'), 'furn', 'w', o.w, { min: 5 })
+      + fld(isBm ? L('Kiriş genişliği (cm)', 'Beam width (cm)') : L('Derinlik (cm)', 'Depth (cm)'), 'furn', 'd', o.d, { min: 5 })
+      + (isParamRoof(o) ? '' : fld(isBm ? L('Kiriş yüksekliği (cm)', 'Beam depth (cm)') : L('Yükseklik 3B (cm)', '3D Height (cm)'), 'furn', 'h', o.h, { min: 1 }))
+      + fld(L('Açı (°)', 'Angle (°)'), 'furn', 'rot', o.rot, { min: 0, max: 360 }) + fld(L('Renk', 'Color'), 'furn', 'color', o.color, { type: 'color' });
     if (isColFurn(o)) h += fld(L('Kolon stili', 'Column style'), 'furn', 'colStyle', colStyleOf(o), { sel: biOpts(COL_STYLES) });
+    if (isBm) {
+      const be = furnElev(o), bt = Math.round(be + (+o.h || 0));
+      h += fld(L('Malzeme', 'Material'), 'furn', 'smat', beamMatOf(o), { sel: biOpts(BEAM_MATS) });
+      if (n === 1) h += `<div class="stat"><span>${L('Kiriş kotu', 'Beam elevation')}</span><b>${L('Alt', 'Soffit')} +${Math.round(be)} · ${L('Üst', 'Top')} +${bt} cm</b></div>`;
+    }
     if (!furnTilted(o)) h += `<label class="f" title="${L('Açıkken köşeden boyutlandırma karşı köşeyi sabit tutar (sürüklerken Alt tuşu geçici olarak tersini seçer)', 'When on, corner resizing keeps the opposite corner fixed (hold Alt while dragging to toggle temporarily)')}"><span>${L('Tek taraflı boyutlandır (Alt)', 'One-sided resize (Alt)')}</span><input type="checkbox" data-k="ui" data-p="oneSidedResize" ${ui.oneSidedResize ? 'checked' : ''}></label>`;
     h += fld(o.k === 'stairs' || o.k === 'ramp' ? L('Başlangıç kotu (cm)', 'Start level (cm)') : L('Yerden yükseklik (cm)', 'Height above floor (cm)'), 'furn', 'elev', furnElev(o), { min: -FURN_ELEV_MAX, max: FURN_ELEV_MAX, step: 5 }); // duvara asılan eşya (#61); merdiven / rampa: kattan yukarı (+) veya aşağı (−) başlar (#137)
     if (o.k !== 'stairs' && o.k !== 'ramp' && o.k !== 'roof') h += `<label class="f"><span>${L('Tavana sabit', 'On the ceiling')}</span><input type="checkbox" data-k="furn" data-p="mount" ${o.mount === 'ceil' ? 'checked' : ''} title="${L('Kat yüksekliği değişince tavanda kalır', 'Stays on the ceiling when the storey height changes')}"></label>`;
@@ -312,7 +321,7 @@ function renderProps() {
 const PROPS_BASIC = {
   wall: ['len', 't', 'h', 'wt', 'color'],
   op: ['type', 'w', 'h', 'sill'],
-  furn: ['label', 'w', 'd', 'h', 'rot', 'color', 'colStyle', 'roofType', 'pitch', 'stairType', 'stepN', 'rampType', 'lon', 'lm'],
+  furn: ['label', 'w', 'd', 'h', 'rot', 'color', 'colStyle', 'smat', 'roofType', 'pitch', 'stairType', 'stepN', 'rampType', 'lon', 'lm'],
   room: ['name', 'floor', 'color'],
   slab: ['floor', 't', 'off'],
   text: ['text', 'size', 'color', 'rot'],
@@ -337,7 +346,7 @@ const PROPS_ADV_GROUPS = {
   paint: 'look', c1: 'look', c2: 'look', f1: 'look', f2: 'look', wfaces: 'look',
   walltex: 'look', wallfaceswap: 'look', wallfacereset: 'look',
   texadd: 'look', opcolreset: 'look', slabcolreset: 'look', zonecolreset: 'look',
-  rmat: 'look', belMat: 'look', belCol: 'look', belcolreset: 'look', fs: 'look', rs: 'look', colStyle: 'look',
+  rmat: 'look', belMat: 'look', belCol: 'look', belcolreset: 'look', fs: 'look', rs: 'look', colStyle: 'look', smat: 'look',
   w: 'look', dash: 'look', fill: 'look', fillCol: 'look', op: 'look',
   wt: 'struct', t: 'struct', len: 'struct', h: 'struct', wallhfloor: 'struct', walldetach: 'struct',
   mul: 'struct', mulN: 'struct',
@@ -735,6 +744,8 @@ function applyProp(t, final) {
     else if (k === 'furn' && isParamRoof(o) && p === 'rmat') { const was = ROOF_MAT_COL[roofP(o).mat]; o.rmat = v; if (ROOF_MAT_COL[v] && (!o.color || o.color === was)) o.color = ROOF_MAT_COL[v]; }
     else if (k === 'furn' && isParamRoof(o) && p === 'roofType') { if (ROOF_TYPES[v]) { const was = o.roofType; o.roofType = v; const m0 = roofP(o).mat; if (v === 'flat' && was !== 'flat') { o.over = 0; if (o.rmat === 'tile') o.rmat = 'concrete'; } else if (was === 'flat' && v !== 'flat') { if (!(o.over > 0)) o.over = 50; if (o.rmat === 'concrete') o.rmat = 'tile'; if (o.pitch == null) o.pitch = 30; } if (o.color === ROOF_MAT_COL[m0] && ROOF_MAT_COL[o.rmat]) o.color = ROOF_MAT_COL[o.rmat]; } }
     else if (k === 'furn' && p === 'colStyle') { o.colStyle = v; cleanColStyle(o); }
+    else if (k === 'furn' && p === 'smat' && isBeamFurn(o)) { const was = BEAM_MAT_COL[beamMatOf(o)]; o.smat = v; cleanBeam(o); if (BEAM_MAT_COL[v] && (!o.color || o.color === was)) o.color = BEAM_MAT_COL[v]; }
+    else if (k === 'furn' && p === 'h') { o.h = Math.max(1, v); if (o.mount === 'ceil') o.elev = ceilElev(o, curFloorH()); }
     else if (k === 'furn' && p === 'mount') { if (v) { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } else delete o.mount; }
     else if (k === 'furn' && p === 'elev') { o.elev = v; delete o.mount; } // elle yükseklik: tavana sabitlik biter
     else if (k === 'furn' && p === 'lon') { if (v) delete o.lon; else o.lon = 0; }
@@ -762,7 +773,7 @@ function applyProp(t, final) {
   if (final && k === 'op' && ['w', 'h', 'sill'].includes(p)) os.forEach(x => rememberOpSize(x.o));
   if (final && k === 'draft' && ['w', 'dash', 'color'].includes(p)) draftUi()[p] = v; // sonraki çizim aynı stille başlar
   if (k === 'zone') { for (const { o } of os) if (o.zt) cleanZone(o); if (p === 'zt') ui.zoneT = v; if (final && (p === 'zt' || p === 'color')) { commit(); return renderProps(); } } // arsa / dış zemin (#150): varsayılanlar düşer, son tür hatırlanır
-  if (final) { commit(); if (['type', 'mat', 'floor', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip', 'colStyle'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
+  if (final) { commit(); if (['type', 'mat', 'floor', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip', 'colStyle', 'smat', 'mount', 'elev'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp' || x.o.type === 'beam') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
 }
 $('#props').addEventListener('input', e => { if (e.target.dataset.p && e.target.type !== 'checkbox') applyProp(e.target, false); });
 $('#props').addEventListener('change', e => { if (e.target.dataset.p) { applyProp(e.target, true); if (e.target.dataset.k === 'layer') renderProps(); } });

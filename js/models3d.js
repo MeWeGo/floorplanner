@@ -1192,6 +1192,13 @@ function furn3D(g, o, C) {
       }
       break;
     }
+    case 'beam': {
+      // mimari kiriş (#247): betonarme / sıvalı / boyalı / ahşap / çelik dolu 3B gövde
+      const sm = typeof beamMatOf === 'function' ? beamMatOf(o) : (o.smat || 'concrete');
+      const mc = sm === 'timber' ? W(col) : sm === 'steel' ? MT(col) : sm === 'concrete' ? sf('roofcon', col) : sm === 'painted' ? sf('paint', col) : col;
+      bb(w, h, d, mc, 0, 0, 0, 0, ed);
+      break;
+    }
     case 'fireplace': {
       // şömine (#93): taş söveler + lento arasında gömme ocak (koyu iç), öne taşan ocak taşı, ahşap şömine rafı,
       // içte kütükler + parlayan köz, üstte baca gövdesi

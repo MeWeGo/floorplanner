@@ -131,6 +131,7 @@ const CAT_DEFS = [
   ['roof', 5, 'Çatı', 1000, 800, 251, '🏠', 'roof', '#b45309', 'Roof'],
   ['column', 5, 'Kolon', 40, 40, 270, '', 'round', '#64748b', 'Round Column'],
   ['colSq', 5, 'Kare Kolon', 40, 40, 270, '', 'rect', '#64748b', 'Square Column'],
+  ['beam', 5, 'Kiriş', 300, 25, 45, '', 'rect', '#94a3b8', 'Beam'],
   ['car', 5, 'Araba', 180, 450, 150, '🚗', 'rect', '#fca5a5', 'Car'],
   ['table_o', 5, 'Bahçe Masası', 120, 80, 75, '⛱️', 'rect', '#d6b88f', 'Patio Table'],
   ['tree', 5, 'Ağaç', 200, 200, 400, '🌳', 'round', '#86efac', 'Tree'],
@@ -167,6 +168,22 @@ const colStyleOf = o => o && COL_STYLES[o.colStyle] ? o.colStyle : 'plain';
 function cleanColStyle(o) {
   if (!o) return;
   if (!isColFurn(o) || !COL_STYLES[o.colStyle] || o.colStyle === 'plain') delete o.colStyle;
+}
+const BEAM_MATS = {
+  concrete: ['Betonarme', 'Concrete'],
+  plaster: ['Sıvalı', 'Plaster'],
+  painted: ['Boyalı', 'Painted'],
+  timber: ['Ahşap', 'Timber'],
+  steel: ['Çelik', 'Steel'],
+};
+const BEAM_MAT_COL = { concrete: '#94a3b8', plaster: '#e2e8f0', painted: '#cbd5e1', timber: '#b08968', steel: '#64748b' };
+const isBeamFurn = o => !!(o && o.type === 'beam');
+const beamMatOf = o => o && BEAM_MATS[o.smat] ? o.smat : 'concrete';
+function cleanBeam(o) {
+  if (!o) return;
+  if (isBeamFurn(o)) {
+    if (!BEAM_MATS[o.smat] || o.smat === 'concrete') delete o.smat;
+  }
 }
 /* STRUCT-PARAM:END */
 /* GROUND-PARAM:BEGIN — proje zemini (#147): saf JS, mcp/server.js ile birebir aynı (tests/ground-surface.test.js karşılaştırır).
@@ -2074,7 +2091,7 @@ function normalizeProject(P) {
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
     for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } } // çukur derinliği
-    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
+    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (typeof cleanBeam === 'function') cleanBeam(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
   return P;
 }
 function loadProject(obj, msg) {

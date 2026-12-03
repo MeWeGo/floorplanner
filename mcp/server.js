@@ -84,6 +84,7 @@ const CATALOG = [
   { id: 'roof', cat: 5, name: 'Çatı', en: 'Roof', w: 1000, d: 800, h: 251, icon: '🏠', k: 'roof', color: '#b45309' },
   { id: 'column', cat: 5, name: 'Kolon', en: 'Round Column', w: 40, d: 40, h: 270, icon: '', k: 'round', color: '#64748b' },
   { id: 'colSq', cat: 5, name: 'Kare Kolon', en: 'Square Column', w: 40, d: 40, h: 270, icon: '', k: 'rect', color: '#64748b' },
+  { id: 'beam', cat: 5, name: 'Kiriş', en: 'Beam', w: 300, d: 25, h: 45, icon: '', k: 'rect', color: '#94a3b8' },
   { id: 'car', cat: 5, name: 'Araba', en: 'Car', w: 180, d: 450, h: 150, icon: '🚗', k: 'rect', color: '#fca5a5' },
   { id: 'table_o', cat: 5, name: 'Bahçe Masası', en: 'Patio Table', w: 120, d: 80, h: 75, icon: '⛱️', k: 'rect', color: '#d6b88f' },
   { id: 'tree', cat: 5, name: 'Ağaç', en: 'Tree', w: 200, d: 200, h: 400, icon: '🌳', k: 'round', color: '#86efac' },
@@ -125,6 +126,22 @@ const colStyleOf = o => o && COL_STYLES[o.colStyle] ? o.colStyle : 'plain';
 function cleanColStyle(o) {
   if (!o) return;
   if (!isColFurn(o) || !COL_STYLES[o.colStyle] || o.colStyle === 'plain') delete o.colStyle;
+}
+const BEAM_MATS = {
+  concrete: ['Betonarme', 'Concrete'],
+  plaster: ['Sıvalı', 'Plaster'],
+  painted: ['Boyalı', 'Painted'],
+  timber: ['Ahşap', 'Timber'],
+  steel: ['Çelik', 'Steel'],
+};
+const BEAM_MAT_COL = { concrete: '#94a3b8', plaster: '#e2e8f0', painted: '#cbd5e1', timber: '#b08968', steel: '#64748b' };
+const isBeamFurn = o => !!(o && o.type === 'beam');
+const beamMatOf = o => o && BEAM_MATS[o.smat] ? o.smat : 'concrete';
+function cleanBeam(o) {
+  if (!o) return;
+  if (isBeamFurn(o)) {
+    if (!BEAM_MATS[o.smat] || o.smat === 'concrete') delete o.smat;
+  }
 }
 /* STRUCT-PARAM:END */
 /* GROUND-PARAM:BEGIN — proje zemini (#147): saf JS, mcp/server.js ile birebir aynı (tests/ground-surface.test.js karşılaştırır).
@@ -3227,7 +3244,7 @@ function normalizeProject(obj) {
     for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; }
     for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } } // pit depth (cm)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = Math.max(-50000, Math.min(50000, Math.round(n))); else delete f.lvl; } // floor level (cm, ±0 = ground)
-    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); cleanColStyle(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
+    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); cleanColStyle(o); cleanBeam(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
   });
   return obj;
 }
@@ -3637,6 +3654,13 @@ function mkFurn(f, a) {
     if (!COL_STYLES[a.colStyle]) throw new Error('colStyle must be one of ' + Object.keys(COL_STYLES).join(', '));
     o.colStyle = a.colStyle; cleanColStyle(o);
   }
+  if (isBeamFurn(o)) { // architectural beam (#247): defaults flush under ceiling/slab
+    if (a.elev == null) { o.mount = 'ceil'; o.elev = ceilElev(o, +f.wallH > 0 ? +f.wallH : P.wallH); }
+    if (a.smat != null) {
+      if (!BEAM_MATS[a.smat]) throw new Error('smat must be one of ' + Object.keys(BEAM_MATS).join(', '));
+      o.smat = a.smat; if (a.color == null && BEAM_MAT_COL[a.smat]) o.color = BEAM_MAT_COL[a.smat]; cleanBeam(o);
+    }
+  }
   if (def.k === 'roof') { // parametric roof (#115, #175): same defaults as the app; elev = top of the walls (floor wall height)
     if (a.roofType != null && !ROOF_TYPES[a.roofType]) throw new Error('roofType must be one of ' + Object.keys(ROOF_TYPES).join(', '));
     if (a.rmat != null && !ROOF_MATS[a.rmat]) throw new Error('rmat must be one of ' + Object.keys(ROOF_MATS).join(', '));
@@ -3723,7 +3747,7 @@ function summarize() {
     for (const v of f.voids || [])
       out.push('  void ' + v.id + ': ' + v.type + (v.name ? ' "' + v.name + '"' : '') + ' ' + fmtArea(polyArea(v.pts)));
     for (const t of f.furn)
-      out.push('  furn ' + t.id + ': ' + t.name + ' ' + t.w + '×' + t.d + ' cm at (' + t.x + ',' + t.y + ') rot=' + t.rot + '°' + (t.elev > 0 ? ', ' + t.elev + ' cm above floor' : '') + (isColFurn(t) && t.colStyle ? ', style ' + t.colStyle : '') + (Array.isArray(t.parts) ? ', ' + t.parts.length + ' parts' : '') + (isLightFix(t) ? (q => ', light ' + (q.on ? 'on' : 'off') + ' ' + q.lm + ' lm ' + (q.custom ? q.col : q.k + ' K') + (q.beam ? ' beam ' + q.beam + '°' : '') + (t.mount === 'ceil' ? ', on the ceiling' : ''))(lightP(t)) : '') + (isParamRoof(t) ? ', ' + t.roofType + ' roof' + (t.roofType !== 'flat' ? ' ' + roofP(t).pitch + '°' : '') + ' ' + roofP(t).mat + ', overhang ' + roofP(t).over + ' cm, height ' + t.h + ' cm' : ''));
+      out.push('  furn ' + t.id + ': ' + t.name + ' ' + t.w + '×' + t.d + ' cm at (' + t.x + ',' + t.y + ') rot=' + t.rot + '°' + (t.elev > 0 ? ', ' + t.elev + ' cm above floor' : '') + (isColFurn(t) && t.colStyle ? ', style ' + t.colStyle : '') + (isBeamFurn(t) ? ', ' + beamMatOf(t) + ' beam' + (t.mount === 'ceil' ? ' (ceiling)' : '') : '') + (Array.isArray(t.parts) ? ', ' + t.parts.length + ' parts' : '') + (isLightFix(t) ? (q => ', light ' + (q.on ? 'on' : 'off') + ' ' + q.lm + ' lm ' + (q.custom ? q.col : q.k + ' K') + (q.beam ? ' beam ' + q.beam + '°' : '') + (t.mount === 'ceil' ? ', on the ceiling' : ''))(lightP(t)) : '') + (isParamRoof(t) ? ', ' + t.roofType + ' roof' + (t.roofType !== 'flat' ? ' ' + roofP(t).pitch + '°' : '') + ' ' + roofP(t).mat + ', overhang ' + roofP(t).over + ' cm, height ' + t.h + ' cm' : ''));
     for (const t of f.texts)
       out.push('  text ' + t.id + ': "' + t.text + '" at (' + t.x + ',' + t.y + ')');
   });
@@ -4247,6 +4271,7 @@ tool('add_furniture',
     color: { type: 'string', description: 'Override color (#hex).' },
     elev: { type: 'number', description: 'Height above the floor in cm (-500..500; negative = below the floor), for wall-mounted items (TV, cabinet, mirror, shelf). Wall items (tvw, art, shelfW, ac, cabU, wmirror) default to a typical height; everything else defaults to 0. A roof defaults to the floor wall height (top of the walls).' },
     colStyle: { type: 'string', enum: Object.keys(COL_STYLES), description: 'Columns only ("column", "colSq"): plain (default, straight w×d×h shaft) | plinth (base plinth & top capital) | base (base plinth only) | chamfered (beveled/octagonal) | fluted (classical fluted).' },
+    smat: { type: 'string', enum: Object.keys(BEAM_MATS), description: 'Beams only ("beam"): concrete (default) | plaster | painted | timber | steel. Beams default flush under the floor ceiling (elev = floorH - h).' },
     roofType: { type: 'string', enum: Object.keys(ROOF_TYPES), description: 'catalogId "roof" only: flat | gable | hip | shed. Default gable. w × d = footprint at the wall line (the eaves overhang it); h is derived.' },
     pitch: { type: 'number', description: 'Roof only: slope in degrees (1–75, default 30; ignored for flat).' },
     ridge: { type: 'number', description: 'Gable / hip only: ridge offset as a fraction of the depth across the ridge (-0.45..0.45, default 0 = centred).' },
@@ -4619,7 +4644,7 @@ tool('update_object',
         if (props.pts === null) delete found.o.pts;
         else if (!cleanRoofPts(parsePts(props.pts, 3, 'pts'))) throw new Error('pts must be 3+ non-degenerate polygon points');
       }
-      cleanRoof(found.o); cleanLight(found.o); cleanColStyle(found.o);
+      cleanRoof(found.o); cleanLight(found.o); cleanColStyle(found.o); cleanBeam(found.o);
     } // parametric roof (#115, #175) / light fields (#120): clamp, drop defaults
     return 'Updated ' + found.kind + ' ' + found.o.id + ':\n' + JSON.stringify(found.o, null, 2);
   });
