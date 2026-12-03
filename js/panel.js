@@ -98,6 +98,7 @@ function renderProps() {
     h += fld(L('🎨 Duvar boyası', '🎨 Wall paint'), 'wall', 'color', o.color || '#f5f1e8', { type: 'color' });
     h += `<div class="row swatches">${PAINTS.map(([c, tr, en]) => `<button class="btn sm swatch${o.color === c ? ' on' : ''}" data-act="paint" data-c="${c}" title="${L(tr, en)}" style="background:${c}"></button>`).join('')}<button class="btn sm" data-act="paint" data-c="" title="${L('Varsayılan renk', 'Default colour')}">${L('↺ Varsayılan', '↺ Default')}</button></div>`;
     if (os.every(x => isSolidWall(x.o))) h += wallFacesHtml(o, n, os);
+    if (n === 1 && isSolidWall(o)) h += compPanelHtml('wall', o);
     if (n === 1) {
       // #202: eğrilik (sehim) ve yay boyu; orta tutamakla da bükülür
       h += fld(L('Eğrilik (cm)', 'Curvature (cm)'), 'wall', 'bulge', +o.bulge || 0, { step: 5 });
@@ -187,7 +188,7 @@ function renderProps() {
       if (q.type === 'hip') h += fld(L('Kırma ucu (% yarı boy)', 'Hip end (% of half length)'), 'furn', 'hip', Math.round((q.hip == null ? Math.min(1, hr / hl) : q.hip) * 100), { min: 5, max: 100, step: 5 });
       h += fld(L('Saçak çıkıntısı (cm)', 'Eaves overhang (cm)'), 'furn', 'over', q.over, { min: 0, max: ROOF_OVER_MAX, step: 5 })
         + fld(L('Kalınlık (cm)', 'Thickness (cm)'), 'furn', 'th', q.th, { min: 2, max: 80 })
-        + fld(L('Kaplama', 'Covering'), 'furn', 'rmat', q.mat, { sel: biOpts(ROOF_MATS) })
+        + fld(L('Kaplama', 'Covering'), 'furn', 'rmat', q.mat, { sel: biOpts(ROOF_MATS) }) + compPanelHtml('furn', o)
         + `<div class="stat"><span>${L('Mahya yüksekliği', 'Ridge height')}</span><b>${Math.round(rise)} cm · ${L('toplam', 'total')} ${Math.round(rise + q.th)} cm</b></div>`
         + `<p class="muted" style="margin:0 0 6px">${L('G × D = duvar hattı; saçak dışarı taşar. Yerden yükseklik = duvar üstü.', 'W × D = wall line; the eaves stick out. Height above floor = top of the walls.')}</p>`;
     }
@@ -214,6 +215,7 @@ function renderProps() {
     if (o.type === 'shape') h += `<div class="row"><button class="btn sm primary" data-act="saveshape">💾 ${L('Şekli kütüphaneye kaydet', 'Save shape to library')}</button></div>`;
   } else if (k === 'room') {
     h += fld(L('Ad', 'Name'), 'room', 'name', o.name, { type: 'text' }) + fld(L('Renk', 'Color'), 'room', 'color', o.color, { type: 'color' }) + fld(L('Zemin', 'Flooring'), 'room', 'floor', o.floor || 'none', { sel: floorOpts() }) + glassFld('room', o) + (o.floor === 'glass' ? '' : fld(L('Döşeme kalınlığı (cm)', 'Slab thickness (cm)'), 'room', 'slabT', roomSlabT(o), { min: 0, max: 200, step: 5 })) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>`;
+    if (n === 1 && roomSlabT(o) > 0) h += compPanelHtml('room', o);
     if (n === 1) {
       const rb = bboxOf('room', o);
       if (rb) {
@@ -249,6 +251,7 @@ function renderProps() {
         + fld(L('Renk', 'Color'), 'slab', 'color', o.color || '#cbd5e1', { type: 'color' })
         + fld(L('Kalınlık (cm)', 'Thickness (cm)'), 'slab', 't', o.t ?? 20, { min: 5, max: 100 })
         + fld(L('Kot farkı (cm)', 'Level offset (cm)'), 'slab', 'off', o.off || 0, { min: -SLAB_OFF_MAX, max: SLAB_OFF_MAX });
+      if (n === 1) h += compPanelHtml('slab', o);
       if (n === 1 && o.floor !== 'glass') h += slopePanelHtml(o); // eğimli döşeme (teras, rampa, eğimli zemin)
       if (o.color) h += `<div class="row"><button class="btn sm" data-act="slabcolreset">${L('↺ Varsayılan renk', '↺ Default colour')}</button></div>`;
     } else h += fld(L('Tür', 'Type'), 'void', 'type', o.type || 'stair', { sel: Object.fromEntries(Object.entries(VOID_TYPES).map(([id, [tr, en]]) => [id, L(tr, en)])) })
@@ -349,7 +352,7 @@ const PROPS_ADV_GROUPS = {
   stairalign: 'struct', stairfit: 'struct', stairup: 'struct', stairvoid: 'struct',
   roofType: 'struct', pitch: 'struct', ridge: 'struct', ridgeDir: 'struct', hip: 'struct', over: 'struct', th: 'struct',
   rooffit: 'struct', roofhipauto: 'struct',
-  rampType: 'struct', rampfit: 'struct',
+  rampType: 'struct', rampfit: 'struct', compl: 'struct', preset: 'struct',
   slabT: 'struct', dep: 'struct', curb: 'struct', setback: 'struct', sb: 'struct', zt: 'struct',
   open: 'struct', type: 'struct', sill: 'struct', opflip: 'struct', opside: 'struct', closed: 'struct', r: 'struct',
   lon: 'light', lm: 'light', lk: 'light', lcol: 'light', beam: 'light',
@@ -485,6 +488,32 @@ function glassFld(k, o) {
   if (k !== 'floor' && o.floor !== 'glass') return '';
   return fld(L('Cam', 'Glass'), k, 'glass', o.glass === 'frosted' ? 'frosted' : 'clear', { sel: biOpts(GLASS_KINDS) });
 }
+// Katmanlı yapı paneli (#236): duvar / döşeme / oda zemini / çatı için sıralı katman listesi (ön ayar, ekle, sil, sırala; kalınlık, renk, kaplama)
+function compKindOf(kind, o) { return kind === 'furn' ? (o.k === 'roof' ? 'roof' : null) : kind; }
+function compPanelHtml(kind, o) {
+  const ck = compKindOf(kind, o); if (!ck) return '';
+  const on = hasComp(o), last = on ? o.comp.length - 1 : -1;
+  const pk = ck === 'room' ? 'slab' : ck;
+  const presets = Object.fromEntries([['', L('Ön ayar seç…', 'Pick a preset…')], ...Object.entries(COMP_PRESETS).filter(([, p]) => p.kind === pk).map(([id, p]) => [id, L(p.tr, p.en)])]);
+  const finOpts = ck === 'wall' ? wallFinOpts() : floorOpts();
+  let h = `<details class="compl" ${on ? 'open' : ''}><summary>🧱 ${L('Katmanlı yapı', 'Layered build-up')}${on ? ` · ${compTotalT(o.comp)} cm` : ''}</summary>`;
+  h += fld(L('Ön ayar', 'Preset'), 'comp', 'preset', '', { sel: presets });
+  if (on) {
+    const side = ck === 'wall' ? [L('Yüz 1', 'Face 1'), L('Yüz 2', 'Face 2')] : ck === 'roof' ? [L('Dış', 'Outer'), L('İç', 'Inner')] : [L('Üst', 'Top'), L('Alt', 'Bottom')];
+    o.comp.forEach((l, i) => {
+      const fin = (i === 0 || i === last) ? `<select data-k="comp" data-p="fin" data-i="${i}" title="${L('Kaplama / doku (3B)', 'Finish / texture (3D)')}" style="max-width:84px">${'<option value="">—</option>' + Object.entries(finOpts).filter(([a]) => COMP_FIN_RE.test(a)).map(([a, b]) => `<option value="${a}" ${l.fin === a ? 'selected' : ''}>${b}</option>`).join('')}</select>` : '';
+      h += `<div class="row comp-row" style="gap:3px;align-items:center;flex-wrap:wrap"><span class="muted" style="min-width:12px">${i + 1}</span>`
+        + `<input type="color" data-k="comp" data-p="col" data-i="${i}" value="${compLayerCol(l)}" title="${L('Renk', 'Colour')}" style="width:26px;padding:0">`
+        + `<select data-k="comp" data-p="role" data-i="${i}" style="max-width:112px">${Object.entries(COMP_ROLES).map(([a, r]) => `<option value="${a}" ${l.role === a ? 'selected' : ''}>${L(r.tr, r.en)}</option>`).join('')}</select>`
+        + `<input type="number" data-k="comp" data-p="t" data-i="${i}" value="${l.t}" min="0.5" max="100" step="0.5" title="${L('Kalınlık (cm)', 'Thickness (cm)')}" style="width:54px">`
+        + fin
+        + `<button class="btn sm" data-act="compup" data-i="${i}" title="${L('Yukarı', 'Up')}" ${i === 0 ? 'disabled' : ''}>↑</button><button class="btn sm" data-act="compdn" data-i="${i}" title="${L('Aşağı', 'Down')}" ${i === last ? 'disabled' : ''}>↓</button><button class="btn sm" data-act="compdel" data-i="${i}" title="${L('Katmanı sil', 'Delete layer')}" style="color:var(--danger)">✕</button></div>`;
+    });
+    h += `<p class="muted" style="margin:0 0 6px">${side[0]} → ${side[1]} · ${L('toplam kalınlık katmanların toplamıdır', 'the total thickness is the sum of the layers')}</p>`;
+  }
+  h += `<div class="row"><button class="btn sm" data-act="compadd">＋ ${on ? L('Katman ekle', 'Add layer') : L('Katmanlara böl', 'Split into layers')}</button>${on ? `<button class="btn sm" data-act="compoff" style="color:var(--danger)" title="${L('Katmanları kaldırır, toplam kalınlık kalır', 'Removes the layers; the total thickness stays')}">✕ ${L('Tek blok yap', 'Make solid')}</button>` : ''}</div>`;
+  return h + '</details>';
+}
 // duvar yüzleri paneli: iki yüz ayrı boya + kaplama (duvar kağıdı, fayans); hiçbiri ayarlı değilse kapalı başlar
 function wallFacesHtml(o, n, os) {
   const on = os.some(x => wallFaced(x.o));
@@ -619,6 +648,17 @@ function applyProp(t, final) {
   if (t.type === 'number' || t.type === 'range') { v = parseFloat(v); if (isNaN(v)) return; }
   if (t.dataset.len) { v = parseLen(v, 'ft'); if (v == null || !Number.isFinite(v)) return; v = Math.round(v * 100) / 100; } // #194: fit-inç → cm
   if (k === 'grplink') { if (final && v) linkGroupTo(v); return; }
+  if (k === 'comp') { // katmanlı yapı (#236)
+    const x = selObjs().find(q => hasComp(q.o) || q.kind === 'wall' || q.kind === 'slab' || q.kind === 'room' || (q.kind === 'furn' && q.o.k === 'roof')); if (!x) return;
+    const o = x.o, ck = compKindOf(x.kind, o), i = +t.dataset.i;
+    if (p === 'preset') { if (!final || !v) return; const pr = compPreset(v); if (!pr) return; o.comp = pr; cleanComp(o, ck); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; }
+    const l = hasComp(o) ? o.comp[i] : null; if (!l) return;
+    if (p === 't') { const n = +v; if (!(n > 0)) return; l.t = Math.round(clamp(n, 0.5, 100) * 10) / 10; syncCompThickness(o, ck); }
+    else if (p === 'role') { if (COMP_ROLES[v]) { l.role = v; delete l.col; } }
+    else if (p === 'col') { if (/^#[0-9a-f]{6}$/i.test(v)) l.col = v.toLowerCase(); }
+    else if (p === 'fin') { if (v && COMP_FIN_RE.test(v)) l.fin = v; else delete l.fin; }
+    render(); if (ui.view3d && T3) schedBuild3D(); if (final) { commit(); renderProps(); } return;
+  }
   if (k === 'lyr') {
     const l = layerById(t.dataset.lid); if (!l) return;
     if (p === 'active') { if (t.checked) P.activeLayer = l.id; }
@@ -695,6 +735,7 @@ function applyProp(t, final) {
   }
   const os = selObjs().filter(x => x.kind === k); if (!os.length) return;
   for (const { o } of os) {
+    if (((k === 'wall' || k === 'slab') && p === 't') || (k === 'room' && p === 'slabT') || (k === 'furn' && p === 'th')) { if (hasComp(o) && +v > 0) { o[p] = v; scaleCompThickness(o, +v, k === 'furn' ? 'roof' : k); continue; } } // katmanlı: kalınlık oranla dağılır (#236)
     if (k === 'wall' && p === 'bulge') { setBulge(o, v); accFitOps(F(), o); continue; } // #202
     if (k === 'wall' && p === 'len') {
       if (final) applyWallLength(o, v, wallFree(o), ui.connWalls, os.find(x => x.o === o)?.floor || F()); // yazarken her tuşta değil: ara değerler kapıları sıkıştırmasın
@@ -786,6 +827,20 @@ function onPropsClick(e) {
   if (a === 'storepub') return storePublishSel();
   if (a === 'parts') { if (os.length === 1 && os[0].kind === 'furn') pbStart(os[0].o); return; }
   if (a === 'opcolreset') { os.forEach(x => { if (x.kind === 'op') { delete x.o.color; delete x.o.frameCol; } }); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; }
+  if (a === 'compadd' || a === 'compoff' || a === 'compdel' || a === 'compup' || a === 'compdn') { // katmanlı yapı (#236)
+    const x = os.length === 1 ? os[0] : null; if (!x) return; const o = x.o, ck = compKindOf(x.kind, o); if (!ck) return;
+    const i = +b.dataset.i;
+    if (a === 'compadd') {
+      if (!hasComp(o)) { const t0 = ck === 'wall' ? o.t : ck === 'slab' ? o.t : ck === 'room' ? roomSlabT(o) : (isParamRoof(o) ? roofP(o).th : 20), half = Math.max(0.5, Math.round(t0 * 5) / 10); o.comp = [{ role: ck === 'wall' ? 'plaster' : ck === 'roof' ? 'finish' : 'finish', t: Math.min(half, 5) }, { role: ck === 'wall' ? 'brick' : 'concrete', t: Math.max(0.5, Math.round((t0 - Math.min(half, 5)) * 10) / 10) }]; }
+      else if (o.comp.length < COMP_MAX) o.comp.push({ role: 'plaster', t: 2 });
+    } else if (a === 'compoff') delete o.comp;
+    else if (hasComp(o) && i >= 0 && i < o.comp.length) {
+      if (a === 'compdel') { if (o.comp.length > 1) o.comp.splice(i, 1); else delete o.comp; }
+      else { const j = a === 'compup' ? i - 1 : i + 1; if (j >= 0 && j < o.comp.length) [o.comp[i], o.comp[j]] = [o.comp[j], o.comp[i]]; }
+    }
+    if (hasComp(o)) syncCompThickness(o, ck);
+    commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return;
+  }
   if (a === 'texadd') { ui.txWall = 0; return openTexDialog(); }
   if (a === 'axgrid') return axisGridPrompt();
   if (a === 'autodims') return autoDimsRun(); // #200

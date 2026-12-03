@@ -3208,11 +3208,12 @@ function normalizeProject(obj) {
     for (const z of f.zones) cleanZone(z); // site parcel / outdoor zones (#150)
     f.groups = Array.isArray(f.groups) ? f.groups : [];
     for (const o of f.ops) if (o.open == null) o.open = 0;
-    for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
-    for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; }
+    for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanBulge(w); cleanComp(w, 'wall'); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
+    for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; cleanComp(sl, 'slab'); }
+    for (const r of f.rooms) cleanComp(r, 'room');
     for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } } // pit depth (cm)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = Math.max(-50000, Math.min(50000, Math.round(n))); else delete f.lvl; } // floor level (cm, ±0 = ground)
-    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
+    for (const o of f.furn) { cleanParts(o); cleanRoof(o); if (o.k === 'roof') cleanComp(o, 'roof'); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
   });
   return obj;
 }
@@ -3259,6 +3260,163 @@ function cleanMullions(w, a = w) {
   if (a.trN != null) { const n = Math.round(+a.trN); if (!(n >= 0 && n <= 100)) throw new Error('trN must be an integer 0..100'); delete w.tr; if (n === 0) delete w.trN; else w.trN = n; }
   else if (a.tr != null) { const m = Math.round(+a.tr); if (!(m === 0 || (m >= 20 && m <= 1000))) throw new Error('tr must be 0 or 20..1000 cm'); delete w.trN; if (m === 0) delete w.tr; else w.tr = m; }
 }
+/* COMP-LAYERS:BEGIN — katmanlı duvar, döşeme ve çatı yapısı (#236); app.js ve mcp/server.js aynı bloğu paylaşır */
+const COMP_MAX = 12;
+const COMP_ROLES = {
+  cladding:   { tr: 'Dış kaplama',      en: 'Exterior cladding',  col: '#d6c7b2', hatch: 'solid' },
+  plaster:    { tr: 'Sıva',             en: 'Plaster / Render',   col: '#ece7df', hatch: 'dots' },
+  insul:      { tr: 'Isı yalıtımı',     en: 'Insulation',         col: '#f6d365', hatch: 'insul' },
+  brick:      { tr: 'Tuğla / duvar',    en: 'Brick / Masonry',    col: '#c26b4a', hatch: 'brick' },
+  concrete:   { tr: 'Betonarme',        en: 'Concrete',           col: '#9ca3af', hatch: 'concrete' },
+  stud:       { tr: 'U-C profil + yün', en: 'Stud + Rockwool',    col: '#cbd5e1', hatch: 'stud' },
+  drywall:    { tr: 'Alçıpan',          en: 'Drywall / Gypsum',   col: '#f1f5f9', hatch: 'dots' },
+  screed:     { tr: 'Şap',              en: 'Screed',             col: '#b8bec7', hatch: 'dots' },
+  waterproof: { tr: 'Su yalıtımı',      en: 'Waterproofing',      col: '#334155', hatch: 'solid' },
+  timber:     { tr: 'Ahşap / karkas',   en: 'Timber / Framing',   col: '#b08968', hatch: 'wood' },
+  finish:     { tr: 'Kaplama / döşeme', en: 'Surface finish',     col: '#c79b6d', hatch: 'solid' },
+  air:        { tr: 'Hava boşluğu',     en: 'Air cavity',         col: '#e0f2fe', hatch: 'none' },
+};
+const COMP_PRESETS = {
+  wall_brick_insul: {
+    kind: 'wall', tr: 'Mantolamalı tuğla (29 cm)', en: 'Insulated brick (29 cm)',
+    layers: [
+      { role: 'plaster', t: 2, col: '#ece7df' },
+      { role: 'insul', t: 6, col: '#f6d365' },
+      { role: 'brick', t: 19, col: '#c26b4a' },
+      { role: 'plaster', t: 2, col: '#f5f1e8' },
+    ],
+  },
+  wall_drywall: {
+    kind: 'wall', tr: 'Alçıpan bölme (12.5 cm)', en: 'Drywall partition (12.5 cm)',
+    layers: [
+      { role: 'drywall', t: 1.5, col: '#f1f5f9' },
+      { role: 'stud', t: 9.5, col: '#cbd5e1' },
+      { role: 'drywall', t: 1.5, col: '#f1f5f9' },
+    ],
+  },
+  wall_concrete: {
+    kind: 'wall', tr: 'Yalıtımlı beton (32 cm)', en: 'Insulated concrete (32 cm)',
+    layers: [
+      { role: 'cladding', t: 2, col: '#d6c7b2' },
+      { role: 'insul', t: 8, col: '#f6d365' },
+      { role: 'concrete', t: 20, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#f5f1e8' },
+    ],
+  },
+  slab_floor: {
+    kind: 'slab', tr: 'Standart döşeme (24 cm)', en: 'Standard floor slab (24 cm)',
+    layers: [
+      { role: 'finish', t: 2, col: '#c79b6d', fin: 'wood' },
+      { role: 'screed', t: 5, col: '#b8bec7' },
+      { role: 'concrete', t: 15, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#ece7df' },
+    ],
+  },
+  slab_terrace: {
+    kind: 'slab', tr: 'Yalıtımlı teras (32 cm)', en: 'Insulated terrace (32 cm)',
+    layers: [
+      { role: 'finish', t: 2, col: '#cbd5e1', fin: 'tile' },
+      { role: 'screed', t: 5, col: '#b8bec7' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 8, col: '#f6d365' },
+      { role: 'concrete', t: 15, col: '#9ca3af' },
+      { role: 'plaster', t: 1, col: '#ece7df' },
+    ],
+  },
+  roof_pitched: {
+    kind: 'roof', tr: 'Eğimli çatı (26 cm)', en: 'Pitched roof build-up (26 cm)',
+    layers: [
+      { role: 'finish', t: 3, col: '#b45309' },
+      { role: 'air', t: 3, col: '#e0f2fe' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 12, col: '#f6d365' },
+      { role: 'timber', t: 5, col: '#b08968' },
+      { role: 'drywall', t: 2, col: '#f1f5f9' },
+    ],
+  },
+  roof_flat: {
+    kind: 'roof', tr: 'Düz sıcak çatı (30 cm)', en: 'Flat warm roof (30 cm)',
+    layers: [
+      { role: 'finish', t: 4, col: '#a8a29e', fin: 'gravel' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 10, col: '#f6d365' },
+      { role: 'concrete', t: 13, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#ece7df' },
+    ],
+  },
+};
+const hasComp = o => !!(o && Array.isArray(o.comp) && o.comp.length > 0);
+function compTotalT(comp) {
+  if (!Array.isArray(comp) || !comp.length) return 0;
+  return Math.round(comp.reduce((s, l) => s + (+l.t || 0), 0) * 10) / 10;
+}
+function compPreset(id) {
+  const p = COMP_PRESETS[id];
+  return p ? p.layers.map(l => Object.assign({}, l)) : null;
+}
+function compLayerCol(l) {
+  return (l && /^#[0-9a-f]{6}$/i.test(l.col)) ? l.col : ((COMP_ROLES[l && l.role] || COMP_ROLES.concrete).col);
+}
+function compLayerHatch(l) {
+  return (COMP_ROLES[l && l.role] || COMP_ROLES.concrete).hatch || 'solid';
+}
+function syncCompThickness(o, kind) {
+  if (!hasComp(o)) return;
+  const tot = compTotalT(o.comp);
+  if (!(tot > 0)) return;
+  if (kind === 'wall') o.t = clamp(tot, 3, 100);
+  else if (kind === 'slab') o.t = clamp(tot, 5, 100);
+  else if (kind === 'room') o.slabT = clamp(tot, 0, 200);
+  else if (kind === 'roof' || o.k === 'roof') {
+    o.th = clamp(tot, 2, 80);
+    if (typeof isParamRoof === 'function' && isParamRoof(o) && typeof roofHeight === 'function') o.h = roofHeight(o);
+  }
+}
+function scaleCompThickness(o, newT, kind) {
+  if (!hasComp(o) || !(newT > 0)) return;
+  const oldT = compTotalT(o.comp); if (!(oldT > 0)) return;
+  const k = newT / oldT;
+  let big = 0;
+  o.comp.forEach((l, i) => {
+    l.t = Math.max(0.5, Math.round(l.t * k * 10) / 10);
+    if (l.t > o.comp[big].t) big = i;
+  });
+  const diff = Math.round((newT - compTotalT(o.comp)) * 10) / 10;
+  if (Math.abs(diff) >= 0.1 && o.comp[big].t + diff >= 0.5) o.comp[big].t = Math.round((o.comp[big].t + diff) * 10) / 10;
+  syncCompThickness(o, kind);
+}
+const COMP_FIN_RE = /^(wood|tile|carpet|marble|concrete|stone|grass|water|gravel|deck|asphalt|tex:[\w-]{1,32})$/;
+function cleanComp(o, kind) {
+  if (!o || o.comp == null) return;
+  if (kind === 'wall' && o.wt && o.wt !== 'solid') { delete o.comp; return; }
+  const src = typeof o.comp === 'string' ? compPreset(o.comp) : o.comp;
+  if (!Array.isArray(src) || !src.length) { delete o.comp; return; }
+  const out = [];
+  for (const raw of src) {
+    if (!raw || typeof raw !== 'object' || out.length >= COMP_MAX) continue;
+    const t = Math.round((+raw.t || 0) * 10) / 10;
+    if (!(t > 0)) continue;
+    const role = Object.prototype.hasOwnProperty.call(COMP_ROLES, raw.role) ? raw.role : 'concrete';
+    const l = { role, t: clamp(t, 0.5, 100) };
+    if (typeof raw.name === 'string' && raw.name.trim()) l.name = raw.name.trim().slice(0, 40);
+    if (typeof raw.col === 'string' && /^#[0-9a-f]{6}$/i.test(raw.col)) l.col = raw.col.toLowerCase();
+    if (typeof raw.fin === 'string' && COMP_FIN_RE.test(raw.fin)) l.fin = raw.fin;
+    out.push(l);
+  }
+  if (!out.length) { delete o.comp; return; }
+  o.comp = out;
+  syncCompThickness(o, kind);
+}
+/* COMP-LAYERS:END */
+// Compound-layer helper for tools (#236): set / clear a layer stack from tool arguments; throws on an unusable list
+function applyComp(o, kind, v) {
+  if (v === null || v === undefined || (Array.isArray(v) && !v.length)) { delete o.comp; return; }
+  if (kind === 'wall' && o.wt && o.wt !== 'solid') throw new Error('comp only works on solid walls');
+  if (typeof v === 'string' && !COMP_PRESETS[v]) throw new Error('comp preset must be one of ' + Object.keys(COMP_PRESETS).join(', '));
+  if (typeof v === 'string' && COMP_PRESETS[v].kind !== (kind === 'room' ? 'slab' : kind)) throw new Error('preset "' + v + '" is for ' + COMP_PRESETS[v].kind + 's');
+  o.comp = typeof v === 'string' ? v : JSON.parse(JSON.stringify(v)); cleanComp(o, kind);
+  if (!o.comp) throw new Error('comp must be a preset id or a list of { role, t (cm), col?, fin?, name? } layers');
+}
 // Eğri duvar (#202): w.bulge = a → b kirişinin ortasından normal (−uy, ux) yönünde yayın tepe noktasına uzaklık (cm); |bulge| ≤ kiriş / 2, < 0.5 = düz. app.js setBulge / cleanBulge ile aynı.
 const BULGE_MIN = 0.5;
 function setBulge(w, v) {
@@ -3279,6 +3437,7 @@ function mkWall(f, a) {
   if (a.color) w.color = String(a.color);
   if (LOW_WALL[w.wt]) { const d = (w.wt === 'fence' && FENCE_SPEC[a.fs]) || LOW_WALL[w.wt]; if (a.h == null) w.h = d.h; if (a.t == null) w.t = d.t; }
   cleanMullions(w, a);
+  if (a.comp != null) applyComp(w, 'wall', a.comp);
   if (a.bulge != null) { w.bulge = a.bulge; cleanBulge(w); }
   if (wLen(w) <= 0) throw new Error('Wall length must be > 0');
   f.walls.push(w);
@@ -3636,6 +3795,7 @@ function mkFurn(f, a) {
     if (a.ridge != null) o.ridge = num(a.ridge, 0, 'ridge'); if (a.ridgeDir === 'd') o.ridgeDir = 'd'; if (a.hip != null) o.hip = num(a.hip, 0, 'hip');
     o.over = a.over != null ? num(a.over, 50, 'over') : flat ? 0 : 50; o.th = a.th != null ? num(a.th, 20, 'th') : 20; o.rmat = a.rmat || (flat ? 'concrete' : 'tile');
     if (a.elev == null) o.elev = +f.wallH > 0 ? +f.wallH : P.wallH; o.icon = ''; cleanRoof(o);
+    if (a.comp != null) applyComp(o, 'roof', a.comp);
   }
   f.furn.push(o);
   return o;
@@ -3671,6 +3831,7 @@ function mkSlab(f, a) {
     off: Math.min(3000, Math.max(-3000, +a.offset || 0)),
     pts,
   };
+  if (a.comp != null) applyComp(s, 'slab', a.comp);
   f.slabs.push(s);
   return s;
 }
@@ -4151,6 +4312,7 @@ tool('add_wall',
     mul: { type: 'number', description: 'Curtain walls only: vertical mullion spacing in cm (20..1000, default 120).' },
     mulN: { type: 'integer', description: 'Curtain walls only: number of intermediate vertical mullions (0 = one uninterrupted pane; overrides mul).' },
     tr: { type: 'number', description: 'Curtain walls only: horizontal transom spacing in cm (0 = none, or 20..1000).' },
+    comp: { description: 'Compound layers (#236): a preset id (' + Object.keys(COMP_PRESETS).join(', ') + ') or an ordered list of { role, t (cm), col?, fin?, name? } from exterior/face 1 to interior/face 2. Roles: ' + Object.keys(COMP_ROLES).join(', ') + '. The wall thickness becomes the layer sum. Solid walls only.' },
     trN: { type: 'integer', description: 'Curtain walls only: number of intermediate horizontal transoms (0..100; 0 = none; overrides tr).' },
     rs: { type: 'string', enum: ['bars', 'glass', 'cable', 'solid'], description: 'Railings only: style - "bars" (vertical balusters, default), "glass" (glass panel), "cable" (horizontal bars / cable) or "solid" (parapet).' },
     fs: { type: 'string', enum: ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'], description: 'Garden fences only: style - "picket" (wood pickets, default), "stone" (stone garden wall, 150 / 35), "brick" (brick wall with piers, 160 / 25), "iron" (stone base + wrought-iron pickets, 170 / 30), "slats" (horizontal privacy slats, 180 / 8), "mesh" (wire mesh / panel, 150 / 5) or "hedge" (140 / 60). Height / thickness default to the style when omitted.' },
@@ -4231,6 +4393,7 @@ tool('add_furniture',
     h: { type: 'number', description: 'Override height (cm, 3D).' },
     color: { type: 'string', description: 'Override color (#hex).' },
     elev: { type: 'number', description: 'Height above the floor in cm (-500..500; negative = below the floor), for wall-mounted items (TV, cabinet, mirror, shelf). Wall items (tvw, art, shelfW, ac, cabU, wmirror) default to a typical height; everything else defaults to 0. A roof defaults to the floor wall height (top of the walls).' },
+    comp: { description: 'catalogId "roof" only (#236): compound layers, preset id (roof_pitched, roof_flat) or list of { role, t, col?, fin?, name? } from the outside in; th becomes the layer sum.' },
     roofType: { type: 'string', enum: Object.keys(ROOF_TYPES), description: 'catalogId "roof" only: flat | gable | hip | shed. Default gable. w × d = footprint at the wall line (the eaves overhang it); h is derived.' },
     pitch: { type: 'number', description: 'Roof only: slope in degrees (1–75, default 30; ignored for flat).' },
     ridge: { type: 'number', description: 'Gable / hip only: ridge offset as a fraction of the depth across the ridge (-0.45..0.45, default 0 = centred).' },
@@ -4277,6 +4440,7 @@ tool('add_slab',
     floorPattern: { type: 'string', description: 'Top finish: ' + FINISH_DOC + '. Default concrete.' },
     color: { type: 'string', description: '#hex tint. Default: neutral concrete.' },
     thickness: { type: 'number', description: 'cm, 5..100. Default 20.' },
+    comp: { description: 'Compound layers (#236): preset id (slab_floor, slab_terrace) or list of { role, t, col?, fin?, name? } from top to bottom; thickness becomes the layer sum.' },
     offset: { type: 'number', description: 'Level offset in cm (negative = lower than the floor, e.g. -3 for a balcony). Default 0.' },
     floorIndex: floorArg,
   },
@@ -4589,7 +4753,9 @@ tool('update_object',
     if ('id' in props) delete props.id;
     // convenience: rooms store the pattern under "floor" (app schema)
     if ((found.kind === 'room' || found.kind === 'slab') && 'floorPattern' in props) { props.floor = props.floorPattern; delete props.floorPattern; }
+    const compIn = 'comp' in props ? props.comp : undefined; delete props.comp;
     Object.assign(found.o, props);
+    if (compIn !== undefined) { if (found.kind === 'wall' || found.kind === 'slab' || found.kind === 'room' || (found.kind === 'furn' && found.o.k === 'roof')) applyComp(found.o, found.kind === 'furn' ? 'roof' : found.kind, compIn); else throw new Error('comp only applies to walls, slabs, rooms and roofs'); }
     if ('hidden' in props) { if (found.o.hidden) found.o.hidden = true; else delete found.o.hidden; }
     // sanity checks after merge
     if (found.kind === 'op' && found.o.wall && !f.walls.some(w => w.id === found.o.wall))

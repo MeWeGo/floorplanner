@@ -492,7 +492,8 @@ function roofCut(faces, holes) {
 // dünya çokgenini eşyanın yerel cm'ine (dönüş geri alınır): furnCorners'ın tersi
 function roofLocalPts(o, pts) { const r = (o.rot || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return pts.map(p => { const dx = p.x - o.x, dy = p.y - o.y; return { x: dx * c + dy * s, y: -dx * s + dy * c }; }); }
 function roof3D(g, o, C) {
-  const pos = [], uv = [], kind = isParamRoof(o) ? ROOF_SURF[roofP(o).mat] : null, tl = kind ? surfTile(kind) : null;
+  const cOn = typeof hasComp === 'function' && hasComp(o), cTop = cOn ? o.comp[0] : null, cBot = cOn ? o.comp[o.comp.length - 1] : null;
+  const pos = [], uv = [], bPos = [], kind = isParamRoof(o) ? ROOF_SURF[roofP(o).mat] : null, tl = kind ? surfTile(kind) : null;
   const holes = (C.roofVoids || []).map(v => roofLocalPts(o, v.pts)), cut = roofCut(roofFaces(o), holes);
   for (const [f0, hs] of [...cut.faces, ...cut.lining.map(q => [q, []])]) {
     // baskın normal eksenine izdüşür, ShapeUtils ile üçgenle (çatı açıklıkları delik olarak)
@@ -501,14 +502,25 @@ function roof3D(g, o, C) {
     const v2 = p => new THREE.Vector2(p[i0], p[i1]);
     let tris; try { tris = THREE.ShapeUtils.triangulateShape(f0.map(v2), hs.map(h => h.map(v2))); } catch (e) { tris = []; }
     if (!tris.length && !hs.length) for (let i = 1; i + 1 < f0.length; i++) tris.push([0, i, i + 1]);
+    const isBot = cOn && nz < -0.05;
     // UV (cm / desen tekrarı): u yüzün yatay doğrultusu (saçağa paralel), v eğim boyunca yukarı; yatay yüzde plan x / y
     const nl = Math.hypot(nx, ny, nz) || 1, hx = Math.hypot(nx, ny) / nl < 1e-3 ? [1, 0, 0] : [-ny / Math.hypot(nx, ny), nx / Math.hypot(nx, ny), 0];
     let sv = [ny * hx[2] - nz * hx[1], nz * hx[0] - nx * hx[2], nx * hx[1] - ny * hx[0]].map(v => v / nl); if (Math.hypot(nx, ny) / nl < 1e-3) sv = [0, -1, 0]; else if (sv[2] < 0) sv = sv.map(v => -v);
-    for (const t of tris) for (const k of t) { const p = f[k]; pos.push(p[0], p[2], p[1]); if (tl) uv.push((p[0] * hx[0] + p[1] * hx[1]) / tl[0], (p[0] * sv[0] + p[1] * sv[1] + p[2] * sv[2]) / tl[1]); } // plan (x, y) → Three (x, z); z → yukarı
+    for (const t of tris) for (const k of t) {
+      const p = f[k];
+      if (isBot) { bPos.push(p[0], p[2], p[1]); }
+      else { pos.push(p[0], p[2], p[1]); if (tl) uv.push((p[0] * hx[0] + p[1] * hx[1]) / tl[0], (p[0] * sv[0] + p[1] * sv[1] + p[2] * sv[2]) / tl[1]); } // plan (x, y) → Three (x, z); z → yukarı
+    }
   }
-  if (!pos.length) return;
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (tl) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
-  const col = o.color || '#b45309', m = new THREE.Mesh(geo, C.mat(kind && C.det ? sf(kind, col) : col)); m.castShadow = m.receiveShadow = true; g.add(m);
+  const topCol = (cTop && compLayerCol(cTop)) || o.color || '#b45309';
+  if (pos.length) {
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (tl) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, C.mat(kind && C.det ? sf(kind, topCol) : topCol)); m.castShadow = m.receiveShadow = true; g.add(m);
+  }
+  if (bPos.length) {
+    const bGeo = new THREE.BufferGeometry(); bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3)); bGeo.computeVertexNormals();
+    const bm = new THREE.Mesh(bGeo, C.mat(compLayerCol(cBot))); bm.castShadow = bm.receiveShadow = true; g.add(bm);
+  }
 }
 function furn3D(g, o, C) {
   if (Array.isArray(o.parts) && o.parts.length) return parts3D(g, o, C); // çok parçalı mobilya (parts şeması v1)

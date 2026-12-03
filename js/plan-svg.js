@@ -334,7 +334,8 @@ function wallSvg(w, live, f) {
     s += lowWallSvg(w, C, f);
   } else {
     s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.wall}" stroke-width="${w.t}" stroke-linecap="butt" pointer-events="none"/>`;
-    if ((w.color || wallFaced(w)) && !C.outline) s += wallPaintSvg(w);
+    if (typeof hasComp === 'function' && hasComp(w) && !C.outline) s += wallCompSvg(w, C);
+    else if ((w.color || wallFaced(w)) && !C.outline) s += wallPaintSvg(w);
   }
   if (hasPos) {
     const pv = w[wallPivot(w)], curIdx = clamp(w.posIdx ?? 0, 0, w.angles.length - 1);
@@ -403,7 +404,12 @@ function fenceSvg(w, C, p, q, s0, e0, at, nx, ny, sw, col) {
    Alanların hepsi isteğe bağlı: eski projeler aynen açılır. wallFace() tek okuyucudur. */
 const WALL_FINS = ['none', 'wood', 'tile', 'marble', 'concrete', 'stone', 'deck'];
 const WALL_FACE_KEYS = ['c1', 'c2', 'f1', 'f2'];
-function wallFace(w, i) { const c = w['c' + i] || w.color || null, f = w['f' + i]; return { col: c, fin: f && f !== 'none' ? f : null }; }
+function wallFace(w, i) {
+  const cl = typeof hasComp === 'function' && hasComp(w) ? (i === 1 ? w.comp[0] : w.comp[w.comp.length - 1]) : null;
+  const c = w['c' + i] || (cl ? compLayerCol(cl) : null) || w.color || null;
+  const f = w['f' + i] || (cl && cl.fin) || null;
+  return { col: c, fin: f && f !== 'none' ? f : null };
+}
 const wallFaced = w => WALL_FACE_KEYS.some(k => w[k]);
 function wallFinOpts() { const a = getFloors(), o = {}; for (const k of WALL_FINS) o[k] = a[k]; for (const t of (P.textures || [])) o['tex:' + t.id] = '🖼 ' + esc(t.name); return o; }
 // yüzün baktığı oda ("Mutfak tarafı"), yoksa pusula yönü ("Kuzey yüzü"); kuzey = −y
@@ -415,7 +421,7 @@ function wallFaceName(w, i, f = F()) {
   const k = Math.round(((Math.atan2(nx, -ny) * 180 / Math.PI + 360) % 360) / 45) % 8;
   return L(['Kuzey', 'Kuzeydoğu', 'Doğu', 'Güneydoğu', 'Güney', 'Güneybatı', 'Batı', 'Kuzeybatı'][k] + ' yüzü', ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'][k] + ' face');
 }
-function wallFaceSwap(w) { for (const [a, b] of [['c1', 'c2'], ['f1', 'f2']]) { const x = w[a], y = w[b]; if (y != null) w[a] = y; else delete w[a]; if (x != null) w[b] = x; else delete w[b]; } }
+function wallFaceSwap(w) { for (const [a, b] of [['c1', 'c2'], ['f1', 'f2']]) { const x = w[a], y = w[b]; if (y != null) w[a] = y; else delete w[a]; if (x != null) w[b] = x; else delete w[b]; } if (typeof hasComp === 'function' && hasComp(w)) w.comp.reverse(); }
 function cleanWallFaces(w) { for (const k of ['c1', 'c2']) if (w[k] != null && !/^#[0-9a-f]{6}$/i.test(w[k])) delete w[k]; for (const k of ['f1', 'f2']) if (w[k] != null && (typeof w[k] !== 'string' || w[k] === 'none' || !(FLOORS[w[k]] || texIdOf(w[k])))) delete w[k]; }
 function wallPaintSvg(w) {
   const L = wLen(w); if (L < 1) return '';
@@ -426,6 +432,40 @@ function wallPaintSvg(w) {
     const fc = wallFace(w, sg > 0 ? 1 : 2), fk = finishKind(fc.fin); if (!fc.col && !fk) continue;
     const ln = st => `<line x1="${w.a.x + nx * o * sg}" y1="${w.a.y + ny * o * sg}" x2="${w.b.x + nx * o * sg}" y2="${w.b.y + ny * o * sg}" stroke="${st}" stroke-width="${sw}" pointer-events="none"/>`;
     s += ln(fc.col || pal().sub); if (fk) s += ln(`url(#${finishPat(fk)})`);
+  }
+  return s;
+}
+// Katmanlı duvar 2B (#236): yakınlaşınca veya dışa aktarımda katman bantları + ayırma çizgileri (Yüz 1 +n → Yüz 2 -n)
+function wallCompSvg(w, C = pal()) {
+  if (!hasComp(w) || !isSolidWall(w)) return '';
+  const L = wLen(w); if (L < 1) return '';
+  const z = typeof view === 'object' && view ? view.z : 1;
+  const exporting = typeof ui === 'object' && ui && ui.exporting;
+  if (!exporting && w.t * z < 8) return !C.outline && (w.color || wallFaced(w)) ? wallPaintSvg(w) : '';
+  const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux;
+  const tot = compTotalT(w.comp) || 1, bw = C.outline ? Math.max(0.6, 0.9 * lwK('wall')) : Math.max(0.7, Math.min(1.6, 1.1 / Math.max(0.3, z)));
+  let s = '', acc = 0;
+  for (let i = 0; i < w.comp.length; i++) {
+    const l = w.comp[i], frac = (+l.t || 0) / tot, lw = w.t * frac;
+    const offMid = w.t / 2 - (acc + lw / 2);
+    if (!C.outline && lw > 0.3) {
+      const col = i === 0 && w.c1 ? w.c1 : i === w.comp.length - 1 && w.c2 ? w.c2 : compLayerCol(l);
+      const ax = w.a.x + nx * offMid, ay = w.a.y + ny * offMid, bx = w.b.x + nx * offMid, by = w.b.y + ny * offMid;
+      s += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${col}" stroke-width="${Math.max(0.4, lw - bw * 0.4)}" stroke-linecap="butt" pointer-events="none"/>`;
+    }
+    acc += lw;
+    if (i < w.comp.length - 1) {
+      const offB = w.t / 2 - acc;
+      const ax = w.a.x + nx * offB, ay = w.a.y + ny * offB, bx = w.b.x + nx * offB, by = w.b.y + ny * offB;
+      s += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${C.outline ? C.sub : C.wall}" stroke-width="${bw}" stroke-opacity="${C.outline ? 0.85 : 0.7}" stroke-linecap="butt" pointer-events="none"/>`;
+    }
+  }
+  if (!C.outline) {
+    const ew = Math.max(1, Math.min(2.2, w.t * 0.08));
+    for (const sg of [-1, 1]) {
+      const o = sg * (w.t / 2 - ew / 2);
+      s += `<line x1="${w.a.x + nx * o}" y1="${w.a.y + ny * o}" x2="${w.b.x + nx * o}" y2="${w.b.y + ny * o}" stroke="${C.wall}" stroke-width="${ew}" stroke-linecap="butt" pointer-events="none"/>`;
+    }
   }
   return s;
 }
@@ -464,6 +504,7 @@ function wallHollowSvg(f) {
   for (const j of wallJoints({ walls: innerWalls })) {
     s += `<polygon points="${j.poly.map(p => p.x + ',' + p.y).join(' ')}" fill="${C.bg}" stroke="${C.bg}" stroke-width="0.6" stroke-linejoin="round" pointer-events="none"/>`;
   }
+  if (typeof hasComp === 'function') for (const w of solids) if (hasComp(w)) s += wallCompSvg(w, C);
   return s;
 }
 function wallDimSvg(w) {
