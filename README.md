@@ -65,7 +65,7 @@ After that, the agent's changes show up live, and it can read your edits too. Wh
 | `K` / `Y` | Slab / Floor void | `J` | CAD outline view |
 | `L` | Section line | `:` | Command line (find anything) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `[` / `]` | Rotate 15° |
-| `Ctrl+C` / `V` / `D` | Copy / Paste / Duplicate | `0` | Fit view |
+| `Ctrl+C` / `V` / `D` | Copy / Paste / Duplicate (`Ctrl+Shift+V`: paste in place) | `0` | Fit view |
 | `WASD` *(3D)* | Fly / walk | `Esc` | Cancel / leave |
 
 Every other shortcut is listed under **❓ Help** in the app. Right-click (or press and hold on touch) any object for its actions.

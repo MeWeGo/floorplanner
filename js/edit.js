@@ -646,7 +646,26 @@ function variantBodyHtml() {
   <div class="row"><button class="btn sm" data-act="varSave" title="${L('Mevcut konumu/boyutu bu düzene kaydet', 'Save current position/size to this layout')}">💾 ${L('Kaydet', 'Save')}</button><button class="btn sm primary" data-act="varNew">➕ ${L('Yeni', 'New')}</button>${vars.length >= 2 ? `<button class="btn sm" data-act="varNext" title="${L('Sıradaki düzene geç', 'Cycle to next layout')}">↻</button>` : ''}<button class="btn sm" data-act="varDel" style="color:var(--danger)" title="${L('Bu düzeni sil', 'Delete this layout')}">🗑</button></div>
   <p class="muted" style="margin:4px 0 6px">${L('Aktif düzendeki konum ve boyut değişiklikleri otomatik kaydedilir. Tuvalde "👆 Tıkla" göstergesine tıklayarak düzenler arasında geçin.', 'Position & size changes in the active layout are auto-saved. Click the "👆 Click me" badge on canvas to cycle layouts.')}</p>`;
 }
-function copySel() { ui.clip = selObjs().map(({ kind, o }) => { const c = JSON.parse(JSON.stringify(o)); delete c.lock; return { kind, o: c }; }); pasteN = 0; if (ui.clip.length) toast(ui.clip.length + L(' nesne kopyalandı · başka bir sekmede de yapıştırılabilir', ' object(s) copied · can be pasted in another tab too')); syncTouchBar(); }
+function copySel() {
+  const f = F(), seen = new Set(), clip = [];
+  const add = (kind, o) => {
+    if (!o || seen.has(o.id)) return;
+    seen.add(o.id);
+    const c = JSON.parse(JSON.stringify(o));
+    delete c.lock;
+    clip.push({ kind, o: c });
+  };
+  const os = selObjs();
+  for (const { kind, o } of os) add(kind, o);
+  const wIds = new Set(os.filter(x => x.kind === 'wall').map(x => x.o.id));
+  if (wIds.size && f && f.ops) for (const op of f.ops) if (!op.hidden && wIds.has(op.wall)) add('op', op);
+  ui.clip = clip;
+  ui.clipFloor = f ? f.id : null;
+  ui.clipPasted = {};
+  pasteN = 0;
+  if (ui.clip.length) toast(ui.clip.length + L(' nesne kopyalandı · başka bir sekmede de yapıştırılabilir', ' object(s) copied · can be pasted in another tab too'));
+  syncTouchBar();
+}
 function clipCenter(items) {
   const bb = selectionBounds((items || []).filter(x => x.kind !== 'op'));
   return bb ? { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 } : null;
@@ -654,13 +673,25 @@ function clipCenter(items) {
 function paste(fromSel, at = null) {
   if (fromSel) copySel();
   const items = ui.clip; if (!items || !items.length) return;
+  const f = F();
+  const isPlace = at === 'place';
   const isPt = !!(at && typeof at === 'object' && isFinite(at.x) && isFinite(at.y));
-  if (at == null) pasteN++;
   let dx = 0, dy = 0;
-  if (at == null) { dx = dy = 40 * pasteN; }
-  else if (isPt) { const c = clipCenter(items); if (c) { dx = Math.round((at.x - c.x) * 100) / 100; dy = Math.round((at.y - c.y) * 100) / 100; } }
+  if (isPlace) {
+    dx = dy = 0;
+    if (f && f.id) (ui.clipPasted = ui.clipPasted || {})[f.id] = Math.max(1, (ui.clipPasted[f.id] || 0));
+  } else if (at == null) {
+    if (f && f.id && ui.clipFloor && ui.clipFloor !== f.id) {
+      const n = (ui.clipPasted && ui.clipPasted[f.id]) || 0;
+      (ui.clipPasted = ui.clipPasted || {})[f.id] = n + 1;
+      dx = dy = 40 * n;
+    } else {
+      pasteN++;
+      dx = dy = 40 * pasteN;
+    }
+  } else if (isPt) { const c = clipCenter(items); if (c) { dx = Math.round((at.x - c.x) * 100) / 100; dy = Math.round((at.y - c.y) * 100) / 100; } }
   else { dx = dy = at; }
-  const f = F(), idm = {}, gmap = {}, ids = [];
+  const idm = {}, gmap = {}, ids = [];
   const mv = p => ({ x: p.x + dx, y: p.y + dy });
   for (const { kind, o } of items) {
     if (kind === 'op') continue;
@@ -812,6 +843,7 @@ function syncTouchBar() {
 
 /* Esc (2B) ve yerleştirirken R / S: klavye ve dokunmatik eylem çubuğu aynı yolu kullanır */
 function escTool() {
+  if (ui.txPick) { ui.txPick = null; return; } // doku kenarı seçimi iptal (#249)
   if (ui.hpAdd) { ui.hpAdd = null; renderProps(); return; } // eğim noktası ekleme biter
   if (tool === 'attach') { ui.attRef = null; setTool('select'); return; } // yüzeye bağla (#96): Esc bitirir
   if (ui.draw || ui.polyPts || ui.dimStart || ui.calib || ui.pen || ui.mAxis || ui.secStart || ui.dr) { ui.dr = null; ui.draw = null; ui.polyPts = null; ui.dimStart = null; ui.calib = null; ui.pen = null; ui.mAxis = null; ui.secStart = null; ui.typed = ''; render(); }
@@ -878,7 +910,7 @@ function cmdList() {
     act('furnstudio', '🧩', 'Mobilya stüdyosu: yeni mobilya', 'Furniture studio: new furniture', '', () => fsNew(), false, 'create furniture builder editor parts mobilya oluştur parça'),
     act('autodims', '📐', 'Otomatik ölçülendir (odalar + dış zincirler)', 'Auto-dimension (rooms + outer chains)', '', () => autoDimsRun(), false, 'dimension dimensions ölçü ölçülendirme otomatik auto chain zincir'),
     act('units', '📏', 'Birim: metre ↔ fit-inç', 'Units: metric ↔ feet & inches', '', () => setUnits(isImp() ? 'metric' : 'imperial'), true, 'units imperial metric feet inches ft in birim fit inç metre'),
-    act('elev', '📐', 'Görünüşler ve kesitler', 'Elevations & sections', '', () => archModal('elev:south'), true, 'facade cephe drawing çizim'),
+    act('elev', '📐', 'Görünüşler ve kesitler', 'Elevations & sections', '', () => showElev(true, 'elev:south'), true, 'facade cephe drawing çizim'),
     act('elevmain', '📐', 'Ana tuvalde görünüş / kesit', 'Elevation / section on main canvas', '', () => showElev(!ui.viewElev), true, 'facade cephe elevation section görünüş kesit'),
     act('furnLabel', '🔤', 'Mobilya yazılarını göster / gizle', 'Show / hide furniture labels', '', () => { layersVis.furnLabel = !layersVis.furnLabel; refresh(); }, false, 'etiket label text yazı tefriş'),
     act('furnIcon', '🙂', 'Mobilya simgelerini (emoji) göster / gizle', 'Show / hide furniture icons (emoji)', '', () => { layersVis.furnIcon = !layersVis.furnIcon; refresh(); }, false, 'emoji icon simge ikon tefriş'),
@@ -986,7 +1018,7 @@ window.addEventListener('keydown', e => {
       }
       if (k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); return; }
       if (k === 'c') { copySel(); return; }
-      if (k === 'v') { paste(false); return; }
+      if (k === 'v') { e.preventDefault(); paste(false, e.shiftKey ? 'place' : null); return; }
       if (k === 'd') { e.preventDefault(); paste(true); return; }
       return;                                   // never feed Ctrl+… to the walk keys
     }
@@ -1001,7 +1033,7 @@ window.addEventListener('keydown', e => {
     if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (k === 'y') { e.preventDefault(); redo(); }
     else if (k === 'c') copySel();
-    else if (k === 'v') paste(false);
+    else if (k === 'v') { e.preventDefault(); paste(false, e.shiftKey ? 'place' : null); }
     else if (k === 'd') { e.preventDefault(); paste(true); }
     else if (k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); }
     else if (k === 'a') { e.preventDefault(); sel = allPickableIds(); refresh(); }

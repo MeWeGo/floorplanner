@@ -10,6 +10,9 @@ const { read, markerBlock, fnSrcOf, wallTopSrc } = require('./helpers/repo');
 const src = read('app.js');
 const CURVE = markerBlock(src, 'CURVED-WALL'); // eğri duvar yardımcıları (#202): visFloor / mkOp / layerStrings çağırır
 const fnSrc = name => fnSrcOf(src, name);
+const cl = n => { const m = src.match(new RegExp('^const ' + n + '\\b[^\\n]*', 'm')); assert.ok(m, n); return m[0]; };
+// CAD pen hierarchy (#245): the real constants and helpers
+const CADBLK = ['CAD_PENS', 'CAD_PEN_LW', 'CAD_PEN_MIN_MM', 'cadPenAdj', 'cadPenMm', 'isColumnFurn', 'cadWallRole', 'cadFurnRole', 'furnPenBase'].map(cl).join('\n') + '\n' + fnSrc('cadPen') + '\n' + fnSrc('cadInk');
 
 const env = new Function(`
   let lightMode = true;
@@ -28,7 +31,7 @@ const env = new Function(`
   const isLight = () => lightMode;
   const isLowWall = w => w.wt === 'railing' || w.wt === 'fence';
   const isAccFan = () => false, accFan = () => null; // accordion fan fill: accordion-fan.test.js
-  const lwK = () => 1, lwScale = s => s; // line weights: line-weights.test.js
+  let LWK = 1; const lwK = () => LWK, lwScale = s => s; // line weights: line-weights.test.js
   const railStyle = w => w.rs || 'bars';
   const curtainBays = w => Math.max(2, Math.round(wLen(w) / (w.mul || 120)));
   const wallPivot = w => w.pivot || 'a';
@@ -77,6 +80,8 @@ const env = new Function(`
   ${fnSrc('convexHull')}
   ${fnSrc('wallJoints')}
   ${fnSrc('pal')}
+  const txOf = () => null; // doku yönü: tx-texture-dir.test.js
+  ${fnSrc('finishPolySvg')}
   ${fnSrc('roomSvg')}
   ${fnSrc('slabSvg')}
   ${fnSrc('voidSvg')}
@@ -84,6 +89,7 @@ const env = new Function(`
   ${fnSrc('lowWallSvg')}
   ${fnSrc('jointsSvg')}
   ${fnSrc('wallHollowSvg')}
+  ${CADBLK}
   ${src.match(/const WALL_ELEV_MAX\s*=[^;\n]+;/)[0]}
   ${wallTopSrc(src)}
   ${fnSrc('isAccWall')}
@@ -103,9 +109,11 @@ const env = new Function(`
   const slopeSvg = () => ''; // slope points: surface-slope.test.js
   const terrainLayerSvg = () => '', siteZonesSvg = () => ''; // terrain contours / site zones: their own tests
   ${fnSrc('layerStrings')}
+  ${fnSrc('cadLayerStrings')}
   return {
     setMode(o) { Object.assign(ui, o); },
     setLight(v) { lightMode = v; },
+    setLw(v) { LWK = v; }, cadPen, cadPenMm, cadInk,
     pal, roomSvg, slabSvg, voidSvg, wallSvg, lowWallSvg,
     wallHollowSvg, opSvg, furnBody, furnCadSvg, partsSvg, furnSvg, layerStrings,
   };
@@ -150,8 +158,8 @@ test('wallHollowSvg() returns empty normally and carves hollow double-line walls
   assert.ok(hollow.includes('<polygon '), 'outline mode carves mitered interior corner joints');
   const olLayers = env.layerStrings(floor, true);
   assert.ok(!olLayers.walls.includes('data-paint="1"'), 'outline mode hides wall paint strips');
-  // T-junction stem w3 starts at (200, 0) on w1 -> extends -sw into w1 (-1.8)
-  assert.ok(hollow.includes('x1="200" y1="-1.8"'), 'T-junction throat opens into through-wall cavity');
+  // T-junction stem w3 starts at (200, 0) on w1 -> extends -sw into w1 (-5: 0.5 mm heavy wall pen at 1:100)
+  assert.ok(hollow.includes('x1="200" y1="-5"'), 'T-junction throat opens into through-wall cavity');
 });
 
 test('rooms, slabs and voids drop solid fills and hatch patterns in outline mode while keeping labels', () => {
@@ -249,4 +257,82 @@ test('setOutline() switches the 2D / CAD / 3D buttons and the footer checkbox; l
   // the J key and the command palette both toggle it
   assert.match(src, /if \(k === 'j'\) \{ setOutline\(!ui\.outline\); return; \}/);
   assert.match(src, /act\('outline',[^\n]+setOutline\(!ui\.outline\)/);
+});
+
+/* ---------- Architectural CAD pen hierarchy (#245) ---------- */
+const stk = (svg, re) => { const m = svg.match(re); assert.ok(m, 'no match ' + re); return m; };
+const swOf = (svg, tagRe) => +stk(svg, tagRe)[1];
+
+test('CAD pen widths follow column > heavy wall > wall > light wall > opening > stair / slab > furniture > annotation', () => {
+  const order = ['col', 'wallHeavy', 'wall', 'wallLight', 'op', 'stair', 'furn', 'anno'];
+  for (const N of [50, 100, 200]) {
+    const mm = order.map(r => env.cadPenMm(r, N));
+    for (let i = 1; i < mm.length; i++) assert.ok(mm[i - 1] >= mm[i], `${order[i - 1]} >= ${order[i]} at 1:${N}`);
+    assert.ok(mm[0] > mm[2] && mm[2] > mm[6], 'strict steps between column, wall and furniture');
+    for (const v of mm) assert.ok(v >= 0.07, 'never below the plotter minimum');
+  }
+  // scale aware: 1:50 draws heavier pens than 1:100, 1:200 lighter
+  for (const r of order) assert.ok(env.cadPenMm(r, 50) >= env.cadPenMm(r, 100) && env.cadPenMm(r, 100) >= env.cadPenMm(r, 200), r);
+  assert.ok(env.cadPenMm('col', 50) <= 0.7 * 1.25 + 1e-9 && env.cadPenMm('col', 200) >= 0.7 * 0.75 - 1e-9, 'adjustment stays within ±25 %');
+});
+
+test('cadPen: real mm on paper through ui.pen, P.lw multipliers on top, screen minimum in px', () => {
+  env.setMode({ exporting: true, outline: true, pen: { N: 100, cmPerMm: 10 } });
+  env.setLw(1);
+  const base = env.cadPen('wall');
+  assert.ok(Math.abs(base - 0.35 * 10) < 1e-9, '0.35 mm at 1:100 = 3.5 cm');
+  env.setLw(2);
+  assert.ok(Math.abs(env.cadPen('wall') - 2 * base) < 1e-9, 'P.lw.wall x2 doubles the wall pen');
+  env.setLw(1);
+  env.setMode({ exporting: false, outline: true, pen: null });
+  assert.ok(env.cadPen('anno') >= 0.5 / 0.5 - 1e-9, 'on screen never thinner than 0.5 px');
+  env.setMode({ pen: null, exporting: false, outline: false });
+});
+
+test('CAD layers: columns heavier and darker than furniture, partitions thinner than heavy walls, ink from the pen palette on white paper', () => {
+  env.setMode({ exporting: true, outline: true, pen: { N: 100, cmPerMm: 10 } });
+  env.setLight(false); // exports must still use the light palette
+  const pen = env.pal().pen;
+  const col = { id: 'c1', type: 'column', name: 'Kolon', icon: '', k: 'round', w: 40, d: 40, h: 270, color: '#64748b', x: 100, y: 100, rot: 0 };
+  const chair = { id: 'f1', type: 'chair', name: 'Sandalye', icon: '', k: 'rect', w: 45, d: 45, h: 90, color: '#cbd5e1', x: 300, y: 100, rot: 0 };
+  const floor = {
+    walls: [
+      { id: 'w1', a: { x: 0, y: 0 }, b: { x: 400, y: 0 }, t: 25, h: 270 },
+      { id: 'w2', a: { x: 0, y: 200 }, b: { x: 400, y: 200 }, t: 10, h: 270 },
+    ],
+    ops: [], furn: [col, chair], rooms: [], slabs: [], voids: [], dims: [], texts: [], sketches: [],
+  };
+  const LS = env.layerStrings(floor, false);
+  const colSvg = env.cadInk(env.furnSvg(col, false), 'col', 2), chSvg = env.cadInk(env.furnSvg(chair, false), 'furn', 1.5);
+  const wcol = swOf(LS.furn.slice(0, LS.furn.indexOf('Sandalye') >= 0 ? LS.furn.indexOf('Sandalye') : undefined), /stroke-width="([\d.]+)"/);
+  const wch = swOf(chSvg, /stroke-width="([\d.]+)"/);
+  assert.ok(wcol > wch * 2, 'column outline is much heavier than a chair outline: ' + wcol + ' vs ' + wch);
+  assert.ok(LS.furn.includes(`stroke="${pen.col}"`), 'column ink is the darkest pen');
+  assert.ok(LS.furn.includes(`stroke="${pen.furn}"`), 'furniture ink is the muted grey pen');
+  assert.notStrictEqual(pen.col, pen.furn);
+  assert.ok(!/stroke="#ffffff"/.test(LS.furn), 'no dark-theme ink leaks into the export');
+  // walls: heavy (t >= 20) edge pen thicker than the partition wall edge
+  const hollowHeavy = env.wallHollowSvg({ walls: [floor.walls[0]] }), hollowPart = env.wallHollowSvg({ walls: [floor.walls[1]] });
+  const inner = (s, t) => t - swOf(s, /stroke-width="([\d.]+)"/) ; // cavity width = t - 2 sw
+  const swHeavy = (25 - swOf(hollowHeavy, /stroke-width="([\d.]+)"/)) / 2, swPart = (10 - swOf(hollowPart, /stroke-width="([\d.]+)"/)) / 2;
+  assert.ok(swHeavy > swPart, `structural wall edge ${swHeavy} > partition edge ${swPart}`);
+  assert.ok(inner(hollowHeavy, 25) > 0);
+  env.setMode({ exporting: false, outline: false, pen: null });
+  env.setLight(true);
+});
+
+test('normal 2D mode is untouched by the CAD pens', () => {
+  env.setMode({ exporting: false, outline: false, pen: null });
+  env.setLight(true);
+  const col = { id: 'c1', type: 'column', name: 'Kolon', icon: '', k: 'round', w: 40, d: 40, h: 270, color: '#64748b', x: 100, y: 100, rot: 0 };
+  const LS = env.layerStrings({ walls: [], ops: [], furn: [col], rooms: [], slabs: [], voids: [], dims: [], texts: [], sketches: [] }, true);
+  assert.ok(!LS.furn.includes(env.pal().pen.col), 'no CAD pen ink in the coloured view');
+});
+
+test('wiring: CAD style in the plot dialog and layerStrings branching', () => {
+  assert.match(fnSrc('layerStrings'), /if \(ui\.outline\) return cadLayerStrings\(f, live\)/);
+  const sheet = fnSrc('plotSheetSvg');
+  assert.match(sheet, /ui\.pen = \{ N: den === null \? 10 \/ t\.k : den, cmPerMm: 1 \/ t\.k \}/);
+  assert.match(sheet, /finally \{[^}]*ui\.outline = ol0; ui\.pen = pen0;/, 'outline + pen restored in finally');
+  assert.match(fnSrcOf(src, 'plotDialogHtml'), /data-plot="style"/);
 });

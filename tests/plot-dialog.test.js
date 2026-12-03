@@ -1,30 +1,59 @@
-/* Print / PDF plot dialog tests (issue #35).
-   Guards paper sizing, plot transforms, scale bar calculations, and plot dialog wiring. */
+/* Print / PDF plot dialog tests (issues #35, #246).
+   Guards paper sizing (ISO + custom), plot transforms (preset + custom scales),
+   scale bar calculations, plotSheetSvg output, and plot dialog wiring. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
 const { read, fnSrcOf } = require('./helpers/repo');
 
-const js = read('app.js');
+const js = read('app.js').replace(/\r\n/g, '\n');
 const html = read('index.html');
 
 const sliceConst = name => {
   const start = js.indexOf('const ' + name);
   assert.ok(start > 0, name + ' is gone');
   const end = js.indexOf('\n', start);
-  return js.slice(start, end).replace(/\r$/, '');
+  return js.slice(start, end);
 };
 
 const sliceFn = name => fnSrcOf(js, name);
 
 // Cut out and run for real
-const { PAPERS, PLOT_TITLE_MM, paperMm, calcPlotTransform, plotBarCm } = new Function(`
+const {
+  PAPERS, PLOT_TITLE_MM, PLOT_PAPER_MIN, PLOT_PAPER_MAX, PLOT_SCALE_MIN, PLOT_SCALE_MAX,
+  paperMm, plotScaleDen, plotPageSize, plotPaperLabel, calcPlotTransform, plotBarCm, plotSheetSvg,
+} = new Function(`
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const L = (tr, en) => en;
+  const isEN = () => true;
+  const esc = s => String(s || '');
+  const fmtLen = v => Math.round(v) + ' cm';
+  const P = { name: 'Site Plan', bg: null };
+  const F = () => ({ name: 'Ground Floor' });
+  const layersVis = { bg: false };
+  const view = { x: 0, y: 0, z: 0.5 };
+  const ui = { exporting: false, outline: false, plot: {} };
+  const plotBounds = () => ({ x0: 0, y0: 0, x1: 2000, y1: 1000 });
+  const layerStrings = () => ({ rooms: '', walls: '<line x1="0" y1="0" x2="2000" y2="0" stroke="#181d24" stroke-width="20"/>', ops: '', furn: '', roomLabels: '', dims: '', texts: '', sketches: '' });
+  const defsSvg = () => '';
+  const bgSvg = () => '';
   ${sliceConst('PAPERS')};
   ${sliceConst('PLOT_TITLE_MM')};
-  ${sliceConst('paperMm')};
+  ${sliceConst('PLOT_PAPER_MIN')};
+  ${sliceConst('PLOT_SCALE_MIN')};
+  ${sliceConst('plotNum')};
+  ${sliceConst('plotStyle')};
+  ${sliceConst('plotScaleDen')};
+  ${sliceFn('paperMm')};
+  ${sliceFn('plotPageSize')};
+  ${sliceFn('plotPaperLabel')};
   ${sliceFn('calcPlotTransform')};
   ${sliceConst('plotBarCm')};
-  return { PAPERS, PLOT_TITLE_MM, paperMm, calcPlotTransform, plotBarCm };
+  ${sliceFn('plotSheetSvg')};
+  return {
+    PAPERS, PLOT_TITLE_MM, PLOT_PAPER_MIN, PLOT_PAPER_MAX, PLOT_SCALE_MIN, PLOT_SCALE_MAX,
+    paperMm, plotScaleDen, plotPageSize, plotPaperLabel, calcPlotTransform, plotBarCm, plotSheetSvg,
+  };
 `)();
 
 test('(1) PAPERS ISO sizes and paperMm orientation / fallback', () => {
@@ -152,9 +181,9 @@ test('(5) wiring asserts on app.js source and index.html', () => {
   assert.match(fnSheet, /Math\.max\(m,\s*t\.ox\)/, 'clip box computed from plan and margin');
   assert.match(fnSheet, /Math\.min\(m\s*\+\s*t\.areaW,\s*t\.ox\s*\+\s*t\.pw\)/, 'clip box right edge clamped');
 
-  // plotPrint writes @page size rule with margin:0
+  // plotPrint writes @page size rule via plotPageSize with margin:0
   const fnPrint = sliceFn('plotPrint');
-  assert.match(fnPrint, /@page\s*\{\s*size:\s*\$\{p\.paper\.toUpperCase\(\)\}\s+\$\{p\.orient\};\s*margin:\s*0\s*\}/, 'plotPrint writes @page size rule with margin:0');
+  assert.match(fnPrint, /@page\s*\{\s*size:\s*\$\{plotPageSize\(p,\s*paper\)\};\s*margin:\s*0\s*\}/, 'plotPrint writes @page size rule via plotPageSize with margin:0');
 
   // 'plotwin' tool starts 'plotbox' drag and pointerup stores ui.plot.win and reopens dialog
   assert.match(js, /case 'plotwin':\s*ui\.drag\s*=\s*\{\s*type:\s*'plotbox'/, 'plotwin tool starts plotbox drag');
@@ -163,4 +192,72 @@ test('(5) wiring asserts on app.js source and index.html', () => {
   // HINTS and HINTS_EN have plotwin entry
   assert.match(js, /HINTS\s*=\s*\{[\s\S]*?\n\s*plotwin:/, 'HINTS has plotwin entry');
   assert.match(js, /HINTS_EN\s*=\s*\{[\s\S]*?\n\s*plotwin:/, 'HINTS_EN has plotwin entry');
+});
+
+test('(6) custom paper sizes beyond A0, orientation, clamping, and @page CSS (issue #246)', () => {
+  // Oversized plotter sheet 1800x900 mm
+  assert.deepStrictEqual(paperMm({ paper: 'custom', orient: 'landscape', customW: 1800, customH: 900 }), { w: 1800, h: 900 });
+  assert.deepStrictEqual(paperMm({ paper: 'custom', orient: 'portrait', customW: 1800, customH: 900 }), { w: 900, h: 1800 });
+
+  // Roll sheet 914x2000 mm respects orientation
+  assert.deepStrictEqual(paperMm({ paper: 'custom', orient: 'portrait', customW: 914, customH: 2000 }), { w: 914, h: 2000 });
+  assert.deepStrictEqual(paperMm({ paper: 'custom', orient: 'landscape', customW: 914, customH: 2000 }), { w: 2000, h: 914 });
+
+  // Clamping & invalid fallbacks
+  assert.deepStrictEqual(paperMm({ paper: 'custom', orient: 'landscape', customW: 99999, customH: 10 }), { w: PLOT_PAPER_MAX, h: PLOT_PAPER_MIN });
+  assert.deepStrictEqual(paperMm({ paper: 'custom', orient: 'landscape', customW: -100, customH: '' }), { w: 1500, h: 1000 });
+
+  // @page CSS size: ISO keeps name+orient, custom emits exact mm dimensions
+  assert.strictEqual(plotPageSize({ paper: 'a3', orient: 'landscape' }), 'A3 landscape');
+  assert.strictEqual(plotPageSize({ paper: 'a4', orient: 'portrait' }), 'A4 portrait');
+  assert.strictEqual(plotPageSize({ paper: 'custom', orient: 'landscape', customW: 1800, customH: 900 }), '1800mm 900mm');
+  assert.strictEqual(plotPageSize({ paper: 'custom', orient: 'portrait', customW: 1800, customH: 900 }), '900mm 1800mm');
+
+  // Title-block label
+  assert.strictEqual(plotPaperLabel({ paper: 'custom', orient: 'landscape', customW: 1800, customH: 900 }), 'Custom 1800×900 mm');
+  assert.strictEqual(plotPaperLabel({ paper: 'a0', orient: 'landscape' }), 'A0 landscape');
+});
+
+test('(7) custom 1:N scale in calcPlotTransform and plotSheetSvg output (issue #246)', () => {
+  const big = paperMm({ paper: 'custom', orient: 'landscape', customW: 1800, customH: 900 });
+  const bounds = { x0: 0, y0: 0, x1: 2000, y1: 1000 };
+
+  // 1:25 -> k = 0.4 mm/cm (2000 cm = 800 mm, 1000 cm = 400 mm -> fits on 1800x900)
+  const t25 = calcPlotTransform(big, 'custom', bounds, 10, true, PLOT_TITLE_MM, 25);
+  assert.strictEqual(t25.k, 0.4);
+  assert.strictEqual(t25.pw, 800);
+  assert.strictEqual(t25.ph, 400);
+  assert.strictEqual(t25.overflow, false);
+
+  // 1:1000 -> k = 0.01 mm/cm (2000 cm = 20 mm)
+  const t1000 = calcPlotTransform(big, 'custom', bounds, 10, true, PLOT_TITLE_MM, 1000);
+  assert.strictEqual(t1000.k, 0.01);
+  assert.strictEqual(t1000.pw, 20);
+
+  // Invalid / out-of-range custom scales clamp safely
+  assert.strictEqual(plotScaleDen('custom', 0), 100);
+  assert.strictEqual(plotScaleDen('custom', -50), 100);
+  assert.strictEqual(plotScaleDen('custom', 99999), PLOT_SCALE_MAX);
+  assert.strictEqual(plotScaleDen('custom', 0.2), PLOT_SCALE_MIN);
+  assert.strictEqual(plotScaleDen('fit', 25), null);
+
+  // plotSheetSvg emits physical mm dimensions, viewBox, scale transform, and title-block text
+  const sh25 = plotSheetSvg({ paper: 'custom', orient: 'landscape', customW: 1800, customH: 900, scale: 'custom', customScale: 25, area: 'all', margin: 10, center: true });
+  assert.ok(sh25.svg.includes('width="1800mm" height="900mm"'), 'custom sheet SVG width/height in mm');
+  assert.ok(sh25.svg.includes('viewBox="0 0 1800 900"'), 'custom sheet SVG viewBox in mm');
+  assert.ok(sh25.svg.includes('scale(0.4)'), '1:25 plan transform uses k = 0.4');
+  assert.ok(sh25.svg.includes('Scale 1:25'), 'title block shows custom 1:25 scale');
+  assert.ok(sh25.svg.includes('Custom 1800×900 mm'), 'title block shows custom sheet dimensions');
+
+  const sh1000 = plotSheetSvg({ paper: 'custom', orient: 'portrait', customW: 1800, customH: 900, scale: 'custom', customScale: 1000, area: 'all', margin: 10, center: false });
+  assert.ok(sh1000.svg.includes('width="900mm" height="1800mm"'), 'portrait custom sheet swaps width/height');
+  assert.ok(sh1000.svg.includes('scale(0.01)'), '1:1000 plan transform uses k = 0.01');
+  assert.ok(sh1000.svg.includes('Scale 1:1000'), 'title block shows custom 1:1000 scale');
+  assert.ok(sh1000.svg.includes('Custom 900×1800 mm'), 'title block shows swapped custom dimensions');
+
+  // Dialog HTML exposes custom paper and custom scale inputs
+  const fnDialog = sliceFn('plotDialogHtml');
+  assert.ok(fnDialog.includes('data-plot="customW"'), 'plotDialogHtml offers customW input');
+  assert.ok(fnDialog.includes('data-plot="customH"'), 'plotDialogHtml offers customH input');
+  assert.ok(fnDialog.includes('data-plot="customScale"'), 'plotDialogHtml offers customScale input');
 });

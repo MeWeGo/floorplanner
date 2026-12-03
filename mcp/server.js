@@ -12,7 +12,7 @@
 
    Conventions (mirrors app.js — keep in sync!):
    - All units are CENTIMETRES; the Y axis points DOWN (screen convention).
-   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
+   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), tr?:cm, trN?:n (curtain horizontal transoms), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
    - Openings are parametric on a wall: d = distance from the wall's "a" end
      to the opening CENTRE (cm). Deleting a wall deletes its openings.
    - Furniture comes from the catalogue (see CATALOG below).
@@ -84,6 +84,10 @@ const CATALOG = [
   { id: 'roof', cat: 5, name: 'Çatı', en: 'Roof', w: 1000, d: 800, h: 251, icon: '🏠', k: 'roof', color: '#b45309' },
   { id: 'column', cat: 5, name: 'Kolon', en: 'Round Column', w: 40, d: 40, h: 270, icon: '', k: 'round', color: '#64748b' },
   { id: 'colSq', cat: 5, name: 'Kare Kolon', en: 'Square Column', w: 40, d: 40, h: 270, icon: '', k: 'rect', color: '#64748b' },
+  { id: 'beam', cat: 5, name: 'Kiriş', en: 'Beam', w: 300, d: 25, h: 45, icon: '', k: 'rect', color: '#94a3b8' },
+  { id: 'profile', cat: 5, name: 'Yapı Profili (U / C / I / L)', en: 'Structural Profile (U / C / I / L)', w: 300, d: 10, h: 20, icon: '', k: 'rect', color: '#64748b' },
+  { id: 'rafter', cat: 5, name: 'Mertek', en: 'Rafter', w: 400, d: 5, h: 10, icon: '', k: 'rect', color: '#b08968' },
+  { id: 'purlin', cat: 5, name: 'Aşık', en: 'Purlin', w: 400, d: 10, h: 15, icon: '', k: 'rect', color: '#b08968' },
   { id: 'car', cat: 5, name: 'Araba', en: 'Car', w: 180, d: 450, h: 150, icon: '🚗', k: 'rect', color: '#fca5a5' },
   { id: 'table_o', cat: 5, name: 'Bahçe Masası', en: 'Patio Table', w: 120, d: 80, h: 75, icon: '⛱️', k: 'rect', color: '#d6b88f' },
   { id: 'tree', cat: 5, name: 'Ağaç', en: 'Tree', w: 200, d: 200, h: 400, icon: '🌳', k: 'round', color: '#86efac' },
@@ -112,6 +116,117 @@ const CATALOG = [
 const BYID = Object.fromEntries(CATALOG.map(c => [c.id, c]));
 // height above the floor (cm) that wall-mounted catalogue items get by default — mirror of app.js CAT_ELEV (#61)
 const CAT_ELEV = { tvw: 80, art: 120, shelfW: 150, ac: 220, cabU: 145, wmirror: 110, sconce: 170, wallOut: 220, tableLamp: 75 };
+/* STRUCT-PARAM:BEGIN — yapısal eleman parametreleri (#248, #247, #238): saf JS, mcp/server.js ile birebir aynı. */
+const COL_STYLES = {
+  plain: ['Düz', 'Plain'],
+  plinth: ['Kaideli & başlıklı', 'Plinth & capital'],
+  base: ['Yalnızca kaideli', 'Base plinth only'],
+  chamfered: ['Pahlı', 'Chamfered / Beveled'],
+  fluted: ['Yivli / klasik', 'Fluted / Classical'],
+};
+const isColFurn = o => !!(o && (o.type === 'column' || o.type === 'colSq'));
+const colStyleOf = o => o && COL_STYLES[o.colStyle] ? o.colStyle : 'plain';
+function cleanColStyle(o) {
+  if (!o) return;
+  if (!isColFurn(o) || !COL_STYLES[o.colStyle] || o.colStyle === 'plain') delete o.colStyle;
+}
+const BEAM_MATS = {
+  concrete: ['Betonarme', 'Concrete'],
+  plaster: ['Sıvalı', 'Plaster'],
+  painted: ['Boyalı', 'Painted'],
+  timber: ['Ahşap', 'Timber'],
+  steel: ['Çelik', 'Steel'],
+};
+const BEAM_MAT_COL = { concrete: '#94a3b8', plaster: '#e2e8f0', painted: '#cbd5e1', timber: '#b08968', steel: '#64748b' };
+const isBeamFurn = o => !!(o && o.type === 'beam');
+const beamMatOf = o => o && BEAM_MATS[o.smat] ? o.smat : 'concrete';
+function cleanBeam(o) {
+  if (!o) return;
+  if (isBeamFurn(o)) {
+    if (!BEAM_MATS[o.smat] || o.smat === 'concrete') delete o.smat;
+  }
+}
+/* Yapısal profiller ve çatı iskeleti (#238): catalogId profile | rafter (mertek) | purlin (aşık). Boy = w, kesit = d (genişlik) × h (yükseklik).
+   o.prof (i|u|c|l|box|rect; yok = türün varsayılanı), o.pt (flanş / cidar kalınlığı cm), o.pmat (steel|galv|painted|timber), o.fr (iskeleti üreten çatının id'si).
+   Eğim için mevcut ry eğimi kullanılır (+x ucu aşağı iner). */
+const PROFILES = {
+  i: ['I / H profil', 'I / H beam'],
+  u: ['U profil', 'U channel'],
+  c: ['C profil', 'C channel'],
+  l: ['L köşebent', 'L angle'],
+  box: ['Kutu profil', 'Box section'],
+  rect: ['Dolu dikdörtgen', 'Solid rectangle'],
+};
+const PROF_MATS = { steel: ['Çelik', 'Steel'], galv: ['Galvaniz', 'Galvanised'], painted: ['Boyalı çelik', 'Painted steel'], timber: ['Ahşap', 'Timber'] };
+const PROF_MAT_COL = { steel: '#64748b', galv: '#cbd5e1', painted: '#b91c1c', timber: '#b08968' };
+const PROF_DEF = { profile: { prof: 'i', pmat: 'steel' }, rafter: { prof: 'rect', pmat: 'timber' }, purlin: { prof: 'rect', pmat: 'timber' } };
+const isProfFurn = o => !!(o && typeof o.type === 'string' && Object.prototype.hasOwnProperty.call(PROF_DEF, o.type));
+const profOf = o => o && PROFILES[o.prof] ? o.prof : (isProfFurn(o) ? PROF_DEF[o.type].prof : 'rect');
+const profMatOf = o => o && PROF_MATS[o.pmat] ? o.pmat : (isProfFurn(o) ? PROF_DEF[o.type].pmat : 'steel');
+// flanş / cidar kalınlığı: yoksa kesitin %8'i (en az 0.3 cm); her zaman kesite sığar
+function profT(o) {
+  const m = Math.max(0.2, Math.min(+o.d || 0, +o.h || 0) / 2 - 0.05), v = +o.pt;
+  return Math.max(0.1, Math.min(m, v > 0 ? v : Math.max(0.3, Math.min(+o.d || 0, +o.h || 0) * 0.08)));
+}
+// kesit dikdörtgenleri [z0, y0, z1, y1] (yerel cm: z = enine, merkez 0; y = 0 … h); kesit boy (w) boyunca süpürülür
+function profRects(o) {
+  const d = Math.max(1, +o.d || 1), h = Math.max(1, +o.h || 1), t = profT(o), hd = d / 2, p = profOf(o), tw = Math.max(0.2, t * 0.7);
+  if (p === 'i') return [[-hd, 0, hd, t], [-hd, h - t, hd, h], [-tw / 2, t, tw / 2, h - t]];
+  if (p === 'u') return [[-hd, 0, -hd + t, h], [-hd + t, 0, hd, t], [-hd + t, h - t, hd, h]];
+  if (p === 'c') { const lip = Math.max(0.1, Math.min(h * 0.2, h / 2 - t)); return [[-hd, 0, -hd + t, h], [-hd + t, 0, hd, t], [-hd + t, h - t, hd, h], [hd - t, t, hd, t + lip], [hd - t, h - t - lip, hd, h - t]]; }
+  if (p === 'l') return [[-hd, 0, -hd + t, h], [-hd + t, 0, hd, t]];
+  if (p === 'box') return [[-hd, 0, hd, t], [-hd, h - t, hd, h], [-hd, t, -hd + t, h - t], [hd - t, t, hd, h - t]];
+  return [[-hd, 0, hd, h]];
+}
+function cleanProf(o) {
+  if (!o) return;
+  if (o.k === 'roof') { for (const [k, a, b] of [['fsp', 20, 200], ['psp', 60, 400]]) if (o[k] != null) { const v = +o[k]; if (v > 0 && isFinite(v)) o[k] = Math.max(a, Math.min(b, Math.round(v))); else delete o[k]; } return; } // çatı iskeleti aralıkları
+  if (!isProfFurn(o)) { delete o.prof; delete o.pt; delete o.pmat; return; }
+  const df = PROF_DEF[o.type];
+  if (!PROFILES[o.prof] || o.prof === df.prof) delete o.prof;
+  if (!PROF_MATS[o.pmat] || o.pmat === df.pmat) delete o.pmat;
+  if (o.pt != null) { const v = +o.pt; if (v > 0 && isFinite(v)) o.pt = Math.round(profT(Object.assign({}, o, { pt: v })) * 10) / 10; else delete o.pt; }
+}
+// çatı iskeleti (#238): beşik / tek eğimli, mahya yönü w ya da d, saçaklı. Mertekler mahyadan saçağa eğimli, düzlemin altında; aşıklar mahya boyunca yatay, mertek altında.
+// Her öğe { type, x, y, rot, w, d, h, ry?, elev } (x, y plan cm; elev = çatı tabanına göre en alt nokta + çatı kotu). Kırma / özel çokgenli çatılar için null
+function roofFraming(roof, opt) {
+  opt = opt || {};
+  if (!roof || roof.k !== 'roof' || !isParamRoof(roof) || hasRoofPts(roof) || (Array.isArray(roof.faces) && roof.faces.length)) return null;
+  const q = roofP(roof); if (q.flat || q.type === 'hip') return null;
+  const num = (v, df, a, b) => { v = +v; return isFinite(v) && v > 0 ? Math.max(a, Math.min(b, v)) : df; };
+  const rd = v => Math.round(v * 10) / 10, sw = q.dir === 'd', W = Math.max(1, sw ? +roof.d || 0 : +roof.w || 0), D = Math.max(1, sw ? +roof.w || 0 : +roof.d || 0);
+  const rsp = num(opt.rafterSpacing, 60, 20, 200), psp = num(opt.purlinSpacing, 150, 60, 400);
+  const rw = num(opt.rafterW, 5, 1, 30), rh = num(opt.rafterH, 10, 2, 40), pw = num(opt.purlinW, 10, 2, 40), ph = num(opt.purlinH, 15, 3, 50);
+  const hd = D / 2, X = W / 2 + q.over, Y = hd + q.over, base = +roof.elev || 0, pl = roofPlanes(q, W, D), R = Math.PI / 180;
+  const cr = Math.cos((+roof.rot || 0) * R), sr = Math.sin((+roof.rot || 0) * R), out = [];
+  const toPlan = (xi, yi) => { const lx = sw ? -yi : xi, ly = sw ? xi : yi; return [roof.x + lx * cr - ly * sr, roof.y + lx * sr + ly * cr]; }; // iç çerçeve (x' mahya boyunca) → plan
+  const ang = (lx, ly) => (((Math.atan2(lx * sr + ly * cr, lx * cr - ly * sr) / R) % 360) + 360) % 360;
+  const sides = [];
+  if (q.type === 'shed') sides.push({ uy: 1, y0: -Y, run: 2 * Y, s0: q.over, wall: D, b: pl[0][1], c: pl[0][2] });
+  else { const yr = q.ridge * D; sides.push({ uy: -1, y0: yr, run: yr + Y, s0: 0, wall: yr + hd, b: pl[0][1], c: pl[0][2] }, { uy: 1, y0: yr, run: Y - yr, s0: 0, wall: hd - yr, b: pl[1][1], c: pl[1][2] }); }
+  const withR = opt.rafters !== false, withP = opt.purlins !== false, nr = Math.max(2, Math.ceil((2 * X - rw) / rsp) + 1);
+  for (const sd of sides) {
+    const z0 = sd.b * sd.y0 + sd.c, m = Math.abs(sd.b), th = Math.atan(m), ct = Math.cos(th), st = Math.sin(th), L = sd.run / ct, sm = sd.run / 2;
+    if (withR) {
+      const rot = rd(ang(sw ? -sd.uy : 0, sw ? 0 : sd.uy)), sc = sm - st * rh / 2, zc = z0 - m * sm - ct * rh / 2;
+      for (let i = 0; i < nr; i++) {
+        const p = toPlan(-X + rw / 2 + i * (2 * X - rw) / (nr - 1), sd.y0 + sd.uy * sc);
+        out.push({ type: 'rafter', x: rd(p[0]), y: rd(p[1]), rot, w: rd(L), d: rw, h: rh, ry: rd(th / R), elev: rd(base + zc - (st * L / 2 + ct * rh / 2)) });
+      }
+    }
+    if (withP) {
+      const n = Math.max(1, Math.floor(sd.wall / psp + 1e-6)) + 1, rot = rd(ang(sw ? 0 : 1, sw ? 1 : 0));
+      for (let k = 0; k < n; k++) {
+        const s = sd.s0 + (k === n - 1 ? sd.wall : k * psp);
+        if (q.type !== 'shed' && sd.uy > 0 && k === 0) continue;               // mahya aşığı bir kez
+        const top = z0 - m * s - rh / ct, p = toPlan(0, sd.y0 + sd.uy * s);
+        out.push({ type: 'purlin', x: rd(p[0]), y: rd(p[1]), rot, w: rd(2 * X), d: pw, h: ph, elev: rd(base + top - ph) });
+      }
+    }
+  }
+  return out;
+}
+/* STRUCT-PARAM:END */
 /* GROUND-PARAM:BEGIN — proje zemini (#147): saf JS, mcp/server.js ile birebir aynı (tests/ground-surface.test.js karşılaştırır).
    P.ground = { kind?, color?, scale?, plinth?, tp?, ci?, snap? } isteğe bağlı; yok = 'auto' (CAD'de tema rengi, gerçekçi görünümde çim: eski görünüm).
    kind: hazır yüzeyler, 'studio' (nötr açık zemin), 'none' (zemin gizli) ya da proje dokusu 'tex:<id>'. color = ton (#rrggbb),
@@ -223,6 +338,116 @@ function zoneSetback(o) {
   return out;
 }
 /* ZONE-PARAM:END */
+// texture direction + start point (#249): tx = { a: degrees, x, y }; same rules as js/core.js cleanTx
+const TX_MAX = 100000;
+function cleanTx(o) {
+  if (!o || typeof o !== 'object') return;
+  const t = o.tx;
+  if (!t || typeof t !== 'object') { delete o.tx; return; }
+  const a = ((+t.a || 0) % 360 + 360) % 360, x = +t.x || 0, y = +t.y || 0;
+  const r = (v, m) => Math.round(Math.max(-TX_MAX, Math.min(TX_MAX, v)) * m) / m;
+  const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
+  if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
+}
+/* SLAB-STRUCT:BEGIN — yapısal döşeme türleri (#237): saf JS, mcp/server.js ile birebir aynı (tests/slab-struct.test.js karşılaştırır).
+   Floor.slabs[i] isteğe bağlı yapısal alanlar: st ('solid' varsayılan, yok = düz plak | 'ribbed' nervür | 'waffle' kaset),
+   topT (üst plak kalınlığı, cm), ribH (diş yüksekliği, cm), ribW (diş genişliği, cm), ribS (diş aralığı, cm),
+   ribS2 (kaset ikinci aralığı, cm; yok = ribS ile kare kaset), ribAng (yön açısı, 0..180°). */
+const SLAB_TYPES = { solid: ['Plak (düz)', 'Solid'], ribbed: ['Nervür (dişli)', 'Ribbed (one-way)'], waffle: ['Kaset', 'Waffle (coffered)'] };
+const SLAB_TOPT_DEF = 7, SLAB_TOPT_MIN = 3, SLAB_TOPT_MAX = 50;
+const SLAB_RIBH_DEF = 25, SLAB_RIBH_MIN = 5, SLAB_RIBH_MAX = 150;
+const SLAB_RIBW_DEF = 15, SLAB_RIBW_MIN = 5, SLAB_RIBW_MAX = 60;
+const SLAB_RIBS_DEF = 60, SLAB_RIBS_MIN = 20, SLAB_RIBS_MAX = 400;
+const SLAB_RIB_MAX = 140;
+function slabP(s) {
+  const st = s && SLAB_TYPES[s.st] ? s.st : 'solid';
+  const cl = (v, lo, hi, d) => { const n = +v; return Number.isFinite(n) && v !== null && v !== '' ? Math.round(Math.max(lo, Math.min(hi, n)) * 10) / 10 : d; };
+  const topT = cl(s && s.topT, SLAB_TOPT_MIN, SLAB_TOPT_MAX, SLAB_TOPT_DEF);
+  const ribH = cl(s && s.ribH, SLAB_RIBH_MIN, SLAB_RIBH_MAX, SLAB_RIBH_DEF);
+  const ribW = cl(s && s.ribW, SLAB_RIBW_MIN, SLAB_RIBW_MAX, SLAB_RIBW_DEF);
+  const sMin = Math.max(SLAB_RIBS_MIN, ribW + 5);
+  const ribS = cl(s && s.ribS, sMin, SLAB_RIBS_MAX, Math.max(sMin, SLAB_RIBS_DEF));
+  const hasS2 = st === 'waffle' && s && s.ribS2 != null && s.ribS2 !== '' && Number.isFinite(+s.ribS2);
+  const ribS2 = hasS2 ? cl(s.ribS2, sMin, SLAB_RIBS_MAX, ribS) : ribS;
+  const rawA = +(s && s.ribAng);
+  const normA = Number.isFinite(rawA) ? Math.round((((rawA % 180) + 180) % 180) * 10) / 10 : 0;
+  const ribAng = normA >= 180 ? 0 : normA;
+  const solidT = cl(s && s.t, 5, 100, 20);
+  const totalT = st === 'solid' ? solidT : Math.round((topT + ribH) * 10) / 10;
+  return { st, topT, ribH, ribW, ribS, ribS2, ribAng, totalT };
+}
+function cleanSlabStruct(s) {
+  if (!s || typeof s !== 'object') return;
+  const sp = slabP(s);
+  if (sp.st === 'solid') {
+    delete s.st; delete s.topT; delete s.ribH; delete s.ribW; delete s.ribS; delete s.ribS2; delete s.ribAng;
+    return;
+  }
+  s.st = sp.st;
+  if (sp.topT !== SLAB_TOPT_DEF) s.topT = sp.topT; else delete s.topT;
+  if (sp.ribH !== SLAB_RIBH_DEF) s.ribH = sp.ribH; else delete s.ribH;
+  if (sp.ribW !== SLAB_RIBW_DEF) s.ribW = sp.ribW; else delete s.ribW;
+  const sDef = Math.max(SLAB_RIBS_MIN, sp.ribW + 5, SLAB_RIBS_DEF);
+  if (sp.ribS !== sDef) s.ribS = sp.ribS; else delete s.ribS;
+  if (sp.st === 'waffle' && sp.ribS2 !== sp.ribS) s.ribS2 = sp.ribS2; else delete s.ribS2;
+  if (sp.ribAng) s.ribAng = sp.ribAng; else delete s.ribAng;
+}
+function slabRibAxes(pts, sp) {
+  if (!pts || pts.length < 3 || sp.st === 'solid') return [];
+  const rad = sp.ribAng * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
+  const axis = (dir, n, spacing) => {
+    let v0 = Infinity, v1 = -Infinity;
+    for (const p of pts) { const v = p.x * n.x + p.y * n.y; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    const span = v1 - v0; if (span < 1) return null;
+    const step = Math.max(spacing, span / SLAB_RIB_MAX), mid = (v0 + v1) / 2, hw = sp.ribW / 2;
+    const kMax = Math.floor((span / 2 + hw - 0.5) / step);
+    const vs = [];
+    for (let k = -kMax; k <= kMax; k++) { const v = mid + k * step; if (v + hw > v0 + 0.5 && v - hw < v1 - 0.5) vs.push(v); }
+    return { dir, n, vs, step, v0, v1 };
+  };
+  const d1 = { x: c, y: sn }, n1 = { x: -sn, y: c };
+  const out = [];
+  const a1 = axis(d1, n1, sp.ribS); if (a1 && a1.vs.length) out.push(a1);
+  if (sp.st === 'waffle') {
+    const a2 = axis(n1, d1, sp.ribS2); if (a2 && a2.vs.length) out.push(a2);
+  }
+  return out;
+}
+function slabSectionRibIvs(s, O, u, slabIvs) {
+  const sp = slabP(s);
+  if (sp.st === 'solid' || !slabIvs || !slabIvs.length) return [];
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return [];
+  const hw = sp.ribW / 2, raw = [];
+  for (const ax of axes) {
+    const un = u.x * ax.n.x + u.y * ax.n.y, vO = O.x * ax.n.x + O.y * ax.n.y;
+    if (Math.abs(un) > 1e-4) {
+      for (const v of ax.vs) {
+        const a = (v - hw - vO) / un, b = (v + hw - vO) / un;
+        raw.push(a < b ? [a, b] : [b, a]);
+      }
+    } else if (ax.vs.some(v => Math.abs(vO - v) <= hw + 1e-4)) {
+      for (const iv of slabIvs) raw.push([iv[0], iv[1]]);
+    }
+  }
+  if (!raw.length) return [];
+  raw.sort((a, b) => a[0] - b[0]);
+  const merged = [raw[0].slice()];
+  for (let i = 1; i < raw.length; i++) {
+    const last = merged[merged.length - 1];
+    if (raw[i][0] <= last[1] + 0.05) last[1] = Math.max(last[1], raw[i][1]);
+    else merged.push(raw[i].slice());
+  }
+  const out = [];
+  for (const [a0, a1] of slabIvs) {
+    for (const [b0, b1] of merged) {
+      const c0 = Math.max(a0, b0), c1 = Math.min(a1, b1);
+      if (c1 - c0 > 0.2) out.push([c0, c1]);
+    }
+  }
+  return out;
+}
+/* SLAB-STRUCT:END */
 /* LIGHT-PARAM:BEGIN — aydınlatma elemanları (#120): saf JS, mcp/server.js ile birebir aynı (tests/lights.test.js karşılaştırır).
    Alanların hepsi isteğe bağlı, eski projeler değişmez: lon (0 = kapalı; yoksa açık), lm (lümen), lk (Kelvin) ya da lcol (özel renk),
    beam (spot açısı). Tek okuyucu lightP(o); temizleyici cleanLight(o). Tavan montajı mount: 'ceil' (kat yüksekliğini izler) ayrı bir alan. */
@@ -3208,11 +3433,12 @@ function normalizeProject(obj) {
     for (const z of f.zones) cleanZone(z); // site parcel / outdoor zones (#150)
     f.groups = Array.isArray(f.groups) ? f.groups : [];
     for (const o of f.ops) if (o.open == null) o.open = 0;
-    for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
-    for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; }
-    for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } } // pit depth (cm)
+    for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanBulge(w); cleanComp(w, 'wall'); cleanVf(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
+    for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; cleanSlabStruct(sl); cleanComp(sl, 'slab'); }
+    for (const r of f.rooms) cleanComp(r, 'room');
+    for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } if (v.type === 'roof') delete v.gc; else if (v.gc != null) { const g = Math.max(0, Math.min(1000, Math.round(+v.gc || 0))); if (g) v.gc = g; else delete v.gc; } } // pit depth (cm); gc = ground cut depth (#243)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = Math.max(-50000, Math.min(50000, Math.round(n))); else delete f.lvl; } // floor level (cm, ±0 = ground)
-    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
+    for (const o of f.furn) { cleanParts(o); cleanRoof(o); if (o.k === 'roof') cleanComp(o, 'roof'); cleanLight(o); cleanColStyle(o); cleanBeam(o); cleanProf(o); if (typeof o.fr !== 'string') delete o.fr; if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
   });
   return obj;
 }
@@ -3253,9 +3479,277 @@ function cleanMullions(w, a = w) {
   // railing style (mirror railStyle in app.js): absent = bars
   if (w.wt !== 'railing') delete w.rs;
   else if (a.rs != null) { if (!RAIL_STYLES.includes(a.rs)) throw new Error('rs must be one of ' + RAIL_STYLES.join(', ')); if (a.rs === 'bars') delete w.rs; else w.rs = a.rs; }
-  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; return; }
+  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; return; }
   if (a.mulN != null) { const n = Math.round(+a.mulN); if (!(n >= 0 && n <= 200)) throw new Error('mulN must be an integer 0..200'); w.mulN = n; delete w.mul; }
   else if (a.mul != null) { const m = Math.round(+a.mul); if (!(m >= 20 && m <= 1000)) throw new Error('mul must be 20..1000 cm'); delete w.mulN; if (m === 120) delete w.mul; else w.mul = m; }
+  if (a.trN != null) { const n = Math.round(+a.trN); if (!(n >= 0 && n <= 100)) throw new Error('trN must be an integer 0..100'); delete w.tr; if (n === 0) delete w.trN; else w.trN = n; }
+  else if (a.tr != null) { const m = Math.round(+a.tr); if (!(m === 0 || (m >= 20 && m <= 1000))) throw new Error('tr must be 0 or 20..1000 cm'); delete w.trN; if (m === 0) delete w.tr; else w.tr = m; }
+}
+/* COMP-LAYERS:BEGIN — katmanlı duvar, döşeme ve çatı yapısı (#236); app.js ve mcp/server.js aynı bloğu paylaşır */
+const COMP_MAX = 12;
+const COMP_ROLES = {
+  cladding:   { tr: 'Dış kaplama',      en: 'Exterior cladding',  col: '#d6c7b2', hatch: 'solid' },
+  plaster:    { tr: 'Sıva',             en: 'Plaster / Render',   col: '#ece7df', hatch: 'dots' },
+  insul:      { tr: 'Isı yalıtımı',     en: 'Insulation',         col: '#f6d365', hatch: 'insul' },
+  brick:      { tr: 'Tuğla / duvar',    en: 'Brick / Masonry',    col: '#c26b4a', hatch: 'brick' },
+  concrete:   { tr: 'Betonarme',        en: 'Concrete',           col: '#9ca3af', hatch: 'concrete' },
+  stud:       { tr: 'U-C profil + yün', en: 'Stud + Rockwool',    col: '#cbd5e1', hatch: 'stud' },
+  drywall:    { tr: 'Alçıpan',          en: 'Drywall / Gypsum',   col: '#f1f5f9', hatch: 'dots' },
+  screed:     { tr: 'Şap',              en: 'Screed',             col: '#b8bec7', hatch: 'dots' },
+  waterproof: { tr: 'Su yalıtımı',      en: 'Waterproofing',      col: '#334155', hatch: 'solid' },
+  timber:     { tr: 'Ahşap / karkas',   en: 'Timber / Framing',   col: '#b08968', hatch: 'wood' },
+  finish:     { tr: 'Kaplama / döşeme', en: 'Surface finish',     col: '#c79b6d', hatch: 'solid' },
+  air:        { tr: 'Hava boşluğu',     en: 'Air cavity',         col: '#e0f2fe', hatch: 'none' },
+};
+const COMP_PRESETS = {
+  wall_brick_insul: {
+    kind: 'wall', tr: 'Mantolamalı tuğla (29 cm)', en: 'Insulated brick (29 cm)',
+    layers: [
+      { role: 'plaster', t: 2, col: '#ece7df' },
+      { role: 'insul', t: 6, col: '#f6d365' },
+      { role: 'brick', t: 19, col: '#c26b4a' },
+      { role: 'plaster', t: 2, col: '#f5f1e8' },
+    ],
+  },
+  wall_drywall: {
+    kind: 'wall', tr: 'Alçıpan bölme (12.5 cm)', en: 'Drywall partition (12.5 cm)',
+    layers: [
+      { role: 'drywall', t: 1.5, col: '#f1f5f9' },
+      { role: 'stud', t: 9.5, col: '#cbd5e1' },
+      { role: 'drywall', t: 1.5, col: '#f1f5f9' },
+    ],
+  },
+  wall_concrete: {
+    kind: 'wall', tr: 'Yalıtımlı beton (32 cm)', en: 'Insulated concrete (32 cm)',
+    layers: [
+      { role: 'cladding', t: 2, col: '#d6c7b2' },
+      { role: 'insul', t: 8, col: '#f6d365' },
+      { role: 'concrete', t: 20, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#f5f1e8' },
+    ],
+  },
+  slab_floor: {
+    kind: 'slab', tr: 'Standart döşeme (24 cm)', en: 'Standard floor slab (24 cm)',
+    layers: [
+      { role: 'finish', t: 2, col: '#c79b6d', fin: 'wood' },
+      { role: 'screed', t: 5, col: '#b8bec7' },
+      { role: 'concrete', t: 15, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#ece7df' },
+    ],
+  },
+  slab_terrace: {
+    kind: 'slab', tr: 'Yalıtımlı teras (32 cm)', en: 'Insulated terrace (32 cm)',
+    layers: [
+      { role: 'finish', t: 2, col: '#cbd5e1', fin: 'tile' },
+      { role: 'screed', t: 5, col: '#b8bec7' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 8, col: '#f6d365' },
+      { role: 'concrete', t: 15, col: '#9ca3af' },
+      { role: 'plaster', t: 1, col: '#ece7df' },
+    ],
+  },
+  roof_pitched: {
+    kind: 'roof', tr: 'Eğimli çatı (26 cm)', en: 'Pitched roof build-up (26 cm)',
+    layers: [
+      { role: 'finish', t: 3, col: '#b45309' },
+      { role: 'air', t: 3, col: '#e0f2fe' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 12, col: '#f6d365' },
+      { role: 'timber', t: 5, col: '#b08968' },
+      { role: 'drywall', t: 2, col: '#f1f5f9' },
+    ],
+  },
+  roof_flat: {
+    kind: 'roof', tr: 'Düz sıcak çatı (30 cm)', en: 'Flat warm roof (30 cm)',
+    layers: [
+      { role: 'finish', t: 4, col: '#a8a29e', fin: 'gravel' },
+      { role: 'waterproof', t: 1, col: '#334155' },
+      { role: 'insul', t: 10, col: '#f6d365' },
+      { role: 'concrete', t: 13, col: '#9ca3af' },
+      { role: 'plaster', t: 2, col: '#ece7df' },
+    ],
+  },
+};
+const hasComp = o => !!(o && Array.isArray(o.comp) && o.comp.length > 0);
+function compTotalT(comp) {
+  if (!Array.isArray(comp) || !comp.length) return 0;
+  return Math.round(comp.reduce((s, l) => s + (+l.t || 0), 0) * 10) / 10;
+}
+function compPreset(id) {
+  const p = COMP_PRESETS[id];
+  return p ? p.layers.map(l => Object.assign({}, l)) : null;
+}
+function compLayerCol(l) {
+  return (l && /^#[0-9a-f]{6}$/i.test(l.col)) ? l.col : ((COMP_ROLES[l && l.role] || COMP_ROLES.concrete).col);
+}
+function compLayerHatch(l) {
+  return (COMP_ROLES[l && l.role] || COMP_ROLES.concrete).hatch || 'solid';
+}
+function syncCompThickness(o, kind) {
+  if (!hasComp(o)) return;
+  const tot = compTotalT(o.comp);
+  if (!(tot > 0)) return;
+  if (kind === 'wall') o.t = clamp(tot, 3, 100);
+  else if (kind === 'slab') o.t = clamp(tot, 5, 100);
+  else if (kind === 'room') o.slabT = clamp(tot, 0, 200);
+  else if (kind === 'roof' || o.k === 'roof') {
+    o.th = clamp(tot, 2, 80);
+    if (typeof isParamRoof === 'function' && isParamRoof(o) && typeof roofHeight === 'function') o.h = roofHeight(o);
+  }
+}
+function scaleCompThickness(o, newT, kind) {
+  if (!hasComp(o) || !(newT > 0)) return;
+  const oldT = compTotalT(o.comp); if (!(oldT > 0)) return;
+  const k = newT / oldT;
+  let big = 0;
+  o.comp.forEach((l, i) => {
+    l.t = Math.max(0.5, Math.round(l.t * k * 10) / 10);
+    if (l.t > o.comp[big].t) big = i;
+  });
+  const diff = Math.round((newT - compTotalT(o.comp)) * 10) / 10;
+  if (Math.abs(diff) >= 0.1 && o.comp[big].t + diff >= 0.5) o.comp[big].t = Math.round((o.comp[big].t + diff) * 10) / 10;
+  syncCompThickness(o, kind);
+}
+const COMP_FIN_RE = /^(wood|tile|carpet|marble|concrete|stone|grass|water|gravel|deck|asphalt|tex:[\w-]{1,32})$/;
+function cleanComp(o, kind) {
+  if (!o || o.comp == null) return;
+  if (kind === 'wall' && o.wt && o.wt !== 'solid') { delete o.comp; return; }
+  const src = typeof o.comp === 'string' ? compPreset(o.comp) : o.comp;
+  if (!Array.isArray(src) || !src.length) { delete o.comp; return; }
+  const out = [];
+  for (const raw of src) {
+    if (!raw || typeof raw !== 'object' || out.length >= COMP_MAX) continue;
+    const t = Math.round((+raw.t || 0) * 10) / 10;
+    if (!(t > 0)) continue;
+    const role = Object.prototype.hasOwnProperty.call(COMP_ROLES, raw.role) ? raw.role : 'concrete';
+    const l = { role, t: clamp(t, 0.5, 100) };
+    if (typeof raw.name === 'string' && raw.name.trim()) l.name = raw.name.trim().slice(0, 40);
+    if (typeof raw.col === 'string' && /^#[0-9a-f]{6}$/i.test(raw.col)) l.col = raw.col.toLowerCase();
+    if (typeof raw.fin === 'string' && COMP_FIN_RE.test(raw.fin)) l.fin = raw.fin;
+    out.push(l);
+  }
+  if (!out.length) { delete o.comp; return; }
+  o.comp = out;
+  syncCompThickness(o, kind);
+}
+/* COMP-LAYERS:END */
+// Compound-layer helper for tools (#236): set / clear a layer stack from tool arguments; throws on an unusable list
+function applyComp(o, kind, v) {
+  if (v === null || v === undefined || (Array.isArray(v) && !v.length)) { delete o.comp; return; }
+  if (kind === 'wall' && o.wt && o.wt !== 'solid') throw new Error('comp only works on solid walls');
+  if (typeof v === 'string' && !COMP_PRESETS[v]) throw new Error('comp preset must be one of ' + Object.keys(COMP_PRESETS).join(', '));
+  if (typeof v === 'string' && COMP_PRESETS[v].kind !== (kind === 'room' ? 'slab' : kind)) throw new Error('preset "' + v + '" is for ' + COMP_PRESETS[v].kind + 's');
+  o.comp = typeof v === 'string' ? v : JSON.parse(JSON.stringify(v)); cleanComp(o, kind);
+  if (!o.comp) throw new Error('comp must be a preset id or a list of { role, t (cm), col?, fin?, name? } layers');
+}
+/* VENT-FACADE:BEGIN — giydirme (havalandırmalı) cephe kaplaması (#239); app.js ve mcp/server.js aynı bloğu paylaşır */
+// w.vf = { 1?: cfg, 2?: cfg }: duvarın yüz 1 (+n) ve yüz 2 (−n) tarafı. cfg yalnız kullanıcının yazdığı değerleri tutar (yoksa otomatik).
+const VF_MATS = {
+  ceramic: { tr: 'Seramik / porselen', en: 'Ceramic / porcelain', col: '#c9b8a3', pt: 1.2, pw: 60, ph: 60, gap: 0.8, prof: 4 },
+  stone:   { tr: 'Doğal taş',          en: 'Natural stone',       col: '#b8b2a7', pt: 3,   pw: 60, ph: 40, gap: 0.8, prof: 5 },
+  acp:     { tr: 'Kompozit panel (ACP)', en: 'Composite panel (ACP)', col: '#8fa3b8', pt: 0.4, pw: 120, ph: 60, gap: 1.5, prof: 3 },
+  timber:  { tr: 'Ahşap / HPL çıta',   en: 'Timber / HPL slats',  col: '#a97c50', pt: 2,   pw: 14, ph: 270, gap: 1, prof: 3 },
+};
+const VF_RANGE = { pw: [5, 400], ph: [5, 600], pt: [0.2, 10], gap: [0, 5], ins: [0, 30], air: [1, 20], prof: [1, 15], sp: [20, 300], anc: [2, 60] };
+const VF_INS = 10, VF_MAX_CELLS = 3000;
+const vfMatOk = m => typeof m === 'string' && (Object.prototype.hasOwnProperty.call(VF_MATS, m) || /^tex:[\w-]{1,32}$/.test(m));
+const vfOn = w => !!(w && w.vf && typeof w.vf === 'object' && (w.vf[1] || w.vf[2]) && (!w.wt || w.wt === 'solid'));
+function vfRaw(w, side) { return vfOn(w) && w.vf[side] && typeof w.vf[side] === 'object' ? w.vf[side] : null; }
+// Çözülmüş ölçüler: yazılan değer kazanır, yoksa malzemeye göre türetilir. air = profil derinliği + 1; ankraj = yalıtım + hava boşluğu;
+// ankraj elle yazıldıysa ve hava boşluğu yazılmadıysa hava boşluğu ankrajdan türer; T profil aralığı = panel genişliği + derz.
+function vfCfg(w, side) {
+  const r = vfRaw(w, side); if (!r) return null;
+  const k = VF_MATS[r.mat] || VF_MATS.ceramic, auto = {}, c = { side, mat: vfMatOk(r.mat) ? r.mat : 'ceramic', manual: [] };
+  const pick = (key, def) => { if (r[key] != null && Number.isFinite(+r[key])) { c[key] = +r[key]; c.manual.push(key); } else { c[key] = def; auto[key] = true; } };
+  pick('pw', k.pw); pick('ph', k.ph); pick('pt', k.pt); pick('gap', k.gap); pick('ins', VF_INS); pick('prof', k.prof);
+  const airDef = r.anc != null && Number.isFinite(+r.anc) ? Math.max(VF_RANGE.air[0], +r.anc - c.ins) : Math.round((c.prof + 1) * 10) / 10;
+  pick('air', airDef);
+  pick('sp', Math.round((c.pw + c.gap) * 10) / 10);
+  pick('anc', Math.round((c.ins + c.air) * 10) / 10);
+  c.col = typeof r.col === 'string' && /^#[0-9a-f]{6}$/i.test(r.col) ? r.col.toLowerCase() : k.col; c.auto = auto;
+  c.total = Math.round((c.ins + c.air + c.pt) * 10) / 10;
+  return c;
+}
+// Kaplama + yalıtım + hava boşluğunun duvar yüzünden toplam dışa taşması (cm)
+const vfDepth = (w, side) => { const c = vfCfg(w, side); return c ? c.total : 0; };
+// Açıklık dikdörtgenlerini bir dikdörtgenden çıkarır: kalan parçalar (düz kapı / pencere / kemer = dikdörtgen)
+function vfSubtract(rect, holes) {
+  let out = [rect];
+  for (const h of holes) {
+    const next = [];
+    for (const r of out) {
+      if (h.s1 <= r.s0 || h.s0 >= r.s1 || h.z1 <= r.z0 || h.z0 >= r.z1) { next.push(r); continue; }
+      if (h.s0 > r.s0) next.push({ s0: r.s0, s1: h.s0, z0: r.z0, z1: r.z1 });
+      if (h.s1 < r.s1) next.push({ s0: h.s1, s1: r.s1, z0: r.z0, z1: r.z1 });
+      const a = Math.max(r.s0, h.s0), b = Math.min(r.s1, h.s1);
+      if (h.z0 > r.z0) next.push({ s0: a, s1: b, z0: r.z0, z1: h.z0 });
+      if (h.z1 < r.z1) next.push({ s0: a, s1: b, z0: h.z1, z1: r.z1 });
+    }
+    out = next;
+  }
+  return out.filter(r => r.s1 - r.s0 > 0.5 && r.z1 - r.z0 > 0.5);
+}
+const vfHoles = (ops, L) => (ops || []).map(o => ({ s0: Math.max(0, o.d - o.w / 2), s1: Math.min(L, o.d + o.w / 2), z0: Math.max(0, +o.sill || 0), z1: (+o.sill || 0) + (+o.h || 0) }));
+// Yalıtımın kapladığı alan (duvar yüzü − açıklıklar)
+function vfSolidRects(L, H, ops) { return vfSubtract({ s0: 0, s1: L, z0: 0, z1: H }, vfHoles(ops, L)); }
+// Panel ızgarası: duvar tabanından ve a ucundan başlar, açıklıklarda kırpılır, her panel derz kadar içeri çekilir; çok sık ızgara VF_MAX_CELLS ile sınırlı
+function vfCells(L, H, c, ops) {
+  let pw = Math.max(VF_RANGE.pw[0], c.pw), ph = Math.max(VF_RANGE.ph[0], c.ph);
+  const cols = Math.ceil(L / pw), rows = Math.ceil(H / ph);
+  if (cols * rows > VF_MAX_CELLS) { const k = Math.sqrt(cols * rows / VF_MAX_CELLS); pw *= k; ph *= k; }
+  const holes = vfHoles(ops, L), g = c.gap / 2, out = [];
+  for (let s = 0; s < L - 0.5; s += pw) for (let z = 0; z < H - 0.5; z += ph) {
+    const r = { s0: s + g, s1: Math.min(L, s + pw) - g, z0: z + g, z1: Math.min(H, z + ph) - g };
+    if (r.s1 - r.s0 < 0.5 || r.z1 - r.z0 < 0.5) continue;
+    for (const q of vfSubtract(r, holes)) out.push(q);
+  }
+  return out;
+}
+// Taşıyıcı profiller: T profiller panel modülünde (açıklık içindekiler atlanır), L profiller duvar uçlarında ve açıklık söve kenarlarında
+function vfProfiles(L, c, ops) {
+  const holes = vfHoles(ops, L), inHole = s => holes.some(h => s > h.s0 + 0.5 && s < h.s1 - 0.5);
+  const t = [], l = [0, L];
+  for (let s = c.sp; s < L - 1; s += c.sp) if (!inHole(s)) t.push(Math.round(s * 10) / 10);
+  for (const h of holes) { if (h.s0 > 1) l.push(h.s0); if (h.s1 < L - 1) l.push(h.s1); }
+  return { t, l: [...new Set(l.map(v => Math.round(v * 10) / 10))].sort((a, b) => a - b) };
+}
+// Dikey bir kaymanın yüksekliği boyunca yalıtılmış (açıklık olmayan) aralıklar
+const vfSpans = (rects, s) => rects.filter(r => s >= r.s0 - 0.01 && s <= r.s1 + 0.01).map(r => [r.z0, r.z1]);
+// Kullanıcı verisini temizler: yalnız solid duvarda; geçersiz yüz / malzeme düşer; yazılan ölçüler aralığa çekilir
+function cleanVf(w) {
+  if (!w || w.vf == null) return;
+  if (w.wt && w.wt !== 'solid') { delete w.vf; return; }
+  if (!w.vf || typeof w.vf !== 'object') { delete w.vf; return; }
+  const out = {};
+  for (const side of [1, 2]) {
+    const r = w.vf[side]; if (!r || typeof r !== 'object') continue;
+    const c = { mat: vfMatOk(r.mat) ? r.mat : 'ceramic' };
+    for (const key of Object.keys(VF_RANGE)) {
+      if (r[key] == null || r[key] === '') continue;
+      const n = +r[key]; if (!Number.isFinite(n)) continue;
+      c[key] = Math.round(Math.max(VF_RANGE[key][0], Math.min(VF_RANGE[key][1], n)) * 10) / 10;
+    }
+    if (typeof r.col === 'string' && /^#[0-9a-f]{6}$/i.test(r.col)) c.col = r.col.toLowerCase();
+    out[side] = c;
+  }
+  if (out[1] || out[2]) w.vf = out; else delete w.vf;
+}
+/* VENT-FACADE:END */
+// Ventilated facade (#239): set / clear w.vf from tool arguments; { "1": { mat, pw, ph, … }, "2": … } or null
+function applyVf(w, v) {
+  if (v === null || (typeof v === 'object' && v && !Object.keys(v).length)) { delete w.vf; return; }
+  if (w.wt && w.wt !== 'solid') throw new Error('vf only works on solid walls');
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('vf must be { "1"?: cfg, "2"?: cfg } (face 1 = left of a to b, face 2 = right) or null');
+  const out = {};
+  for (const side of Object.keys(v)) {
+    if (side !== '1' && side !== '2') throw new Error('vf faces are "1" and "2"');
+    const r = v[side]; if (r === null) continue;
+    if (!r || typeof r !== 'object') throw new Error('vf["' + side + '"] must be an object like { mat: "ceramic", pw: 60, ph: 60 }');
+    if (r.mat != null && !vfMatOk(r.mat)) throw new Error('vf mat must be one of ' + Object.keys(VF_MATS).join(', ') + ' or tex:<id>');
+    for (const key of Object.keys(VF_RANGE)) if (r[key] != null && !(+r[key] >= VF_RANGE[key][0] && +r[key] <= VF_RANGE[key][1])) throw new Error('vf ' + key + ' must be ' + VF_RANGE[key][0] + '..' + VF_RANGE[key][1] + ' cm');
+    out[side] = Object.assign({}, r);
+  }
+  w.vf = out; cleanVf(w); if (!w.vf && Object.keys(out).length) throw new Error('vf produced nothing usable');
 }
 // Eğri duvar (#202): w.bulge = a → b kirişinin ortasından normal (−uy, ux) yönünde yayın tepe noktasına uzaklık (cm); |bulge| ≤ kiriş / 2, < 0.5 = düz. app.js setBulge / cleanBulge ile aynı.
 const BULGE_MIN = 0.5;
@@ -3277,6 +3771,8 @@ function mkWall(f, a) {
   if (a.color) w.color = String(a.color);
   if (LOW_WALL[w.wt]) { const d = (w.wt === 'fence' && FENCE_SPEC[a.fs]) || LOW_WALL[w.wt]; if (a.h == null) w.h = d.h; if (a.t == null) w.t = d.t; }
   cleanMullions(w, a);
+  if (a.comp != null) applyComp(w, 'wall', a.comp);
+  if (a.vf != null) applyVf(w, a.vf);
   if (a.bulge != null) { w.bulge = a.bulge; cleanBulge(w); }
   if (wLen(w) <= 0) throw new Error('Wall length must be > 0');
   f.walls.push(w);
@@ -3618,6 +4114,24 @@ function mkFurn(f, a) {
     cleanLight(o);
   }
   if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } // multi-part catalogue item
+  if (isColFurn(o) && a.colStyle != null) {
+    if (!COL_STYLES[a.colStyle]) throw new Error('colStyle must be one of ' + Object.keys(COL_STYLES).join(', '));
+    o.colStyle = a.colStyle; cleanColStyle(o);
+  }
+  if (isBeamFurn(o)) { // architectural beam (#247): defaults flush under ceiling/slab
+    if (a.elev == null) { o.mount = 'ceil'; o.elev = ceilElev(o, +f.wallH > 0 ? +f.wallH : P.wallH); }
+    if (a.smat != null) {
+      if (!BEAM_MATS[a.smat]) throw new Error('smat must be one of ' + Object.keys(BEAM_MATS).join(', '));
+      o.smat = a.smat; if (a.color == null && BEAM_MAT_COL[a.smat]) o.color = BEAM_MAT_COL[a.smat]; cleanBeam(o);
+    }
+  }
+  if (isProfFurn(o)) { // structural profile / rafter / purlin (#238)
+    if (a.prof != null) { if (!PROFILES[a.prof]) throw new Error('prof must be one of ' + Object.keys(PROFILES).join(', ')); o.prof = a.prof; }
+    if (a.pmat != null) { if (!PROF_MATS[a.pmat]) throw new Error('pmat must be one of ' + Object.keys(PROF_MATS).join(', ')); o.pmat = a.pmat; if (a.color == null && PROF_MAT_COL[a.pmat]) o.color = PROF_MAT_COL[a.pmat]; }
+    if (a.pt != null) o.pt = num(a.pt, 0, 'pt');
+    cleanProf(o);
+  }
+  if (!['stairs', 'ramp', 'roof'].includes(def.k)) for (const k of ['rx', 'ry']) if (a[k] != null) { const v = partR(((num(a[k], 0, k) % 360) + 360) % 360); if (v && v !== 360) o[k] = v; } // all-axis tilt (rafters, profiles)
   if (def.k === 'roof') { // parametric roof (#115, #175): same defaults as the app; elev = top of the walls (floor wall height)
     if (a.roofType != null && !ROOF_TYPES[a.roofType]) throw new Error('roofType must be one of ' + Object.keys(ROOF_TYPES).join(', '));
     if (a.rmat != null && !ROOF_MATS[a.rmat]) throw new Error('rmat must be one of ' + Object.keys(ROOF_MATS).join(', '));
@@ -3634,6 +4148,7 @@ function mkFurn(f, a) {
     if (a.ridge != null) o.ridge = num(a.ridge, 0, 'ridge'); if (a.ridgeDir === 'd') o.ridgeDir = 'd'; if (a.hip != null) o.hip = num(a.hip, 0, 'hip');
     o.over = a.over != null ? num(a.over, 50, 'over') : flat ? 0 : 50; o.th = a.th != null ? num(a.th, 20, 'th') : 20; o.rmat = a.rmat || (flat ? 'concrete' : 'tile');
     if (a.elev == null) o.elev = +f.wallH > 0 ? +f.wallH : P.wallH; o.icon = ''; cleanRoof(o);
+    if (a.comp != null) applyComp(o, 'roof', a.comp);
   }
   f.furn.push(o);
   return o;
@@ -3669,6 +4184,15 @@ function mkSlab(f, a) {
     off: Math.min(3000, Math.max(-3000, +a.offset || 0)),
     pts,
   };
+  if (a.slabType != null) { if (!SLAB_TYPES[a.slabType]) throw new Error('Unknown slabType "' + a.slabType + '" (' + Object.keys(SLAB_TYPES).join(', ') + ')'); s.st = a.slabType; }
+  if (a.toppingThickness != null) s.topT = num(a.toppingThickness, undefined, 'toppingThickness');
+  if (a.ribDepth != null) s.ribH = num(a.ribDepth, undefined, 'ribDepth');
+  if (a.ribWidth != null) s.ribW = num(a.ribWidth, undefined, 'ribWidth');
+  if (a.ribSpacing != null) s.ribS = num(a.ribSpacing, undefined, 'ribSpacing');
+  if (a.ribSpacing2 != null) s.ribS2 = num(a.ribSpacing2, undefined, 'ribSpacing2');
+  if (a.ribAngle != null) s.ribAng = num(a.ribAngle, undefined, 'ribAngle');
+  cleanSlabStruct(s);
+  if (a.comp != null) applyComp(s, 'slab', a.comp);
   f.slabs.push(s);
   return s;
 }
@@ -3698,13 +4222,16 @@ function summarize() {
       out.push('  ' + o.type + ' ' + o.id + ': w=' + o.w + ' h=' + o.h + ' sill=' + o.sill + ', centre ' + Math.round(o.d) + ' cm from wall ' + o.wall + ' end A' + (o.open ? ' [open]' : ''));
     for (const r of f.rooms)
       out.push('  room ' + r.id + ': "' + r.name + '" ' + fmtArea(polyArea(r.pts)) + ', pattern=' + r.floor + ', ' + r.pts.length + ' corners');
-    for (const sl of f.slabs || [])
-      out.push('  slab ' + sl.id + ': "' + sl.name + '" ' + fmtArea(polyArea(sl.pts)) + ', t=' + sl.t + ' cm, offset=' + sl.off + ' cm, finish=' + sl.floor);
+    for (const sl of f.slabs || []) {
+      const sp = slabP(sl);
+      const stTxt = sp.st === 'solid' ? ', t=' + sl.t + ' cm' : ', ' + sp.st + ' (top=' + sp.topT + '+rib=' + sp.ribH + '=' + sp.totalT + ' cm, w=' + sp.ribW + ', spacing=' + sp.ribS + (sp.st === 'waffle' && sp.ribS2 !== sp.ribS ? '×' + sp.ribS2 : '') + ' cm' + (sp.ribAng ? ', angle=' + sp.ribAng + '°' : '') + ')';
+      out.push('  slab ' + sl.id + ': "' + sl.name + '" ' + fmtArea(polyArea(sl.pts)) + stTxt + ', offset=' + sl.off + ' cm, finish=' + sl.floor);
+    }
     for (const z of f.zones || []) out.push('  ' + (z.zt === 'parcel' ? 'site parcel' : 'outdoor zone (' + z.zt + ')') + ' ' + z.id + (z.name ? ' "' + z.name + '"' : '') + ': ' + fmtArea(Math.abs(polyArea(z.pts))) + (z.zt === 'parcel' ? (z.setback ? ', setback ' + z.setback + ' cm' : '') + (z.sb ? ', per-edge setbacks ' + z.sb.join('/') + ' cm' : '') : ', finish ' + zoneFinish(z) + (z.curb ? ', curb ' + z.curb + ' cm' : '')) + ' (not a room)');
     for (const v of f.voids || [])
       out.push('  void ' + v.id + ': ' + v.type + (v.name ? ' "' + v.name + '"' : '') + ' ' + fmtArea(polyArea(v.pts)));
     for (const t of f.furn)
-      out.push('  furn ' + t.id + ': ' + t.name + ' ' + t.w + '×' + t.d + ' cm at (' + t.x + ',' + t.y + ') rot=' + t.rot + '°' + (t.elev > 0 ? ', ' + t.elev + ' cm above floor' : '') + (Array.isArray(t.parts) ? ', ' + t.parts.length + ' parts' : '') + (isLightFix(t) ? (q => ', light ' + (q.on ? 'on' : 'off') + ' ' + q.lm + ' lm ' + (q.custom ? q.col : q.k + ' K') + (q.beam ? ' beam ' + q.beam + '°' : '') + (t.mount === 'ceil' ? ', on the ceiling' : ''))(lightP(t)) : '') + (isParamRoof(t) ? ', ' + t.roofType + ' roof' + (t.roofType !== 'flat' ? ' ' + roofP(t).pitch + '°' : '') + ' ' + roofP(t).mat + ', overhang ' + roofP(t).over + ' cm, height ' + t.h + ' cm' : ''));
+      out.push('  furn ' + t.id + ': ' + t.name + ' ' + t.w + '×' + t.d + ' cm at (' + t.x + ',' + t.y + ') rot=' + t.rot + '°' + (t.elev > 0 ? ', ' + t.elev + ' cm above floor' : '') + (isColFurn(t) && t.colStyle ? ', style ' + t.colStyle : '') + (isBeamFurn(t) ? ', ' + beamMatOf(t) + ' beam' + (t.mount === 'ceil' ? ' (ceiling)' : '') : '') + (isProfFurn(t) ? ', ' + profOf(t) + ' ' + profMatOf(t) + (t.ry ? ', slope ' + t.ry + '°' : '') : '') + (Array.isArray(t.parts) ? ', ' + t.parts.length + ' parts' : '') + (isLightFix(t) ? (q => ', light ' + (q.on ? 'on' : 'off') + ' ' + q.lm + ' lm ' + (q.custom ? q.col : q.k + ' K') + (q.beam ? ' beam ' + q.beam + '°' : '') + (t.mount === 'ceil' ? ', on the ceiling' : ''))(lightP(t)) : '') + (isParamRoof(t) ? ', ' + t.roofType + ' roof' + (t.roofType !== 'flat' ? ' ' + roofP(t).pitch + '°' : '') + ' ' + roofP(t).mat + ', overhang ' + roofP(t).over + ' cm, height ' + t.h + ' cm' : ''));
     for (const t of f.texts)
       out.push('  text ' + t.id + ': "' + t.text + '" at (' + t.x + ',' + t.y + ')');
   });
@@ -4065,6 +4592,27 @@ tool('add_zone',
     return 'Added ' + (o.zt === 'parcel' ? 'site parcel' : 'outdoor zone ' + o.zt) + ' ' + o.id + ' (' + fmtArea(Math.abs(polyArea(o.pts))) + ').';
   });
 
+tool('add_roof_framing',
+  'Lay rafters (mertek, along the slope) and purlins (asik, along the ridge) under a parametric gable or shed roof (hip / custom-outline roofs are not supported). Any framing made earlier for the same roof is replaced. Members are ordinary furniture items (catalog "rafter" / "purlin") that you can move, resize or delete.',
+  {
+    roofId: { type: 'string', description: 'Id of the roof (furniture item "roof").' },
+    rafterSpacing: { type: 'number', description: 'Centre-to-centre rafter spacing in cm (20–200, default 60).' },
+    purlinSpacing: { type: 'number', description: 'Purlin spacing along the slope in cm (60–400, default 150).' },
+    rafters: { type: 'boolean', description: 'false = skip the rafters (default true).' },
+    purlins: { type: 'boolean', description: 'false = skip the purlins (default true).' },
+    floorIndex: floorArg,
+  },
+  ['roofId'],
+  a => {
+    const f = floorOf(a), r = findObj(f, a.roofId);
+    if (r.kind !== 'furn' || !isParamRoof(r.o)) throw new Error('roofId must be a parametric roof (add_furniture catalogId "roof")');
+    const list = roofFraming(r.o, { rafterSpacing: a.rafterSpacing, purlinSpacing: a.purlinSpacing, rafters: a.rafters, purlins: a.purlins });
+    if (!list) throw new Error('Rafters and purlins are built for gable and shed roofs only (not flat, hip or custom-outline roofs)');
+    f.furn = f.furn.filter(x => x.fr !== r.o.id);
+    for (const m of list) { const o = mkFurn(f, { catalogId: m.type, x: m.x, y: m.y, rot: m.rot, w: m.w, d: m.d, h: m.h, elev: m.elev, ry: m.ry }); o.fr = r.o.id; f.furn.push(o); }
+    return 'Added ' + list.length + ' framing members (' + list.filter(m => m.type === 'rafter').length + ' rafters, ' + list.filter(m => m.type === 'purlin').length + ' purlins) under roof ' + r.o.id + '.';
+  });
+
 tool('set_terrain',
   'Sculpt the site terrain (project-wide): sparse height points {x, y, z} in plan cm with z in cm relative to ±0.00 (the natural ground lies at -plinth). The app triangulates them into a 3D terrain, draws contours and spot heights in 2D and sloped ground in sections. points replaces all points, add appends, clear: true makes the terrain flat again.',
   {
@@ -4148,6 +4696,10 @@ tool('add_wall',
     wt: { type: 'string', enum: ['solid', 'curtain', 'railing', 'fence'], description: 'Wall type: "solid" (default), "curtain" (glass facade), "railing" (balustrade, default h 100 / t 6) or "fence" (garden fence, default h 110 / t 8).' },
     mul: { type: 'number', description: 'Curtain walls only: vertical mullion spacing in cm (20..1000, default 120).' },
     mulN: { type: 'integer', description: 'Curtain walls only: number of intermediate vertical mullions (0 = one uninterrupted pane; overrides mul).' },
+    tr: { type: 'number', description: 'Curtain walls only: horizontal transom spacing in cm (0 = none, or 20..1000).' },
+    comp: { description: 'Compound layers (#236): a preset id (' + Object.keys(COMP_PRESETS).join(', ') + ') or an ordered list of { role, t (cm), col?, fin?, name? } from exterior/face 1 to interior/face 2. Roles: ' + Object.keys(COMP_ROLES).join(', ') + '. The wall thickness becomes the layer sum. Solid walls only.' },
+    vf: { type: 'object', description: 'Ventilated facade cladding (#239) on solid walls: { "1": cfg, "2": cfg } (face 1 = the side the wall normal (−dy, dx) points to, face 2 = the other side) or null to remove. cfg = { mat: ' + Object.keys(VF_MATS).join(' | ') + ' | tex:<id> (default ceramic), pw, ph (panel cm), gap (joint), pt (panel thickness), col (#hex) } and optional overrides ins (insulation cm, default 10), prof (profile depth), air (cavity), sp (T-profile spacing), anc (anchor length); anything omitted is derived automatically (air = profile + 1, anchor = insulation + air, sp = panel width + joint).' },
+    trN: { type: 'integer', description: 'Curtain walls only: number of intermediate horizontal transoms (0..100; 0 = none; overrides tr).' },
     rs: { type: 'string', enum: ['bars', 'glass', 'cable', 'solid'], description: 'Railings only: style - "bars" (vertical balusters, default), "glass" (glass panel), "cable" (horizontal bars / cable) or "solid" (parapet).' },
     fs: { type: 'string', enum: ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'], description: 'Garden fences only: style - "picket" (wood pickets, default), "stone" (stone garden wall, 150 / 35), "brick" (brick wall with piers, 160 / 25), "iron" (stone base + wrought-iron pickets, 170 / 30), "slats" (horizontal privacy slats, 180 / 8), "mesh" (wire mesh / panel, 150 / 5) or "hedge" (140 / 60). Height / thickness default to the style when omitted.' },
     color: { type: 'string', description: 'Optional wall paint colour (#hex). Omit for the default wall colour.' },
@@ -4227,6 +4779,14 @@ tool('add_furniture',
     h: { type: 'number', description: 'Override height (cm, 3D).' },
     color: { type: 'string', description: 'Override color (#hex).' },
     elev: { type: 'number', description: 'Height above the floor in cm (-500..500; negative = below the floor), for wall-mounted items (TV, cabinet, mirror, shelf). Wall items (tvw, art, shelfW, ac, cabU, wmirror) default to a typical height; everything else defaults to 0. A roof defaults to the floor wall height (top of the walls).' },
+    colStyle: { type: 'string', enum: Object.keys(COL_STYLES), description: 'Columns only ("column", "colSq"): plain (default, straight w×d×h shaft) | plinth (base plinth & top capital) | base (base plinth only) | chamfered (beveled/octagonal) | fluted (classical fluted).' },
+    smat: { type: 'string', enum: Object.keys(BEAM_MATS), description: 'Beams only ("beam"): concrete (default) | plaster | painted | timber | steel. Beams default flush under the floor ceiling (elev = floorH - h).' },
+    prof: { type: 'string', enum: Object.keys(PROFILES), description: 'catalogId "profile" | "rafter" | "purlin": cross-section i (I / H) | u | c | l | box | rect (solid). Default i for a profile, rect for rafters / purlins. w = length, d = section width, h = section depth. Use ry for a slope (long end goes down) or rx = 90 to stand it up.' },
+    pmat: { type: 'string', enum: Object.keys(PROF_MATS), description: 'Profile / rafter / purlin material: steel | galv | painted | timber (rafter / purlin default timber, profile steel).' },
+    rx: { type: 'number', description: 'Tilt forward / back about the item x axis, degrees (0 = upright; 90 stands a profile up as a column).' },
+    ry: { type: 'number', description: 'Tilt about the item y axis, degrees: a positive value lowers the long (+x) end — the slope of a rafter.' },
+    pt: { type: 'number', description: 'Profile flange / wall thickness in cm (default about 8% of the section; clamped to fit).' },
+    comp: { description: 'catalogId "roof" only (#236): compound layers, preset id (roof_pitched, roof_flat) or list of { role, t, col?, fin?, name? } from the outside in; th becomes the layer sum.' },
     roofType: { type: 'string', enum: Object.keys(ROOF_TYPES), description: 'catalogId "roof" only: flat | gable | hip | shed. Default gable. w × d = footprint at the wall line (the eaves overhang it); h is derived.' },
     pitch: { type: 'number', description: 'Roof only: slope in degrees (1–75, default 30; ignored for flat).' },
     ridge: { type: 'number', description: 'Gable / hip only: ridge offset as a fraction of the depth across the ridge (-0.45..0.45, default 0 = centred).' },
@@ -4266,20 +4826,28 @@ tool('add_room',
   });
 
 tool('add_slab',
-  'Add a free-standing floor slab (balcony, terrace, porch, deck) — no surrounding walls needed. In 3D it is a solid slab of the given thickness at floor level (+ offset); furniture on it sits on its top.',
+  'Add a free-standing floor slab (balcony, terrace, porch, deck, structural concrete ceiling) — no surrounding walls needed. Supports solid (default), ribbed (one-way joist / nervür), and waffle (coffered / kaset) structural slab types with configurable topping thickness, rib depth, rib width, rib spacing, optional secondary spacing (waffle), and orientation angle.',
   {
     pts: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] }, description: '3+ corners in order (cm, Y down).' },
     name: { type: 'string', description: 'e.g. "Balkon" / "Terrace".' },
     floorPattern: { type: 'string', description: 'Top finish: ' + FINISH_DOC + '. Default concrete.' },
     color: { type: 'string', description: '#hex tint. Default: neutral concrete.' },
-    thickness: { type: 'number', description: 'cm, 5..100. Default 20.' },
+    thickness: { type: 'number', description: 'Solid slab thickness in cm, 5..100. Default 20.' },
+    comp: { description: 'Compound layers (#236): preset id (slab_floor, slab_terrace) or list of { role, t, col?, fin?, name? } from top to bottom; thickness becomes the layer sum.' },
     offset: { type: 'number', description: 'Level offset in cm (negative = lower than the floor, e.g. -3 for a balcony). Default 0.' },
+    slabType: { type: 'string', enum: Object.keys(SLAB_TYPES), description: 'Structural slab type: solid (default) | ribbed | waffle.' },
+    toppingThickness: { type: 'number', description: 'Ribbed / waffle topping plate thickness in cm (' + SLAB_TOPT_MIN + '..' + SLAB_TOPT_MAX + ', default ' + SLAB_TOPT_DEF + ').' },
+    ribDepth: { type: 'number', description: 'Ribbed / waffle rib depth below topping in cm (' + SLAB_RIBH_MIN + '..' + SLAB_RIBH_MAX + ', default ' + SLAB_RIBH_DEF + ').' },
+    ribWidth: { type: 'number', description: 'Ribbed / waffle rib width in cm (' + SLAB_RIBW_MIN + '..' + SLAB_RIBW_MAX + ', default ' + SLAB_RIBW_DEF + ').' },
+    ribSpacing: { type: 'number', description: 'Primary rib centre-to-centre spacing in cm (' + SLAB_RIBS_MIN + '..' + SLAB_RIBS_MAX + ', default ' + SLAB_RIBS_DEF + ').' },
+    ribSpacing2: { type: 'number', description: 'Waffle only: secondary rib spacing in cm (default = ribSpacing for square coffers).' },
+    ribAngle: { type: 'number', description: 'Rib orientation angle in degrees (0..180, default 0).' },
     floorIndex: floorArg,
   },
   ['pts'],
   a => {
-    const s = mkSlab(floorOf(a), a);
-    return 'Added slab ' + s.id + ' "' + s.name + '" — area ' + fmtArea(polyArea(s.pts)) + ', ' + s.t + ' cm thick.';
+    const s = mkSlab(floorOf(a), a), sp = slabP(s);
+    return 'Added ' + (sp.st === 'solid' ? '' : sp.st + ' ') + 'slab ' + s.id + ' "' + s.name + '" — area ' + fmtArea(polyArea(s.pts)) + ', ' + sp.totalT + ' cm ' + (sp.st === 'solid' ? 'thick' : 'total depth (' + sp.topT + '+' + sp.ribH + ' cm)') + '.';
   });
 
 // Custom textures (#40): metadata in project.textures, the image in project.texData[id] (a data: URL). The app moves
@@ -4508,13 +5076,16 @@ tool('add_void',
     type: { type: 'string', enum: VOID_TYPES, description: 'stair | shaft | atrium | roof. Default stair. roof = a roof opening (skylight, roof hatch): cuts only the roofs on this floor, never the floor slab; no depth.' },
     name: { type: 'string', description: 'Optional label; default is the type name.' },
     depth: { type: 'number', description: 'Optional pit depth in cm (1-1000): the void gets a floor that far below this floor (pool, lift pit, sunken area). 0 / absent = open void through the slab. Furniture placed inside a void sits on its bottom (a pit floor, or the floor below for an open void).' },
+    groundCut: { type: 'number', description: 'Optional (cm, 1-1000): on a ground-level floor, an open void also cuts a hole this deep in the 3D ground (courtyard, light well); ignored when depth is set.' },
     floorIndex: floorArg,
   },
   ['pts'],
   a => {
+    if (a.groundCut != null) { const g = num(a.groundCut, undefined, 'groundCut'); if (g < 0 || g > 1000) throw new Error('groundCut must be between 0 and 1000 cm'); }
     if (a.depth != null) { const d = num(a.depth, undefined, 'depth'); if (d < 0 || d > 1000) throw new Error('depth must be between 0 and 1000 cm'); }
     const v = mkVoid(floorOf(a), a);
     if (+a.depth > 0 && v.type !== 'roof') v.dep = Math.round(+a.depth);
+    else if (+a.groundCut > 0 && v.type !== 'roof') v.gc = Math.round(+a.groundCut);
     return 'Added ' + v.type + (v.dep ? ' pit (' + v.dep + ' cm deep)' : ' void') + ' ' + v.id + ' — area ' + fmtArea(polyArea(v.pts)) + '.';
   });
 
@@ -4572,7 +5143,7 @@ tool('update_object',
   'Change properties of an existing object (wall t/h/wt or endpoints; a wall may take top: [[t, h], ...] or [[t, hP, hM], ...] = sloped top profile, t 0 to 1 along a→b, h/hP/hM cm above the wall base, null = flat; opening d/w/side..., furniture x/y/rot..., room name/pts/floor..., or hidden: true/false to hide/show an item (#174)). Parametric roofs (type "roof" with roofType): roofType flat|gable|hip|shed, pitch, ridge, ridgeDir, hip, over, th, rmat, pts (local [{x,y},...], null = rectangular); h is derived. Ramps (type "ramp"): w = width, d = horizontal length, h = rise, rampType accessible|vehicle|landscape, railing none|left|right|both. Rooms/slabs may use floor "glass" with glass clear|frosted. The "id" property cannot be changed.',
   {
     id: { type: 'string', description: 'Object id (see summarize).' },
-    props: { type: 'object', description: 'Properties to set, e.g. {"t":30} or {"name":"Mutfak"}.' },
+    props: { type: 'object', description: 'Properties to set, e.g. {"t":30} or {"name":"Mutfak"}. Rooms / slabs / zones with a finish also take tx: {a: pattern angle in degrees clockwise, x, y: pattern start point in cm} (null = default, tile grid at 0,0); to align to an edge use a = atan2(dy,dx) of the edge and x,y = its first end.' },
     floorIndex: floorArg,
   },
   ['id', 'props'],
@@ -4585,12 +5156,22 @@ tool('update_object',
     if ('id' in props) delete props.id;
     // convenience: rooms store the pattern under "floor" (app schema)
     if ((found.kind === 'room' || found.kind === 'slab') && 'floorPattern' in props) { props.floor = props.floorPattern; delete props.floorPattern; }
+    const vfIn = 'vf' in props ? props.vf : undefined; delete props.vf; const compIn = 'comp' in props ? props.comp : undefined; delete props.comp;
+    if (found.kind === 'slab') {
+      const amap = { slabType: 'st', toppingThickness: 'topT', ribDepth: 'ribH', ribWidth: 'ribW', ribSpacing: 'ribS', ribSpacing2: 'ribS2', ribAngle: 'ribAng' };
+      for (const [k1, k2] of Object.entries(amap)) if (k1 in props) { props[k2] = props[k1]; delete props[k1]; }
+      if (props.st != null && !SLAB_TYPES[props.st]) throw new Error('Unknown slabType "' + props.st + '" (' + Object.keys(SLAB_TYPES).join(', ') + ')');
+    }
     Object.assign(found.o, props);
+    if (found.kind === 'slab') cleanSlabStruct(found.o);
+    if (vfIn !== undefined) { if (found.kind !== 'wall') throw new Error('vf only applies to walls'); applyVf(found.o, vfIn); }
+    if (compIn !== undefined) { if (found.kind === 'wall' || found.kind === 'slab' || found.kind === 'room' || (found.kind === 'furn' && found.o.k === 'roof')) applyComp(found.o, found.kind === 'furn' ? 'roof' : found.kind, compIn); else throw new Error('comp only applies to walls, slabs, rooms and roofs'); }
     if ('hidden' in props) { if (found.o.hidden) found.o.hidden = true; else delete found.o.hidden; }
     // sanity checks after merge
     if (found.kind === 'op' && found.o.wall && !f.walls.some(w => w.id === found.o.wall))
       throw new Error('props.wall "' + found.o.wall + '" does not exist on this floor');
     if (found.kind === 'wall') { if (wLen(found.o) <= 0) throw new Error('Wall length must be > 0'); if (found.o.bulge === null) delete found.o.bulge; cleanBulge(found.o); if (!WALL_TYPES.includes(found.o.wt)) found.o.wt = 'solid'; cleanMullions(found.o, props); if (found.o.top === null) delete found.o.top; if (found.o.top != null) { const tp = cleanWallTop(found.o.top); if (!tp) throw new Error('top must be [[t, h], …] or [[t, hP, hM], …]: t from 0 to 1 increasing, h 10–2000 cm (height above the wall base)'); found.o.top = tp; found.o.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } if (found.o.elev != null) { const e = +found.o.elev || 0; if (e < -WALL_ELEV_MAX || e > WALL_ELEV_MAX) throw new Error('elev must be between -' + WALL_ELEV_MAX + ' and ' + WALL_ELEV_MAX + ' cm'); if (e) found.o.elev = e; else delete found.o.elev; } }
+    if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'zone') cleanTx(found.o); // tx: { a, x, y } texture direction / start point (null = default)
     if (found.kind === 'room' || found.kind === 'slab' || found.kind === 'void') parsePts(found.o.pts, 3, 'pts');
     if (found.kind === 'draft') { parsePts(found.o.pts, found.o.shape === 'arc' ? 3 : 2, 'pts'); if (!DRAFT_SHAPES.includes(found.o.shape)) found.o.shape = 'pline'; }
     if (found.kind === 'furn' && 'parts' in props) cleanParts(found.o);
@@ -4599,7 +5180,7 @@ tool('update_object',
         if (props.pts === null) delete found.o.pts;
         else if (!cleanRoofPts(parsePts(props.pts, 3, 'pts'))) throw new Error('pts must be 3+ non-degenerate polygon points');
       }
-      cleanRoof(found.o); cleanLight(found.o);
+      cleanRoof(found.o); cleanLight(found.o); cleanColStyle(found.o); cleanBeam(found.o); cleanProf(found.o);
     } // parametric roof (#115, #175) / light fields (#120): clamp, drop defaults
     return 'Updated ' + found.kind + ' ' + found.o.id + ':\n' + JSON.stringify(found.o, null, 2);
   });

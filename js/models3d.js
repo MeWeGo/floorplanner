@@ -187,6 +187,13 @@ function customTexture(id, C) {
   t.repeat.set(1 / m.w, 1 / m.h);
   C.floorTex[key] = t; C.texs.push(t); return t;
 }
+// Doku yönü (#249): UV'ler plan cm'dir; o.tx varsa 2B patternTransform'un tersiyle döndürülüp kaydırılır (aynı yön / başlangıç)
+function txApplyUV(geo, tx) {
+  if (!tx || !geo || !geo.attributes.uv) return geo;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const q = txPoint(uv.getX(i), uv.getY(i), tx); uv.setXY(i, q[0], q[1]); }
+  uv.needsUpdate = true; return geo;
+}
 /* Eğimli yüzey geometrisi (SURF-SLOPE): üçgen ağının üstü (grup 0, UV = plan cm → kaplama gerçek boyda) ve t > 0 ise
    sabit kalınlıkta altı + çevre yanları (grup 1). y = yüzeyin normal üstüne göre yükseklik; mesh.position.y taban kotu.
    holes: delikler (boşluklar) — ağırlık merkezi içinde kalan üçgenler atlanır. */
@@ -492,7 +499,8 @@ function roofCut(faces, holes) {
 // dünya çokgenini eşyanın yerel cm'ine (dönüş geri alınır): furnCorners'ın tersi
 function roofLocalPts(o, pts) { const r = (o.rot || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return pts.map(p => { const dx = p.x - o.x, dy = p.y - o.y; return { x: dx * c + dy * s, y: -dx * s + dy * c }; }); }
 function roof3D(g, o, C) {
-  const pos = [], uv = [], kind = isParamRoof(o) ? ROOF_SURF[roofP(o).mat] : null, tl = kind ? surfTile(kind) : null;
+  const cOn = typeof hasComp === 'function' && hasComp(o), cTop = cOn ? o.comp[0] : null, cBot = cOn ? o.comp[o.comp.length - 1] : null;
+  const pos = [], uv = [], bPos = [], kind = isParamRoof(o) ? ROOF_SURF[roofP(o).mat] : null, tl = kind ? surfTile(kind) : null;
   const holes = (C.roofVoids || []).map(v => roofLocalPts(o, v.pts)), cut = roofCut(roofFaces(o), holes);
   for (const [f0, hs] of [...cut.faces, ...cut.lining.map(q => [q, []])]) {
     // baskın normal eksenine izdüşür, ShapeUtils ile üçgenle (çatı açıklıkları delik olarak)
@@ -501,14 +509,25 @@ function roof3D(g, o, C) {
     const v2 = p => new THREE.Vector2(p[i0], p[i1]);
     let tris; try { tris = THREE.ShapeUtils.triangulateShape(f0.map(v2), hs.map(h => h.map(v2))); } catch (e) { tris = []; }
     if (!tris.length && !hs.length) for (let i = 1; i + 1 < f0.length; i++) tris.push([0, i, i + 1]);
+    const isBot = cOn && nz < -0.05;
     // UV (cm / desen tekrarı): u yüzün yatay doğrultusu (saçağa paralel), v eğim boyunca yukarı; yatay yüzde plan x / y
     const nl = Math.hypot(nx, ny, nz) || 1, hx = Math.hypot(nx, ny) / nl < 1e-3 ? [1, 0, 0] : [-ny / Math.hypot(nx, ny), nx / Math.hypot(nx, ny), 0];
     let sv = [ny * hx[2] - nz * hx[1], nz * hx[0] - nx * hx[2], nx * hx[1] - ny * hx[0]].map(v => v / nl); if (Math.hypot(nx, ny) / nl < 1e-3) sv = [0, -1, 0]; else if (sv[2] < 0) sv = sv.map(v => -v);
-    for (const t of tris) for (const k of t) { const p = f[k]; pos.push(p[0], p[2], p[1]); if (tl) uv.push((p[0] * hx[0] + p[1] * hx[1]) / tl[0], (p[0] * sv[0] + p[1] * sv[1] + p[2] * sv[2]) / tl[1]); } // plan (x, y) → Three (x, z); z → yukarı
+    for (const t of tris) for (const k of t) {
+      const p = f[k];
+      if (isBot) { bPos.push(p[0], p[2], p[1]); }
+      else { pos.push(p[0], p[2], p[1]); if (tl) uv.push((p[0] * hx[0] + p[1] * hx[1]) / tl[0], (p[0] * sv[0] + p[1] * sv[1] + p[2] * sv[2]) / tl[1]); } // plan (x, y) → Three (x, z); z → yukarı
+    }
   }
-  if (!pos.length) return;
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (tl) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
-  const col = o.color || '#b45309', m = new THREE.Mesh(geo, C.mat(kind && C.det ? sf(kind, col) : col)); m.castShadow = m.receiveShadow = true; g.add(m);
+  const topCol = (cTop && compLayerCol(cTop)) || o.color || '#b45309';
+  if (pos.length) {
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (tl) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, C.mat(kind && C.det ? sf(kind, topCol) : topCol)); m.castShadow = m.receiveShadow = true; g.add(m);
+  }
+  if (bPos.length) {
+    const bGeo = new THREE.BufferGeometry(); bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3)); bGeo.computeVertexNormals();
+    const bm = new THREE.Mesh(bGeo, C.mat(compLayerCol(cBot))); bm.castShadow = bm.receiveShadow = true; g.add(bm);
+  }
 }
 function furn3D(g, o, C) {
   if (Array.isArray(o.parts) && o.parts.length) return parts3D(g, o, C); // çok parçalı mobilya (parts şeması v1)
@@ -1131,15 +1150,78 @@ function furn3D(g, o, C) {
       break;
     }
     case 'column': case 'colSq': {
-      if (o.type === 'colSq') {
-        bb(w * 1.25, h * 0.05, d * 1.25, sh(-0.1), 0, 0, 0, 0, ed);
-        bb(w, h * 0.9, d, col, 0, h * 0.05, 0, 0, ed);
-        bb(w * 1.25, h * 0.05, d * 1.25, sh(-0.1), 0, h * 0.95, 0, 0, ed);
+      // kolon (#248): varsayılan düz (0..h, tam w × d, otomatik kaide/başlık yok); isteğe bağlı stil: plinth | base | chamfered | fluted
+      const cs = typeof colStyleOf === 'function' ? colStyleOf(o) : (o.colStyle || 'plain');
+      const sq = o.type === 'colSq';
+      if (cs === 'plinth' || cs === 'base') {
+        const ph = Math.min(h * 0.12, Math.max(8, h * 0.05)), topCap = cs === 'plinth';
+        const shH = Math.max(4, h - (topCap ? 2 * ph : ph));
+        if (sq) {
+          bb(w * 1.25, ph, d * 1.25, sh(-0.1), 0, 0, 0, 0, ed);
+          bb(w, shH, d, col, 0, ph, 0, 0, ed);
+          if (topCap) bb(w * 1.25, ph, d * 1.25, sh(-0.1), 0, h - ph, 0, 0, ed);
+        } else {
+          cy(w * 0.625, ph, sh(-0.1), 0, 0, 0, 24, d * 0.625);
+          cy(w * 0.5, shH, col, 0, ph, 0, 24, d * 0.5);
+          if (topCap) cy(w * 0.625, ph, sh(-0.1), 0, h - ph, 0, 24, d * 0.625);
+        }
+      } else if (cs === 'chamfered') {
+        if (sq) {
+          const ch = Math.min(w, d) * 0.16, cd = ch * Math.SQRT2;
+          bb(w, h, Math.max(2, d - 2 * ch), col, 0, 0, 0, 0, ed);
+          bb(Math.max(2, w - 2 * ch), Math.max(1, h - 0.1), d, col, 0, 0.05, 0, 0, ed);
+          for (const sx of [-1, 1]) for (const sz of [-1, 1])
+            bb(cd, Math.max(1, h - 0.2), cd, sh(-0.04), sx * (w / 2 - ch), 0.1, sz * (d / 2 - ch), Math.PI / 4);
+        } else {
+          const bh = Math.min(h * 0.1, Math.max(6, h * 0.04));
+          cy(w * 0.46, bh, sh(-0.08), 0, 0, 0, 8, d * 0.46);
+          cy(w / 2, Math.max(2, h - 2 * bh), col, 0, bh, 0, 8, d / 2);
+          cy(w * 0.46, bh, sh(-0.08), 0, h - bh, 0, 8, d * 0.46);
+        }
+      } else if (cs === 'fluted') {
+        const ph = Math.min(h * 0.1, Math.max(8, h * 0.045)), mh = Math.min(h * 0.06, Math.max(5, h * 0.03));
+        const sy0 = ph + mh, shH = Math.max(4, h - 2 * sy0);
+        if (sq) {
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, 0, 0, 0, ed);
+          bb(w * 1.08, mh, d * 1.08, sh(-0.06), 0, ph, 0, 0, ed);
+          bb(w * 0.9, shH, d * 0.9, sh(-0.08), 0, sy0, 0, 0, ed);
+          const rw = Math.max(2, w * 0.12), rd = Math.max(2, d * 0.12);
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) bb(rw, shH, rd, col, sx * (w / 2 - rw / 2), sy0, sz * (d / 2 - rd / 2));
+          for (const s of [-1, 1]) {
+            bb(rw * 0.7, shH, rd * 0.5, col, 0, sy0, s * (d / 2 - rd * 0.25));
+            bb(rw * 0.5, shH, rd * 0.7, col, s * (w / 2 - rw * 0.25), sy0, 0);
+          }
+          bb(w * 1.08, mh, d * 1.08, sh(-0.06), 0, h - ph - mh, 0, 0, ed);
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, h - ph, 0, 0, ed);
+        } else {
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, 0, 0, 0, ed);
+          cy(w * 0.54, mh, sh(-0.06), 0, ph, 0, 20, d * 0.54);
+          cy(w * 0.43, shH, sh(-0.08), 0, sy0, 0, 20, d * 0.43);
+          const nF = 12, rf = Math.max(1.2, Math.min(w, d) * 0.055);
+          for (let i = 0; i < nF; i++) {
+            const a = i * Math.PI * 2 / nF;
+            cy(rf, shH, col, Math.cos(a) * w * 0.44, sy0, Math.sin(a) * d * 0.44, 8);
+          }
+          cy(w * 0.54, mh, sh(-0.06), 0, h - ph - mh, 0, 20, d * 0.54);
+          bb(w * 1.22, ph, d * 1.22, sh(-0.12), 0, h - ph, 0, 0, ed);
+        }
       } else {
-        cyl(g, w * 0.62, h * 0.05, sh(-0.1), 0, h * 0.025, 0, 24);
-        cyl(g, w * 0.45, h * 0.9, col, 0, h * 0.5, 0, 24);
-        cyl(g, w * 0.62, h * 0.05, sh(-0.1), 0, h * 0.975, 0, 24);
+        if (sq) bb(w, h, d, col, 0, 0, 0, 0, ed);
+        else cy(w / 2, h, col, 0, 0, 0, 24, d / 2);
       }
+      break;
+    }
+    case 'profile': case 'rafter': case 'purlin': {
+      // yapı profili / mertek / aşık (#238): kesit dikdörtgenleri (I, U, C, L, kutu, dolu) boy (w) boyunca süpürülür
+      const pm = profMatOf(o), mc = pm === 'timber' ? W(col) : pm === 'galv' ? MT(col) : pm === 'painted' ? sf('paint', col) : MT(col);
+      for (const r of profRects(o)) bb(w, r[3] - r[1], r[2] - r[0], mc, 0, r[1], (r[0] + r[2]) / 2, 0, ed);
+      break;
+    }
+    case 'beam': {
+      // mimari kiriş (#247): betonarme / sıvalı / boyalı / ahşap / çelik dolu 3B gövde
+      const sm = typeof beamMatOf === 'function' ? beamMatOf(o) : (o.smat || 'concrete');
+      const mc = sm === 'timber' ? W(col) : sm === 'steel' ? MT(col) : sm === 'concrete' ? sf('roofcon', col) : sm === 'painted' ? sf('paint', col) : col;
+      bb(w, h, d, mc, 0, 0, 0, 0, ed);
       break;
     }
     case 'fireplace': {
@@ -1323,6 +1405,22 @@ function lowBars3D(g, bars, bCol, box, mat, unitBox) {
     bars.forEach(([bw, bh, bd, bx, by, bz], i) => { v.set(bx, by, bz); s.set(bw, bh, bd); m4.compose(v, q, s); im.setMatrixAt(i, m4); });
     im.instanceMatrix.needsUpdate = true; im.receiveShadow = true; im.castShadow = false; g.add(im);
   } else for (const [bw, bh, bd, bx, by, bz] of bars) box(g, bw, bh, bd, bCol, bx, by, bz, 0, undefined, false, false);
+}
+// Giydirme cephe 3B (#239): her yüz için yalıtım levhaları, hava boşluğunda T / L profiller (ayrıntı açıkken) ve açıklıklarda kırpılmış panel ızgarası; hepsi örneklenmiş kutular
+function vfBuild3D(g, w, L, H, ops, box, det, lt, mat, unitBox) {
+  const solid = vfSolidRects(L, H, ops);
+  for (const side of [1, 2]) {
+    const c = vfCfg(w, side); if (!c) continue;
+    const sg = side === 1 ? 1 : -1, zAt = (a, b) => sg * (w.t / 2 + (a + b) / 2), X = r => (r.s0 + r.s1) / 2 - L / 2;
+    if (c.ins > 0) lowBars3D(g, solid.map(r => [r.s1 - r.s0, r.z1 - r.z0, c.ins, X(r), (r.z0 + r.z1) / 2, zAt(0, c.ins)]), lt ? '#f1d36b' : '#a68a2b', box, mat, unitBox);
+    if (det && c.air > 0) {
+      const pd = Math.min(c.prof, c.air), pz = zAt(c.ins + c.air - pd, c.ins + c.air), bars = [], pc = lt ? '#64748b' : '#94a3b8', pr = vfProfiles(L, c, ops);
+      for (const s of pr.t) for (const [z0, z1] of vfSpans(solid, s)) bars.push([0.8, z1 - z0, pd, s - L / 2, (z0 + z1) / 2, pz]);
+      for (const s of pr.l) for (const [z0, z1] of vfSpans(solid, s)) bars.push([3, z1 - z0, pd, s - L / 2, (z0 + z1) / 2, pz]);
+      lowBars3D(g, bars, pc, box, mat, unitBox);
+    }
+    lowBars3D(g, vfCells(L, H, c, ops).map(r => [r.s1 - r.s0, r.z1 - r.z0, c.pt, X(r), (r.z0 + r.z1) / 2, zAt(c.ins + c.air, c.ins + c.air + c.pt) ]), c.col, box, mat, unitBox);
+  }
 }
 // Bahçe kapıları 3B: her kapı kendi grubunda (opId: tıklayınca açılır / kapanır, seçilir, sürüklenir), menteşe ve açılış yönü kapılarla aynı
 function gates3D(g, w, L, H, ops, box, det, lt, mat, unitBox, we) {

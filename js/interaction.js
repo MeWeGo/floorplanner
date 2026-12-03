@@ -365,6 +365,26 @@ const OBJ_ACTIONS = [
     }
   },
   {
+    id: 'roofframe', group: 'kind', icon: '🪵',
+    label: c => F().furn.some(x => x.fr === c.o.id) ? ['Mertek & aşıkları yenile', 'Regenerate rafters & purlins'] : ['Mertek & aşık ekle', 'Add rafters & purlins'],
+    tip: ['Çatının altına mertekleri (eğimli) ve aşıkları (mahya boyunca) aralıklarla diz; aralıkları aşağıdan ayarla', 'Lay rafters (along the slope) and purlins (along the ridge) under the roof at the spacings set below'],
+    when: c => c.k === 'furn' && c.n === 1 && isParamRoof(c.o) && !roofP(c.o).flat && roofP(c.o).type !== 'hip' && !(Array.isArray(c.o.pts) && c.o.pts.length >= 3), // beşik / tek eğimli, özel çokgensiz
+    run: c => {
+      const roof = c.o, list = roofFraming(roof, { rafterSpacing: roof.fsp, purlinSpacing: roof.psp });
+      if (!list) { toast(L('Mertek ve aşık yalnız beşik ve tek eğimli çatılarda üretilir (kırma ya da özel çokgen çatılarda değil)', 'Rafters and purlins are built for gable and shed roofs only (not hip or custom-outline roofs)')); return; }
+      deleteIds(F().furn.filter(x => x.fr === roof.id).map(x => x.id));
+      for (const m of list) { const o = mkFurn(BYID[m.type], m.x, m.y, m.rot); o.w = m.w; o.d = m.d; o.h = m.h; o.elev = m.elev; if (m.ry) o.ry = m.ry; o.fr = roof.id; F().furn.push(o); }
+      commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+      toast(L(`${list.length} mertek / aşık eklendi`, `Added ${list.length} rafters / purlins`));
+    }
+  },
+  {
+    id: 'roofframeclr', group: 'kind', icon: '✖',
+    label: ['Mertek & aşıkları sil', 'Remove rafters & purlins'],
+    when: c => c.k === 'furn' && c.n === 1 && isParamRoof(c.o) && F().furn.some(x => x.fr === c.o.id),
+    run: c => { deleteIds(F().furn.filter(x => x.fr === c.o.id).map(x => x.id)); sel = []; commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); }
+  },
+  {
     id: 'roofhipauto', group: 'kind', icon: '↺',
     label: ['Eşit eğim', 'Equal pitch'],
     tip: ['Uç yüzler yan yüzlerle aynı eğimde olsun', 'Make the end faces as steep as the sides'],
@@ -454,7 +474,7 @@ const OBJ_ACTIONS = [
     id: 'secdraw', group: 'kind', icon: '📐',
     label: ['Kesit çizimi', 'Section drawing'],
     when: c => c.k === 'section' && c.n === 1,
-    run: c => { if (c.o) archModal('sec:' + c.o.id); }
+    run: c => { if (c.o) showElev(true, 'sec:' + c.o.id); }
   },
   {
     id: 'axcopy', group: 'kind', icon: '⧉',
@@ -566,6 +586,14 @@ const OBJ_ACTIONS = [
     run: c => paste(false, c.worldPt && !c.hasSel && !c.in3d ? c.worldPt : null)
   },
   {
+    id: 'pasteInPlace', act: 'pasteInPlace', cmed: 'pasteInPlace', group: 'edit', icon: '📌', key: 'Ctrl+Shift+V',
+    label: ['Yerine yapıştır', 'Paste in place'],
+    tip: ['Kopyalanan nesneleri özgün X/Y konumuna yapıştır', 'Paste copied objects at their exact original XY coordinates'],
+    cmd: { in3d: true, alias: 'paste exact origin original floor kat yapıştır yerine aynı konum' },
+    when: (c, surf) => c.hasClip && c.hasSel && surf !== 'panel',
+    run: () => paste(false, 'place')
+  },
+  {
     id: 'dup', group: 'edit', cmed: 'dup', icon: '⧉', key: 'Ctrl+D',
     label: ['Çoğalt', 'Duplicate'],
     cmd: { in3d: false, alias: 'copy kopyala' },
@@ -625,6 +653,13 @@ const OBJ_ACTIONS = [
     disabled: c => !c.hasClip,
     when: c => !c.hasSel && (!c.in3d || c.hasClip),
     run: c => paste(false, c.worldPt && !c.in3d ? c.worldPt : null)
+  },
+  {
+    id: 'pasteInPlaceCanvas', act: 'pasteInPlace', cmed: 'pasteInPlace', group: 'canvas', icon: '📌', key: 'Ctrl+Shift+V',
+    label: ['Yerine yapıştır', 'Paste in place'],
+    tip: ['Kopyalanan nesneleri özgün X/Y konumuna yapıştır', 'Paste copied objects at their exact original XY coordinates'],
+    when: c => !c.hasSel && c.hasClip,
+    run: () => paste(false, 'place')
   },
   {
     id: 'selall', group: 'canvas', icon: '⬚', key: 'Ctrl+A', touchId: 'all',
@@ -1035,6 +1070,17 @@ function cvDown(e) {
   const f = F();
   switch (tool) {
     case 'select': {
+      if (ui.txPick) { // 📐 Kenara hizala (#249): tıklanan kenara paralel, başlangıç kenarın ilk ucunda
+        const r = find(ui.txPick); ui.txPick = null;
+        if (r && r.o.pts && r.o.pts.length > 2) {
+          if (ro) { collabViewerToast(); return; }
+          const P0 = r.o.pts, p = raw; let bi = -1, bd = Infinity;
+          P0.forEach((a, i) => { const d = segProj(p, a, P0[(i + 1) % P0.length]).d; if (d < bd) { bd = d; bi = i; } });
+          if (bi >= 0 && bd * view.z <= 24) { r.o.tx = txFromEdge(P0[bi], P0[(bi + 1) % P0.length]); cleanTx(r.o); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); }
+          else toast(L('Kenara yakın tıkla', 'Click closer to an edge'));
+        }
+        return;
+      }
       if (ui.hpAdd) { // ＋ Eğim noktası: yüzeyin içine / kenarına / köşesine tıklanan yere nokta (kot 0)
         if (ro) { collabViewerToast(); return; }
         const r = sel.length === 1 && sel[0] === ui.hpAdd ? find(ui.hpAdd) : null;
@@ -1479,22 +1525,27 @@ function doMove(raw, e) {
   if (!d.moved && Math.hypot(dx, dy) * view.z < 3) return;
   if (!d.moved && d.locked) lockToast(d.locked);
   d.moved = true;
-  if (ui.snap && !e.shiftKey) {
-    const sp = snapToGrid({ x: d.anchor.x + dx, y: d.anchor.y + dy });
-    dx = sp.x - d.anchor.x; dy = sp.y - d.anchor.y;
+  const os = selObjs(), onlyOp = os.length > 0 && os.every(x => x.kind === 'op');
+  if (ui.snap && !e.shiftKey && !onlyOp) {
+    const ign = new Set([...d.orig.keys(), ...d.conn.map(c => c.w.id), ...(d.roomInner || []).map(it => it.o.id)]);
+    const mv = snapMoveDelta(d.anchor, dx, dy, e, ign);
+    dx = mv.dx; dy = mv.dy;
+    ui.cur = mv.guides.length ? { x: mv.x, y: mv.y, hit: null, guides: mv.guides } : null;
+  } else {
+    ui.cur = null;
   }
-  for (const { kind, o } of selObjs()) {
+  for (const { kind, o } of os) {
     const g = d.orig.get(o.id); if (!g) continue; // kilitli
     if (AB_KINDS.has(kind)) { o.a = { x: g.a.x + dx, y: g.a.y + dy }; o.b = { x: g.b.x + dx, y: g.b.y + dy }; }
     else if (PTS_KINDS.has(kind)) { o.pts = g.pts.map(p => ({ x: p.x + dx, y: p.y + dy })); xfHp(o, g, p => ({ x: p.x + dx, y: p.y + dy })); }
     else if (kind === 'furn') {
       o.x = g.x + dx; o.y = g.y + dy;
       if (sel.length === 1) {
-        o.rot = g.rot; ui.cur = null;
-        if (o.k === 'stairs' && ui.snap && !e.shiftKey) { o.w = g.w; if (stairSnap(o, { x: g.x + raw.x - d.start.x, y: g.y + raw.y - d.start.y }, { prefRot: g.rot })) continue; o.w = g.w; o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } // merdiven: kapı / duvar arası; yönü korunur
+        o.rot = g.rot;
+        if (o.k === 'stairs' && ui.snap && !e.shiftKey) { o.w = g.w; if (stairSnap(o, { x: g.x + raw.x - d.start.x, y: g.y + raw.y - d.start.y }, { prefRot: g.rot })) { ui.cur = null; continue; } o.w = g.w; o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } // merdiven: kapı / duvar arası; yönü korunur
         const c = ui.snap && !e.shiftKey && nearCenter({ x: g.x + raw.x - d.start.x, y: g.y + raw.y - d.start.y }, 18 / view.z);
         if (c) { o.x = c.x; o.y = c.y; ui.cur = { x: c.x, y: c.y, hit: 'center' }; } // oda / grup merkezi (#25)
-        else { magnet(o); if (e.shiftKey) { o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } }
+        else { const bx = o.x, by = o.y; magnet(o); if (e.shiftKey) { o.x = g.x + dx; o.y = g.y + dy; o.rot = g.rot; } else if (o.x !== bx || o.y !== by) ui.cur = null; }
       }
     }
     else if (kind === 'text' || kind === 'bg') { o.x = g.x + dx; o.y = g.y + dy; }

@@ -57,17 +57,20 @@ function pal(forceLight = ui.exporting) {
   return lt ? {
     lt: true, bg: paper, outline: ol, wall: '#181d24', stroke: '#475569', furnStroke: ol ? '#181d24' : '#334155',
     gMin: forceLight ? '#cbd5e1' : '#dcd6ca', gMaj: forceLight ? '#94a3b8' : '#b8b0a0', dotMaj: '#64748b',
-    text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8',
+    text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8', guide: '#0891b2',
     dim: '#0f766e', glass: '#e0f2fe', swing: '#8696ab',
     roomOp: ol ? 0 : 0.55, furnOp: 1, wood: '#92400e', tile: '#475569', carpet: '#6b7280', marble: '#64748b', concrete: '#57534e', stone: '#78716c',
-    grass: '#3f6212', water: '#0369a1', gravel: '#57534e', deck: '#7c4a1e', asphalt: '#1f2937'
+    grass: '#3f6212', water: '#0369a1', gravel: '#57534e', deck: '#7c4a1e', asphalt: '#1f2937',
+    // CAD kalem tonları (#245): kolon / duvar koyu, açıklık orta, mobilya soluk gri, ölçü / aks açık gri; yazılar net (label)
+    pen: { col: '#000000', wallHeavy: '#181d24', wall: '#181d24', wallLight: '#2b333e', op: '#323a46', stair: '#3d4654', slab: '#4b5563', furn: '#8a94a3', anno: '#a1aab7', label: '#1f2937' }
   } : {
     lt: false, bg: '#0b0f14', outline: ol, wall: '#d5dee8', stroke: '#94a3b8', furnStroke: ol ? '#cbd5e1' : '#161e29',
     gMin: '#161f2c', gMaj: '#243244', dotMaj: '#475569',
-    text: '#e6edf5', sub: '#b8c5d6', halo: '#0b0f14', accent: '#d99b26',
+    text: '#e6edf5', sub: '#b8c5d6', halo: '#0b0f14', accent: '#d99b26', guide: '#22d3ee',
     dim: '#2dd4bf', glass: '#0369a1', swing: '#64748b',
     roomOp: ol ? 0 : 0.3, furnOp: 0.88, wood: '#d97706', tile: '#94a3b8', carpet: '#9ca3af', marble: '#cbd5e1', concrete: '#a8a29e', stone: '#a8a29e',
-    grass: '#84cc16', water: '#38bdf8', gravel: '#d6d3d1', deck: '#f59e0b', asphalt: '#94a3b8'
+    grass: '#84cc16', water: '#38bdf8', gravel: '#d6d3d1', deck: '#f59e0b', asphalt: '#94a3b8',
+    pen: { col: '#ffffff', wallHeavy: '#d5dee8', wall: '#d5dee8', wallLight: '#bac5d3', op: '#abb7c6', stair: '#9ba8b9', slab: '#8796aa', furn: '#66758a', anno: '#56657a', label: '#cbd5e1' }
   };
 }
 /* ---------- Uyarlanan ızgara (issue #38) ----------
@@ -122,6 +125,13 @@ function gridTile(kind, step, major, C = pal()) {
    ekranda zaten birkaç karo vardır: doğrudan çizilir. */
 const GRID_TILE_MAX = 512;
 function gridPat(id, kind, step, major, C) { const t = gridTile(kind, step, major, C); return `<pattern id="${id}" width="${t.w}" height="${t.h}" patternUnits="userSpaceOnUse">${t.body}</pattern>`; }
+// kaplama deseni çokgeni; o.tx varsa (#249) desen bu nesneye özel döndürülmüş / kaydırılmış bir kopya olur (href: karoyu devralır)
+function finishPolySvg(pts, fk, o) {
+  const id = finishPat(fk), tx = txOf(o);
+  if (!tx) return `<polygon points="${pts}" fill="url(#${id})" pointer-events="none"/>`;
+  const pid = 'tx-' + o.id;
+  return `<pattern id="${pid}" href="#${id}" patternTransform="translate(${tx.x} ${tx.y}) rotate(${tx.a})"/><polygon points="${pts}" fill="url(#${pid})" pointer-events="none"/>`;
+}
 function defsSvg() {
   const C = pal(), G = gridScale(), s = G.minor || Math.max(1, +P.grid || 1), ms = G.major;
   return `
@@ -216,7 +226,7 @@ function roomSvg(r, live) {
   }
   s += `<polygon points="${pts}" fill="${r.color}" fill-opacity="${C.roomOp}" ${polyHit}/>`;
   const fk = finishKind(r.floor);
-  if (fk && !C.outline) s += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) s += finishPolySvg(pts, fk, r);
   const t1 = esc(r.name), t2 = fmtArea(area);
   const bw = Math.max(t1.length, t2.length) * fs * 0.58 + 10;
   let badge = '';
@@ -266,6 +276,29 @@ function slopeSvg(o) {
   }
   return s;
 }
+// nervür / kaset döşeme 2B izdüşüm çizgileri (#237): diş kenarları döşeme sınırına kırpılır, renkler pal()'den
+function slabRibLinesSvg(s, C, z) {
+  const sp = slabP(s);
+  if (sp.st === 'solid' || finishKind(s.floor) === 'glass') return '';
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return '';
+  const hw = sp.ribW / 2;
+  let d = '';
+  for (const ax of axes) {
+    for (const v of ax.vs) {
+      for (const off of [-hw, hw]) {
+        const O = { x: ax.n.x * (v + off), y: ax.n.y * (v + off) };
+        for (const [t0, t1] of lineCutIntervals(s.pts, O, ax.dir)) {
+          const x0 = O.x + ax.dir.x * t0, y0 = O.y + ax.dir.y * t0;
+          const x1 = O.x + ax.dir.x * t1, y1 = O.y + ax.dir.y * t1;
+          d += `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`;
+        }
+      }
+    }
+  }
+  if (!d) return '';
+  return `<path d="${d}" fill="none" stroke="${C.sub}" stroke-opacity="${C.outline ? 0.78 : 0.58}" stroke-width="${Math.max(0.8, 1 / z)}" stroke-dasharray="${5 / z} ${3 / z}" pointer-events="none"/>`;
+}
 // data-low: yalnızca üstünde başka nesne yoksa seçilir (boşluk 1, döşeme 2; üst üste binerlerse küçük olan önce — lowArea)
 function slabSvg(s, live) {
   if (!s.pts || s.pts.length < 3) return '';
@@ -273,7 +306,8 @@ function slabSvg(s, live) {
   const hit = live ? `data-id="${s.id}" data-low="2" style="cursor:pointer"` : `pointer-events="none"`;
   let out = `<polygon points="${pts}" fill="${s.color || C.sub}" fill-opacity="${C.outline ? 0 : (s.color ? 0.35 : 0.12)}" ${hit}/>`;
   const fk = finishKind(s.floor);
-  if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) out += finishPolySvg(pts, fk, s);
+  if (s.st && s.st !== 'solid' && typeof slabRibLinesSvg === 'function') out += slabRibLinesSvg(s, C, z);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${Math.max(1.5, 1.5 / z)}" stroke-dasharray="${6 / z} ${3 / z}" pointer-events="none"/>`;
   if (s.name) {
     const c = polyCentroid(s.pts), fs = clamp(Math.sqrt(Math.abs(polyArea(s.pts))) / 16, 12, 26);
@@ -318,23 +352,26 @@ function wallSvg(w, live, f) {
   if (w.wt === 'curtain') {
     // cam cephe: kenar çizgileri + cam dolgu + dikme işaretleri (modül / adet ayarlanabilir, #71)
     const Lc = wLen(w) || 1, ux = (w.b.x - w.a.x) / Lc, uy = (w.b.y - w.a.y) / Lc, nx = -uy, ny = ux;
-    const sw = Math.max(1.1, w.t * 0.12);
-    s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.wall}" stroke-width="${w.t}" stroke-linecap="butt" pointer-events="none"/>`;
+    // CAD görünümü (#245): cam cephe bölme duvardan bir kademe ince ve açık (wallLight kalemi)
+    const sw = C.outline ? Math.min(cadPen('wallLight'), w.t * 0.3) : Math.max(1.1, w.t * 0.12), ink = C.outline ? C.pen.wallLight : C.wall;
+    s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${ink}" stroke-width="${w.t}" stroke-linecap="butt" pointer-events="none"/>`;
     if (C.outline) {
       s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.bg}" stroke-width="${Math.max(1, w.t - 2 * sw)}" stroke-linecap="butt" pointer-events="none"/>`;
-      s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.dim}" stroke-width="${Math.max(0.8, sw * 0.7)}" stroke-linecap="butt" pointer-events="none"/>`;
+      s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.pen.anno}" stroke-width="${Math.max(0.3, sw * 0.7)}" stroke-linecap="butt" pointer-events="none"/>`;
     } else {
       s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.glass}" stroke-width="${Math.max(1, w.t - 2 * sw)}" stroke-linecap="butt" pointer-events="none"/>`;
     }
     for (const xm of mulPos(w, Lc)) {
       const px = w.a.x + ux * xm, py = w.a.y + uy * xm, hw2 = w.t / 2 - sw * 0.5;
-      s += `<line x1="${px - nx * hw2}" y1="${py - ny * hw2}" x2="${px + nx * hw2}" y2="${py + ny * hw2}" stroke="${C.wall}" stroke-width="${sw}" pointer-events="none"/>`;
+      s += `<line x1="${px - nx * hw2}" y1="${py - ny * hw2}" x2="${px + nx * hw2}" y2="${py + ny * hw2}" stroke="${ink}" stroke-width="${sw}" pointer-events="none"/>`;
     }
   } else if (isLowWall(w)) {
     s += lowWallSvg(w, C, f);
   } else {
     s += `<line x1="${w.a.x}" y1="${w.a.y}" x2="${w.b.x}" y2="${w.b.y}" stroke="${C.wall}" stroke-width="${w.t}" stroke-linecap="butt" pointer-events="none"/>`;
-    if ((w.color || wallFaced(w)) && !C.outline) s += wallPaintSvg(w);
+    if (typeof hasComp === 'function' && hasComp(w) && !C.outline) s += wallCompSvg(w, C);
+    else if ((w.color || wallFaced(w)) && !C.outline) s += wallPaintSvg(w);
+    if (typeof vfOn === 'function' && vfOn(w) && !isCurved(w)) s += wallVfSvg(w, f, C);
   }
   if (hasPos) {
     const pv = w[wallPivot(w)], curIdx = clamp(w.posIdx ?? 0, 0, w.angles.length - 1);
@@ -353,7 +390,7 @@ function lowWallSvg(w, C, f) {
   const L = wLen(w); if (L < 1) return '';
   const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux, at = d => ({ x: w.a.x + ux * d, y: w.a.y + uy * d });
   const ops = f ? (f.ops || []).filter(o => o.wall === w.id) : [];
-  const sw = clamp(w.t * 0.22, 1, 3), ps = w.wt === 'fence' && fenceStyle(w) !== 'picket' ? fencePs(w) : Math.max(w.t, 5), col = C.outline ? C.wall : (w.color || C.wall);
+  const sw = C.outline ? Math.min(cadPen('wallLight'), Math.max(0.5, w.t * 0.3)) : clamp(w.t * 0.22, 1, 3), ps = w.wt === 'fence' && fenceStyle(w) !== 'picket' ? fencePs(w) : Math.max(w.t, 5), col = C.outline ? C.pen.wallLight : (w.color || C.wall); // CAD (#245): alçak duvar kalemi
   let s = '';
   const ln = (p, q, o, wd) => `<line x1="${p.x + nx * o}" y1="${p.y + ny * o}" x2="${q.x + nx * o}" y2="${q.y + ny * o}" stroke="${col}" stroke-width="${wd}" stroke-linecap="butt" pointer-events="none"/>`;
   for (const [s0, e0] of lowWallSolid(L, ops)) {
@@ -403,7 +440,12 @@ function fenceSvg(w, C, p, q, s0, e0, at, nx, ny, sw, col) {
    Alanların hepsi isteğe bağlı: eski projeler aynen açılır. wallFace() tek okuyucudur. */
 const WALL_FINS = ['none', 'wood', 'tile', 'marble', 'concrete', 'stone', 'deck'];
 const WALL_FACE_KEYS = ['c1', 'c2', 'f1', 'f2'];
-function wallFace(w, i) { const c = w['c' + i] || w.color || null, f = w['f' + i]; return { col: c, fin: f && f !== 'none' ? f : null }; }
+function wallFace(w, i) {
+  const cl = typeof hasComp === 'function' && hasComp(w) ? (i === 1 ? w.comp[0] : w.comp[w.comp.length - 1]) : null;
+  const c = w['c' + i] || (cl ? compLayerCol(cl) : null) || w.color || null;
+  const f = w['f' + i] || (cl && cl.fin) || null;
+  return { col: c, fin: f && f !== 'none' ? f : null };
+}
 const wallFaced = w => WALL_FACE_KEYS.some(k => w[k]);
 function wallFinOpts() { const a = getFloors(), o = {}; for (const k of WALL_FINS) o[k] = a[k]; for (const t of (P.textures || [])) o['tex:' + t.id] = '🖼 ' + esc(t.name); return o; }
 // yüzün baktığı oda ("Mutfak tarafı"), yoksa pusula yönü ("Kuzey yüzü"); kuzey = −y
@@ -415,7 +457,7 @@ function wallFaceName(w, i, f = F()) {
   const k = Math.round(((Math.atan2(nx, -ny) * 180 / Math.PI + 360) % 360) / 45) % 8;
   return L(['Kuzey', 'Kuzeydoğu', 'Doğu', 'Güneydoğu', 'Güney', 'Güneybatı', 'Batı', 'Kuzeybatı'][k] + ' yüzü', ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'][k] + ' face');
 }
-function wallFaceSwap(w) { for (const [a, b] of [['c1', 'c2'], ['f1', 'f2']]) { const x = w[a], y = w[b]; if (y != null) w[a] = y; else delete w[a]; if (x != null) w[b] = x; else delete w[b]; } }
+function wallFaceSwap(w) { for (const [a, b] of [['c1', 'c2'], ['f1', 'f2']]) { const x = w[a], y = w[b]; if (y != null) w[a] = y; else delete w[a]; if (x != null) w[b] = x; else delete w[b]; } if (typeof hasComp === 'function' && hasComp(w)) w.comp.reverse(); if (typeof vfOn === 'function' && vfOn(w)) { const a = w.vf[1], b = w.vf[2]; w.vf = {}; if (b) w.vf[1] = b; if (a) w.vf[2] = a; } }
 function cleanWallFaces(w) { for (const k of ['c1', 'c2']) if (w[k] != null && !/^#[0-9a-f]{6}$/i.test(w[k])) delete w[k]; for (const k of ['f1', 'f2']) if (w[k] != null && (typeof w[k] !== 'string' || w[k] === 'none' || !(FLOORS[w[k]] || texIdOf(w[k])))) delete w[k]; }
 function wallPaintSvg(w) {
   const L = wLen(w); if (L < 1) return '';
@@ -429,28 +471,88 @@ function wallPaintSvg(w) {
   }
   return s;
 }
+// Katmanlı duvar 2B (#236): yakınlaşınca veya dışa aktarımda katman bantları + ayırma çizgileri (Yüz 1 +n → Yüz 2 -n)
+function wallCompSvg(w, C = pal()) {
+  if (!hasComp(w) || !isSolidWall(w)) return '';
+  const L = wLen(w); if (L < 1) return '';
+  const z = typeof view === 'object' && view ? view.z : 1;
+  const exporting = typeof ui === 'object' && ui && ui.exporting;
+  if (!exporting && w.t * z < 8) return !C.outline && (w.color || wallFaced(w)) ? wallPaintSvg(w) : '';
+  const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux;
+  const tot = compTotalT(w.comp) || 1, bw = C.outline ? Math.max(0.6, 0.9 * lwK('wall')) : Math.max(0.7, Math.min(1.6, 1.1 / Math.max(0.3, z)));
+  let s = '', acc = 0;
+  for (let i = 0; i < w.comp.length; i++) {
+    const l = w.comp[i], frac = (+l.t || 0) / tot, lw = w.t * frac;
+    const offMid = w.t / 2 - (acc + lw / 2);
+    if (!C.outline && lw > 0.3) {
+      const col = i === 0 && w.c1 ? w.c1 : i === w.comp.length - 1 && w.c2 ? w.c2 : compLayerCol(l);
+      const ax = w.a.x + nx * offMid, ay = w.a.y + ny * offMid, bx = w.b.x + nx * offMid, by = w.b.y + ny * offMid;
+      s += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${col}" stroke-width="${Math.max(0.4, lw - bw * 0.4)}" stroke-linecap="butt" pointer-events="none"/>`;
+    }
+    acc += lw;
+    if (i < w.comp.length - 1) {
+      const offB = w.t / 2 - acc;
+      const ax = w.a.x + nx * offB, ay = w.a.y + ny * offB, bx = w.b.x + nx * offB, by = w.b.y + ny * offB;
+      s += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${C.outline ? C.sub : C.wall}" stroke-width="${bw}" stroke-opacity="${C.outline ? 0.85 : 0.7}" stroke-linecap="butt" pointer-events="none"/>`;
+    }
+  }
+  if (!C.outline) {
+    const ew = Math.max(1, Math.min(2.2, w.t * 0.08));
+    for (const sg of [-1, 1]) {
+      const o = sg * (w.t / 2 - ew / 2);
+      s += `<line x1="${w.a.x + nx * o}" y1="${w.a.y + ny * o}" x2="${w.b.x + nx * o}" y2="${w.b.y + ny * o}" stroke="${C.wall}" stroke-width="${ew}" stroke-linecap="butt" pointer-events="none"/>`;
+    }
+  }
+  return s;
+}
+// Giydirme cephe 2B (#239): duvar yüzünün dışına yalıtım bandı, hava boşluğu (kesik çizgi) ve panel bandı; panel derzleri bant boyunca; açıklıklarda kesilir
+function wallVfSvg(w, f, C = pal()) {
+  const L = wLen(w); if (L < 1) return '';
+  const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux, ops = ((f && f.ops) || F().ops).filter(o => o.wall === w.id);
+  const z = typeof view === 'object' && view ? view.z : 1, sw = Math.max(0.5, 0.9 / Math.max(0.4, z)) * (C.outline ? 1 : 0.8);
+  const P4 = (s0, s1, o0, o1) => [[s0, o0], [s1, o0], [s1, o1], [s0, o1]].map(([s, o]) => (w.a.x + ux * s + nx * o).toFixed(2) + ',' + (w.a.y + uy * s + ny * o).toFixed(2)).join(' ');
+  let out = '';
+  for (const side of [1, 2]) {
+    const c = vfCfg(w, side); if (!c) continue;
+    const sg = side === 1 ? 1 : -1, o0 = sg * (w.t / 2), o1 = sg * (w.t / 2 + c.ins), o2 = sg * (w.t / 2 + c.ins + c.air), o3 = sg * (w.t / 2 + c.total);
+    const stroke = C.outline ? C.sub : C.wall, insCol = C.outline ? 'none' : (C.lt ? '#f3dc8a' : '#a68a2b'), panCol = C.outline ? 'none' : (typeof texIdOf === 'function' && texIdOf(c.mat) ? c.col : c.col);
+    for (const [r0, r1] of lowWallSolid(L, ops)) {
+      if (c.ins > 0) out += '<polygon points="' + P4(r0, r1, o0, o1) + '" fill="' + insCol + '" stroke="' + stroke + '" stroke-width="' + sw + '" pointer-events="none"/>';
+      if (c.air > 0) out += '<polygon points="' + P4(r0, r1, o1, o2) + '" fill="none" stroke="' + C.sub + '" stroke-width="' + sw + '" stroke-dasharray="' + (3 * sw) + ' ' + (3 * sw) + '" pointer-events="none"/>';
+      out += '<polygon points="' + P4(r0, r1, o2, o3) + '" fill="' + panCol + '" stroke="' + stroke + '" stroke-width="' + sw + '" pointer-events="none"/>';
+      // panel derzleri: modül çizgileri panel bandını keser
+      let d = '';
+      for (let s = Math.ceil(r0 / c.pw) * c.pw; s < r1 - 0.5; s += c.pw) if (s > r0 + 0.5) d += 'M' + (w.a.x + ux * s + nx * o2).toFixed(2) + ' ' + (w.a.y + uy * s + ny * o2).toFixed(2) + 'L' + (w.a.x + ux * s + nx * o3).toFixed(2) + ' ' + (w.a.y + uy * s + ny * o3).toFixed(2);
+      if (d) out += '<path d="' + d + '" stroke="' + stroke + '" stroke-width="' + Math.max(sw * 0.8, c.gap) + '" fill="none" pointer-events="none"/>';
+    }
+  }
+  return out;
+}
 // Köşe birleşim dolguları (issue #14): duvar gövdeleriyle aynı renk, boşluk/çentik kalmaz
 function jointsSvg(f) {
   const C = pal();
   return wallJoints(f).map(j => `<polygon points="${j.poly.map(p => p.x + ',' + p.y).join(' ')}" fill="${C.wall}" pointer-events="none"/>`).join('');
 }
 // Çizgisel / CAD modu: dolu duvarların içini C.bg ile oyarak köşe ve T-birleşimlerde kesintisiz çift çizgi bırakır
+// Kenar kalınlığı mimari kalem hiyerarşisinden (#245): kalın / taşıyıcı duvar (t ≥ CAD_WALL_HEAVY_T) > bölme duvar; P.lw.wall cadPen içinde.
+// İçi her zaman açık kalsın diye kenar t · 0.3 ile sınırlı.
 function wallHollowSvg(f) {
   const C = pal();
   if (!C.outline) return '';
-  const sw = 1.8 * lwK('wall'); // duvar kenar çizgisi kalınlığı (P.lw.wall)
-  const solids = (f.walls || []).filter(w => (!w.wt || w.wt === 'solid') && w.t > sw * 2 + 0.5);
+  const SW = new Map();
+  for (const w of f.walls || []) if (!w.wt || w.wt === 'solid') SW.set(w, Math.min(cadPen(cadWallRole(w)), w.t * 0.3));
+  const solids = (f.walls || []).filter(w => SW.has(w) && w.t > SW.get(w) * 2 + 0.5);
   if (!solids.length) return '';
   let s = '';
   for (const w of solids) {
     const L = dist(w.a, w.b); if (L < 0.5) continue;
-    const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
+    const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, sw = SW.get(w);
     const endOff = p => {
       for (const o of solids) {
         if (o === w) continue;
         if (dist(p, o.a) <= 1 || dist(p, o.b) <= 1) return 0;
         const pr = segProj(p, o.a, o.b);
-        if (pr.t > 0.01 && pr.t < 0.99 && pr.d <= o.t / 2 + 1) return -sw;
+        if (pr.t > 0.01 && pr.t < 0.99 && pr.d <= o.t / 2 + 1) return -SW.get(o);
       }
       return Math.min(sw, L * 0.4);
     };
@@ -460,10 +562,11 @@ function wallHollowSvg(f) {
     const bx = w.b.x - ux * db, by = w.b.y - uy * db;
     s += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${C.bg}" stroke-width="${w.t - sw * 2}" stroke-linecap="butt" pointer-events="none"/>`;
   }
-  const innerWalls = solids.map(w => ({ a: w.a, b: w.b, t: Math.max(0.5, w.t - sw * 2), wt: 'solid' }));
+  const innerWalls = solids.map(w => ({ a: w.a, b: w.b, t: Math.max(0.5, w.t - SW.get(w) * 2), wt: 'solid' }));
   for (const j of wallJoints({ walls: innerWalls })) {
     s += `<polygon points="${j.poly.map(p => p.x + ',' + p.y).join(' ')}" fill="${C.bg}" stroke="${C.bg}" stroke-width="0.6" stroke-linejoin="round" pointer-events="none"/>`;
   }
+  if (typeof hasComp === 'function') for (const w of solids) if (hasComp(w)) s += wallCompSvg(w, C);
   return s;
 }
 function wallDimSvg(w) {
@@ -1052,6 +1155,46 @@ function furnBody(f) {
   const md = furnPlanSvg(f); if (md) return md; // katalog eşyası: 3B modelin üstten görünüşü (stüdyoya açılınca görülenle aynı)
   const C = pal(), hw = f.w / 2, hd = f.d / 2, col = f.color, sk = C.furnStroke, fop = `fill-opacity="${C.outline ? 0 : C.furnOp}"`;
   let s = '';
+  if (typeof isColFurn === 'function' && isColFurn(f)) {
+    // kolon (#248): düz kolon tam w × d, kaidesiz; kaideli/yivli stillerde ince dış iz, pahlıda sekizgen/pahlı kesit
+    const cs = colStyleOf(f), sw = C.outline ? 1.5 : 2;
+    if (cs === 'plinth' || cs === 'base' || cs === 'fluted') {
+      const m = cs === 'fluted' ? 1.22 : 1.25, da = cs === 'fluted' ? '' : ' stroke-dasharray="4 3"';
+      s += (f.type === 'column' && cs !== 'fluted')
+        ? `<ellipse rx="${hw * m}" ry="${hd * m}" fill="none" stroke="${sk}" stroke-opacity="0.45" stroke-width="1"${da} pointer-events="none"/>`
+        : `<rect x="${-hw * m}" y="${-hd * m}" width="${f.w * m}" height="${f.d * m}" fill="none" stroke="${sk}" stroke-opacity="0.45" stroke-width="1"${da} pointer-events="none"/>`;
+    }
+    if (cs === 'chamfered') {
+      const pts = f.type === 'colSq'
+        ? (() => { const c = Math.min(f.w, f.d) * 0.16; return [[-hw + c, -hd], [hw - c, -hd], [hw, -hd + c], [hw, hd - c], [hw - c, hd], [-hw + c, hd], [-hw, hd - c], [-hw, -hd + c]]; })()
+        : Array.from({ length: 8 }, (_, i) => { const a = (i + 0.5) * Math.PI / 4; return [Math.cos(a) * hw, Math.sin(a) * hd]; });
+      s += `<polygon points="${pts.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+    } else if (f.type === 'column') {
+      s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+      if (cs === 'fluted') s += `<ellipse rx="${hw * 0.78}" ry="${hd * 0.78}" fill="none" stroke="${sk}" stroke-opacity="0.55" stroke-width="0.9" stroke-dasharray="3 2" pointer-events="none"/>`;
+    } else {
+      s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+      if (cs === 'fluted') s += `<rect x="${-hw * 0.76}" y="${-hd * 0.76}" width="${f.w * 0.76}" height="${f.d * 0.76}" fill="none" stroke="${sk}" stroke-opacity="0.55" stroke-width="0.9" pointer-events="none"/>`;
+    }
+    if (C.outline) s += furnCadSvg(f, hw, hd, sk);
+    return s;
+  }
+  if (typeof isBeamFurn === 'function' && isBeamFurn(f)) {
+    // kiriş (#247): üstten taşıyıcı kesik çizgili izdüşüm (koyu / açık / beyaz kağıt çıktıda pal() ile okunaklı)
+    const sw = C.outline ? 1.3 : 1.6, bfop = C.outline ? 0 : 0.16;
+    s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" fill-opacity="${bfop}" stroke="${sk}" stroke-width="${sw}" stroke-dasharray="8 5"/>`;
+    s += `<line x1="${-hw}" y1="0" x2="${hw}" y2="0" stroke="${sk}" stroke-opacity="0.45" stroke-width="0.9" stroke-dasharray="10 4 2 4" pointer-events="none"/>`;
+    return s;
+  }
+  if (typeof isProfFurn === 'function' && isProfFurn(f)) {
+    // yapı profili / mertek / aşık (#238): üstten boy kesiti — dış kutu + kesit biçimini gösteren iç çizgiler (pal() ile okunaklı)
+    const sw = C.outline ? 1.2 : 1.5, p = profOf(f), t = profT(f), ln = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${sk}" stroke-opacity="0.6" stroke-width="0.9" pointer-events="none"/>`;
+    s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" fill-opacity="${C.outline ? 0 : 0.2}" stroke="${sk}" stroke-width="${sw}"/>`;
+    if (p === 'i') s += ln(-hw, 0, hw, 0);
+    else if (p === 'u' || p === 'c' || p === 'box') s += ln(-hw, -hd + t, hw, -hd + t) + (p === 'u' || p === 'c' ? '' : ln(-hw, hd - t, hw, hd - t));
+    else if (p === 'l') s += ln(-hw, -hd + t, hw, -hd + t);
+    return s;
+  }
   if (f.k === 'round') s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>` + (C.outline ? furnCadSvg(f, hw, hd, sk) : '');
   else if (f.k === 'poly') s += `<polygon points="${(f.pts || []).map(p => p.x + ',' + p.y).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>`;
   else if (f.k === 'roof') s += roofSvg(f, col, fop, sk);

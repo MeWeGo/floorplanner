@@ -58,7 +58,7 @@ test('(1) catalogue items convert to >1 valid parts inside a box containing the 
     { type: 'wm', k: 'rect', w: 60, d: 60, h: 85, color: '#f8fafc' },
     { type: 'fridge', k: 'rect', w: 70, d: 70, h: 180, color: '#e2e8f0' },
     { type: 'bed2', k: 'bed', w: 160, d: 200, h: 50, color: '#94a3b8' },
-    { type: 'column', k: 'round', w: 40, d: 40, h: 270, color: '#cbd5e1' },
+    { type: 'column', colStyle: 'plinth', k: 'round', w: 40, d: 40, h: 270, color: '#cbd5e1' },
   ];
 
   for (const o of items) {

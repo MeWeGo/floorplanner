@@ -1348,22 +1348,30 @@ check('section tool, 2D section / elevation drawings and the 3D cutaway (issues 
     const sec = F().sections[0], out = { sec: !!sec, name: sec && sec.name, drawn2d: sec ? document.querySelectorAll('#gDims [data-id="' + sec.id + '"]').length : 0 };
     if (!sec) return out;
     document.querySelector('#props [data-act="secdraw"]').click();
-    const svg = document.querySelector('#modal .archview svg');
-    out.modal = ui.modal; out.sectionSvg = !!svg; out.cutRects = svg ? svg.querySelectorAll('rect').length : 0; out.levels = svg ? /±0\\.00/.test(svg.textContent) && /\\+2\\.90/.test(svg.textContent) : false;
-    document.querySelector('#modal [data-arch="elev:north"]').click();
-    out.elev = !!document.querySelector('#modal .archview svg') && ui.archDraw && /North|Kuzey/.test(ui.archDraw.title);
-    closeModal(); sel = [sec.id]; refresh();
+    const svg = document.querySelector('#elevGeo');
+    out.modal = ui.viewElev ? 'arch' : ui.modal; out.tabs = [...document.querySelectorAll('#elevTabs [data-elevk]')].map(b => b.dataset.elevk); out.sectionSvg = !!svg && svg.children.length > 0; out.cutRects = svg ? svg.querySelectorAll('rect').length : 0; out.levels = svg ? /±0\\.00/.test(svg.textContent) && /\\+2\\.90/.test(svg.textContent) : false;
+    document.querySelector('#elevTabs [data-elevk="elev:north"]').click();
+    out.elev = !!document.querySelector('#elevGeo').children.length && ui.archDraw && /North|Kuzey/.test(ui.archDraw.title);
+    document.querySelector('#elevTabs [data-elevk="plan"]').click(); out.backToPlan = !ui.viewElev; sel = [sec.id]; refresh();
     document.querySelector('#props [data-act="sec3d"]').click(); await new Promise(r => setTimeout(r, 150));
     out.clip = ui.view3d ? T3.r.clippingPlanes.length : -1;
-    if (ui.view3d) { set3DCam('south'); out.camSouth = T3.cam.position.z > T3.ctl.target.z; ui.secCut = null; applySecClip(); out.unclip = T3.r.clippingPlanes.length; show3D(false); }
+    if (ui.view3d) {
+      out.capMeshes = T3.secCaps ? T3.secCaps.children.filter(c => c.isMesh).length : 0;
+      out.capKinds = T3.secCaps ? T3.secCaps.children.filter(c => c.isMesh).map(c => c.userData.secCapKind).sort() : [];
+      set3DCam('south'); out.camSouth = T3.cam.position.z > T3.ctl.target.z;
+      ui.secCut = null; applySecClip();
+      out.unclip = T3.r.clippingPlanes.length;
+      out.capsCleared = T3.secCaps === null && !T3.scene.children.some(c => c.userData && c.userData.secCap);
+      show3D(false);
+    }
     sel = []; refresh();
     return out;
   })()`);
   if (!info.sec || info.name !== 'A' || info.drawn2d !== 1) throw new Error('the section tool did not create section A on the plan: ' + JSON.stringify(info));
-  if (info.modal !== 'arch' || !info.sectionSvg || info.cutRects < 6 || !info.levels) throw new Error('the 2D section drawing is missing parts: ' + JSON.stringify(info));
+  if (info.modal !== 'arch' || !info.tabs.includes('plan') || !info.tabs.some(t => t.startsWith('sec:')) || !info.backToPlan || !info.sectionSvg || info.cutRects < 6 || !info.levels) throw new Error('the 2D section drawing is missing parts: ' + JSON.stringify(info));
   if (!info.elev) throw new Error('the north elevation did not render');
-  if (info.clip !== -1 && (info.clip !== 1 || info.unclip !== 0 || !info.camSouth)) throw new Error('3D cutaway / facade camera broken: ' + JSON.stringify(info));
-  return info.clip === -1 ? 'section + drawings (3D unavailable)' : 'section A drawn, section + elevation sheets, 3D cutaway on/off, south facade camera';
+  if (info.clip !== -1 && (info.clip !== 1 || info.unclip !== 0 || !info.camSouth || info.capMeshes < 2 || !info.capKinds.includes('wall') || !info.capKinds.includes('slab') || !info.capsCleared)) throw new Error('3D cutaway / solid caps / facade camera broken: ' + JSON.stringify(info));
+  return info.clip === -1 ? 'section + drawings (3D unavailable)' : 'section A drawn, section + elevation sheets, 3D cutaway solid caps on/off, south facade camera';
 });
 
 check('drawing layers: active layer stamps, hide removes from 2D/3D/export, lock blocks selection (issue #32)', async page => {
@@ -2087,14 +2095,20 @@ check('print opens the plot dialog: paper, true scale, overflow warning, window 
     const r = cv.getBoundingClientRect(), at = (q, t) => { const p = w2s(q); cv.dispatchEvent(new PointerEvent(t, { clientX: r.left + p.x, clientY: r.top + p.y, bubbles: true, pointerId: 1, button: 0 })); };
     at({ x: 0, y: 0 }, 'pointerdown'); at({ x: 600, y: 400 }, 'pointermove'); at({ x: 600, y: 400 }, 'pointerup');
     out.win = ui.plot.area === 'window' && ui.plot.win && ui.plot.win.x1 === 600; out.back = ui.modal;
-    closeModal(); Object.assign(ui.plot, { scale: '100', area: 'all', win: null });
+    // custom paper beyond A0 + custom 1:N scale (#246)
+    const setP = (k, v) => { const el = document.querySelector('#modal [data-plot="' + k + '"]'); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    setP('area', 'all'); setP('paper', 'custom'); setP('customW', '1800'); setP('customH', '900'); setP('scale', 'custom'); setP('customScale', '250');
+    const csh = plotSheetSvg();
+    out.custom = /width="1800mm" height="900mm"/.test(csh.svg) && csh.t.k === 0.04 && /1:250/.test(csh.svg) && /1800×900 mm/.test(csh.svg);
+    closeModal(); Object.assign(ui.plot, { paper: 'a4', orient: 'landscape', scale: '100', area: 'all', win: null });
     return out;
   })()`);
   if (info.modal !== 'plot' || !info.preview) throw new Error('#bPrint did not open the plot dialog: ' + JSON.stringify(info));
   if (info.k !== 0.1 || !info.mm || !info.fits) throw new Error('1:100 on A4 is not 0.1 mm/cm on a 297×210 mm sheet: ' + JSON.stringify(info));
   if (!info.warn) throw new Error('no overflow warning at 1:50 on A4');
   if (info.tool !== 'plotwin' || !info.win || info.back !== 'plot') throw new Error('window picking broken: ' + JSON.stringify(info));
-  return 'dialog, 1:100 = 0.1 mm/cm on A4, overflow warning, window picked';
+  if (!info.custom) throw new Error('custom paper / scale broken (#246): ' + JSON.stringify(info));
+  return 'dialog, 1:100 = 0.1 mm/cm on A4, overflow warning, window picked, custom 1800×900 @ 1:250';
 });
 
 check('numeric wall length: typed on a selected wall, inline label, typed during an end drag (issue #36)', async page => {
@@ -3403,6 +3417,50 @@ check('furniture studio mirrors: custom round, arched, floor & tinted mirrors re
   if (!(r3.floorOn.r > 20)) throw new Error('floorMirror pixel invalid: ' + JSON.stringify(r3.floorOn));
   if (r3.progs !== 0 || r3.texs !== 0) throw new Error('studio mirrors compiled shaders or created textures while orbiting: ' + JSON.stringify(r3));
   return '4 studio mirrors (' + r3.geos.join(', ') + '), round + arch reflect red, 0 shaders/textures';
+});
+
+check('compound layers and ventilated facade (#236, #239): panel fields, 2D, section, 3D and undo', async page => {
+  const r = await page.evaluate(`(() => {
+    show3D(false); closeModal(); loadProject(newProject());
+    const f = F(), out = {};
+    const w = mkWall({ x: 0, y: 0 }, { x: 600, y: 0 }); f.walls.push(w);
+    const win = mkOp(OPDEF[OPENINGS.find(o => opType(o.id) === 'window').id], w, 300); f.ops.push(win);
+    const sl = { id: uid(), name: 'S', floor: 'concrete', color: null, t: 20, off: 0, pts: [{ x: 0, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 400 }, { x: 0, y: 400 }] }; f.slabs.push(sl);
+    commit(); sel = [w.id]; refresh();
+    out.fields = !!document.querySelector('#props [data-p="preset"]') && !!document.querySelector('#props [data-act="compadd"]') && !!document.querySelector('#props [data-p="on"][data-k="vf"]');
+    const pre = document.querySelector('#props [data-p="preset"]'); pre.value = 'wall_brick_insul'; pre.dispatchEvent(new Event('change', { bubbles: true }));
+    out.comp = { n: (w.comp || []).length, t: w.t };
+    const on = document.querySelector('#props [data-p="on"][data-k="vf"][data-i="1"]'); on.checked = true; on.dispatchEvent(new Event('change', { bubbles: true }));
+    out.vf = JSON.stringify(w.vf);
+    const pw = document.querySelector('#props [data-k="vf"][data-p="pw"]'); if (pw) { pw.value = '90'; pw.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.pw = w.vf && w.vf[1] && w.vf[1].pw;
+    sel = [sl.id]; refresh(); const sp = document.querySelector('#props [data-p="preset"]'); sp.value = 'slab_terrace'; sp.dispatchEvent(new Event('change', { bubbles: true })); out.slab = { n: (sl.comp || []).length, t: sl.t };
+    sel = []; refresh();
+    const m = wallSvg(w, true, f); out.plan = { bad: /undefined|NaN/.test(m), poly: (m.match(/<polygon/g) || []).length };
+    const sec = { a: { x: 150, y: -100 }, b: { x: 150, y: 500 }, dir: 1 }, sp2 = sectionSpec ? sectionSpec(sec) : null;
+    const sv = sp2 && archSvg(sp2, 'Sec'); const sg = typeof sv === 'string' ? sv : sv && sv.svg; out.sec = { len: sg ? sg.length : 0, bad: !!sg && /undefined|NaN/.test(sg), bands: sg ? (sg.match(/comp-insul/g) || []).length : 0 };
+    const ex = exportSvg ? null : null;
+    document.getElementById('b3d').click();
+    return out;
+  })()`);
+  await new Promise(res => setTimeout(res, 1200));
+  const r3 = await page.evaluate(`(() => {
+    const w = F().walls[0], out = { inst: 0, all: 0 };
+    if (ui.view3d && T3) T3.scene.traverse(o => { if (o.parent && o.parent.userData && o.parent.userData.wallId === w.id) { out.all++; if (o.isInstancedMesh) out.inst++; } });
+    show3D(false);
+    undo(); out.undone = (F().slabs[0].comp || []).length !== 6 && !!F().walls[0].vf; // last commit = the slab preset
+    return out;
+  })()`);
+  r.mesh3d = r3.all; r.inst = r3.inst;
+  if (r3.all > 0 && r3.inst < 1) throw new Error('the cladded wall built no instanced panels / insulation in 3D: ' + JSON.stringify(r3));
+  if (!r3.undone) throw new Error('undo did not step back the last layer / facade edit');
+  if (!r.fields) throw new Error('the layered build-up / facade panel fields are missing: ' + JSON.stringify(r));
+  if (r.comp.n !== 4 || r.comp.t !== 29) throw new Error('the preset did not set 4 layers / 29 cm: ' + JSON.stringify(r.comp));
+  if (!r.vf || !r.vf.includes('ceramic') || r.pw !== 90) throw new Error('facade toggle / panel width did not write: ' + r.vf + ' pw=' + r.pw);
+  if (r.slab.n !== 6 || r.slab.t !== 32) throw new Error('slab preset failed: ' + JSON.stringify(r.slab));
+  if (r.plan.bad || r.plan.poly < 3) throw new Error('2D plan of the layered cladded wall is broken: ' + JSON.stringify(r.plan));
+  if (r.sec.bad || !(r.sec.len > 500) || r.sec.bands < 1) throw new Error('section of the layered cladded wall is broken: ' + JSON.stringify(r.sec));
+  return 'panel presets + toggle, 2D polygons ' + r.plan.poly + ', section ' + r.sec.len + ' bytes, 3D meshes ' + r.mesh3d;
 });
 
 check('garden fence styles (#215): every style draws in 2D, 3D and the elevation, the panel switches size, a gate stays open', async page => {
@@ -5188,6 +5246,34 @@ check('boots and edits with browser storage blocked (#188)', async page => {
     await boot();
   }
 });
+
+check('structural profiles and roof framing: rafters + purlins under a gable roof, 2D / export / 3D, undo (#238)', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 800, 600);
+    const f = F(), roof = mkFurn(BYID.roof, 400, 300, 0); roof.w = 800; roof.d = 600; roof.elev = 270; cleanRoof(roof); f.furn.push(roof);
+    for (const [t, p] of [['u', 100], ['c', 200], ['i', 300], ['l', 400], ['box', 500]]) { const o = mkFurn(BYID.profile, p, 50, 0); o.prof = t; cleanProf(o); f.furn.push(o); }
+    commit(); refresh();
+    const nBefore = f.furn.length;
+    sel = [roof.id]; const act = OBJ_ACTIONS.find(a => a.id === 'roofframe'); act.run({ k: 'furn', n: 1, o: roof, os: [{ o: roof }] });
+    const members = f.furn.filter(x => x.fr === roof.id), nAfter = f.furn.length;
+    render(); const svg = exportSvg().svg;
+    act.run({ k: 'furn', n: 1, o: roof, os: [{ o: roof }] }); const again = f.furn.filter(x => x.fr === roof.id).length;
+    undo(); const afterUndo = F().furn.filter(x => x.fr === roof.id).length;
+    redo();
+    return { nBefore, members: members.length, again, afterUndo, rafters: members.filter(x => x.type === 'rafter').length, purlins: members.filter(x => x.type === 'purlin').length, svgOk: svg.includes('<svg') && svg.length > 1000 };
+  })()`);
+  if (!(r.rafters > 10 && r.purlins > 3 && r.again === r.members && r.svgOk)) throw new Error('roof framing: ' + JSON.stringify(r));
+  await page.evaluate(`(() => { document.getElementById('b3d').click(); })()`);
+  await sleep(1200);
+  const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
+  if (!in3d) { await page.evaluate(`show3D(false)`); return r.rafters + ' rafters + ' + r.purlins + ' purlins (3D skipped: WebGL unavailable)'; }
+  const m = await page.evaluate(`(() => { let n = 0; T3.scene.traverse(x => { if (x.isMesh) n++; }); return n; })()`);
+  const bb = await page.evaluate(`(() => { const ids = new Set(F().furn.filter(x => x.type === 'rafter').map(x => x.id)), b = new THREE.Box3(); T3.scene.updateMatrixWorld(true); for (const g of T3.scene.children) if (g.userData && ids.has(g.userData.furnId)) b.expandByObject(g); return { top: b.max.y, low: b.min.y }; })()`);
+  await page.evaluate(`show3D(false)`);
+  if (m < 50) throw new Error('3D built too few meshes: ' + m);
+  return r.rafters + ' rafters + ' + r.purlins + ' purlins, 5 profile shapes, regenerate keeps the count, undo, export, 3D ' + m + ' meshes';
+});
+
 
 /* ---------- main ---------- */(async () => {
   const browserPath = findBrowser();

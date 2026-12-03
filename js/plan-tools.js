@@ -17,7 +17,7 @@ function partsSvg(f) {
 const FURN_PLAN_CACHE = new Map(), FURN_PLAN_MAX = 600;
 function furnPlanSvg(f) {
   const C = pal();
-  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof') return '';
+  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof' || (typeof isColFurn === 'function' && isColFurn(f)) || (typeof isBeamFurn === 'function' && isBeamFurn(f)) || (typeof isProfFurn === 'function' && isProfFurn(f))) return '';
   const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp].join('|');
   let svg = FURN_PLAN_CACHE.get(key);
   if (svg === undefined) {
@@ -315,6 +315,43 @@ function cleanLw(P) {
   const out = {}; if (P.lw && typeof P.lw === 'object') for (const [c] of LW_CATS) { const v = +P.lw[c]; if (LW_STEPS.includes(v) && v !== 1) out[c] = v; }
   if (Object.keys(out).length) P.lw = out; else delete P.lw;
 }
+/* ---------- Mimari CAD kalem hiyerarşisi (#245, ISO 128 / AIA) ----------
+   Yalnızca CAD (çizgisel) görünümde ve "Mimari CAD" çıktı stilinde: kolon > kalın / taşıyıcı duvar > bölme duvar > cam cephe /
+   alçak duvar > kapı-pencere > merdiven-rampa / döşeme-boşluk kenarı > mobilya (soluk gri) > ölçü / aks (açık gri). CAD_PENS kağıtta
+   mm (1:100 kalem takımı); cadPenAdj ölçeğe göre takımı hafifçe büyütür / küçültür (1:50 kalın, 1:200 ince) ve CAD_PEN_MIN_MM altına
+   inmez. ui.pen = { N, cmPerMm } çıktıda gerçek ölçeği verir (plotSheetSvg); yoksa ekran 1:100 kabul edilir (1 mm = 10 cm) ve çizgi
+   CAD_PEN_MIN_PX'ten ince olmaz. P.lw çarpanları kalemlerin üstüne uygulanır (CAD_PEN_LW). Renkler pal().pen'den. */
+const CAD_PENS = { col: 0.7, wallHeavy: 0.5, wall: 0.35, wallLight: 0.25, op: 0.25, stair: 0.18, slab: 0.18, furn: 0.13, anno: 0.09 };
+const CAD_PEN_LW = { col: 'wall', wallHeavy: 'wall', wall: 'wall', wallLight: 'wall', op: 'op', stair: 'furn', slab: 'room', furn: 'furn', anno: 'anno' };
+const CAD_PEN_MIN_MM = 0.07, CAD_PEN_MIN_PX = 0.5, CAD_PEN_REF = 10, CAD_WALL_HEAVY_T = 20;
+const cadPenAdj = N => clamp(Math.pow(100 / (N > 0 ? N : 100), 0.2), 0.75, 1.25);
+const cadPenMm = (role, N = 100) => Math.max(CAD_PEN_MIN_MM, (CAD_PENS[role] || CAD_PENS.furn) * cadPenAdj(N));
+// kalem kalınlığı, çizim birimi (cm) cinsinden
+function cadPen(role) {
+  const pn = ui.pen, cm = cadPenMm(role, pn ? pn.N : 100) * (pn ? pn.cmPerMm : CAD_PEN_REF) * lwK(CAD_PEN_LW[role] || 'furn');
+  return ui.exporting ? cm : Math.max(cm, CAD_PEN_MIN_PX / (view.z || 1));
+}
+const isColumnFurn = o => o.type === 'column' || o.type === 'colSq';
+const cadWallRole = w => w.wt === 'curtain' || isLowWall(w) ? 'wallLight' : (+w.t || 0) >= CAD_WALL_HEAVY_T ? 'wallHeavy' : 'wall';
+const cadFurnRole = o => isColumnFurn(o) ? 'col' : o.k === 'stairs' || o.k === 'ramp' ? 'stair' : 'furn';
+// furnBody'nin CAD dış çizgisi: dikdörtgen gövdeler 1.5, daire / çokgen / merdiven / rampa 2
+const furnPenBase = o => o.k === 'round' || o.k === 'poly' || o.k === 'stairs' || o.k === 'ramp' ? 2 : 1.5;
+/* Bir katman parçasını kaleme çevirir: base verilirse kalınlıklar cadPen(role) / base oranında ölçeklenir (iç çizgi oranları korunur),
+   verilmezse hepsi kaleme eşitlenir. Mürekkep renkleri rol tonuna (kapı açılış yayı ölçü tonuna), yazılar net etiket tonuna boyanır;
+   yazı haleleri, tıklama alanları, tutamaklar ve zemin (C.bg) oymaları dokunulmaz. Ekrana sabit çizgi (non-scaling) kaldırılır. */
+function cadInk(str, role, base) {
+  if (!str) return str;
+  const C = pal(), pn = C.pen, col = pn[role] || pn.furn, w = cadPen(role), k = base ? w / base : 0;
+  const inks = new Set([C.wall, C.stroke, C.furnStroke, C.dim, C.sub, C.text]);
+  return str.replace(/<[a-z][^<>]*>/g, tag => {
+    if (tag.startsWith('<text')) return tag.replace(/\bfill="([^"]+)"/, (m, c) => inks.has(c) || c === C.swing ? `fill="${pn.label}"` : m);
+    if (/stroke="transparent"|data-h=|paint-order="stroke"/.test(tag)) return tag;
+    return tag.replace(' vector-effect="non-scaling-stroke"', '')
+      .replace(/\bstroke="([^"]+)"/, (m, c) => c === C.swing ? `stroke="${pn.anno}"` : inks.has(c) ? `stroke="${col}"` : m)
+      .replace(/\bfill="([^"]+)"/, (m, c) => inks.has(c) ? `fill="${col}"` : m)
+      .replace(/stroke-width="([-\d.eE+]+)"/, (m, v) => `stroke-width="${Math.round((k ? +v * k : w) * 1000) / 1000}"`);
+  });
+}
 // 🌍 3B çevre zemini (#147): yüzey türü, ton, doku ölçeği
 const GROUND_NAMES = { auto: ['Otomatik (tema; gerçekçide çim)', 'Automatic (theme; grass when realistic)'], grass: ['Çim', 'Grass'], soil: ['Toprak', 'Soil / earth'], sand: ['Kum', 'Sand'], gravel: ['Çakıl', 'Gravel'],
   asphalt: ['Asfalt', 'Asphalt'], concrete: ['Beton', 'Concrete'], stone: ['Taş döşeme', 'Stone paving'], snow: ['Kar', 'Snow'], water: ['Su', 'Water'], studio: ['Nötr (stüdyo)', 'Neutral (studio)'], none: ['Gizli (zemin yok)', 'Hidden (no ground)'] };
@@ -434,13 +471,14 @@ function zoneSvg(o, live, ctx) {
   }
   const fk = finishKind(zoneFinish(o)), col = o.color || C.sub;
   let out = `<g${op}><polygon points="${pts}" fill="${col}" fill-opacity="${C.outline ? 0 : (o.color ? 0.3 : 0.1)}" ${hit}/>`;
-  if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) out += finishPolySvg(pts, fk, o);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${(o.curb ? 2 : 1.2) / z}" pointer-events="none"/>`;
   if (!ctx && area > 4e4) out += `<text x="${c.x}" y="${c.y}" text-anchor="middle" dominant-baseline="central" font-size="${fsz * 0.8}" font-style="italic" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.13}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${esc(o.name || L(...ZONE_TYPES[o.zt]))}</text>`;
   return out + '</g>';
 }
 function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
+  if (ui.outline) return cadLayerStrings(f, live); // CAD görünümü: mimari kalem hiyerarşisi (#245)
   return {
     // döşemeler odaların altında, boşluklar oda dolgusunun üstünde (delik oda zeminini de keser)
     rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + lwScale((f.slabs || []).map(s => slabSvg(s, live)).join('') + f.rooms.map(r => roomSvg(r, live)[0]).join('') + (f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), lwK('room')),
@@ -449,6 +487,23 @@ function layerStrings(f, live) {
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
     furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + lwScale(f.furn.map(x => furnSvg(x, live)).join('') + (f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
+    texts: f.texts.map(t => textSvg(t, live)).join(''),
+    sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
+  };
+}
+/* CAD görünümünün katmanları (#245): layerStrings ile aynı sıra ve içerik, ama her öğe kendi kalemiyle (cadInk):
+   kolonlar 'col', merdiven / rampa 'stair', diğer eşya 'furn'; kapı-pencere 'op'; döşeme / boşluk kenarı 'slab'; ölçü + aks 'anno'.
+   Duvar kenarları wallHollowSvg / wallSvg / lowWallSvg içinde cadPen'den gelir. Kesit çizgileri sembol olarak kalır (lwScale). 2D çizim
+   ve eskiz çizgileri kendi kalınlıklarını taşır. */
+function cadLayerStrings(f, live) {
+  const sb = Math.max(1.5, 1.5 / view.z), az = live ? view.z : 0.5; // slabSvg / voidSvg / axisSvg'nin kendi kalınlıkları (oran için)
+  return {
+    rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + cadInk((f.slabs || []).map(s => slabSvg(s, live)).join(''), 'slab', sb) + f.rooms.map(r => roomSvg(r, live)[0]).join('') + cadInk((f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), 'slab', sb),
+    roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
+    walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
+    ops: f.ops.map(o => cadInk(opSvg(o, live, f), 'op', 2)).join(''),
+    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))).join('') + cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb),
+    dims: cadInk(f.dims.map(d => dimSvg(d, live)).join(''), 'anno', 1.3) + lwScale((f.sections || []).map(x => sectionSvg(x, live)).join(''), lwK('anno')) + cadInk((f.axes || []).map(x => axisSvg(x, live)).join(''), 'anno', 1.3 / az),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
   };
@@ -605,7 +660,7 @@ function underlayFloor() {
   if (f && f !== F()) return visFloor(f); // kendisi seçiliyse (başka katta seçilmiş) bir alt kata dön
   return fi > 0 ? visFloor(P.floors[fi - 1]) : null;
 }
-const isStructFurn = o => o.k === 'stairs' || o.k === 'ramp' || o.type === 'column' || o.type === 'colSq';
+const isStructFurn = o => o.k === 'stairs' || o.k === 'ramp' || o.type === 'column' || o.type === 'colSq' || o.type === 'beam';
 // İzdüşüm: duvarlar (köşe dolgularıyla), döşeme/balkon sınırları, boşluklar, kolon ve merdivenler — silik, tıklanmaz
 function underlaySvg() {
   const uf = underlayFloor(); if (!uf) return '';
@@ -661,7 +716,7 @@ function nearCenter(p, r) {
 function trackRefs(ignore, from) {
   const f = F(), out = [], skip = q => (ignore && ignore.has(q)) || (from && dist(q, from) < 0.5);
   for (const w of f.walls) { if (w.hidden || (ignore && ignore.has(w.id))) continue; for (const q of [w.a, w.b]) if (!skip(q)) out.push(q); }
-  for (const arr of ['rooms', 'slabs', 'voids', 'drafts']) for (const rm of f[arr] || []) { if (rm.hidden) continue; for (const q of rm.pts) if (!skip(q)) out.push(q); }
+  for (const arr of ['rooms', 'slabs', 'voids', 'drafts']) for (const rm of f[arr] || []) { if (rm.hidden || (ignore && ignore.has(rm.id))) continue; for (const q of rm.pts) if (!skip(q)) out.push(q); }
   if (ui.polyPts) for (const q of ui.polyPts) if (!skip(q)) out.push(q);
   for (const q of underlayPts()) if (!skip(q)) out.push(q);
   return out;
@@ -726,6 +781,65 @@ function snapPt(p, from, e, ignore) {
   if (bx) { q.x = bx.x; guides.push({ from: bx, axis: 'x' }); }
   if (by) { q.y = by.y; guides.push({ from: by, axis: 'y' }); }
   return { ...q, hit: null, guides };
+}
+// Taşıma sırasında başlangıç X/Y eksenlerine, yapısal akslara ve hizalama kılavuzlarına tutunma (#242)
+function snapMoveDelta(anchor, rawDx, rawDy, e, ignore) {
+  const rawX = anchor.x + rawDx, rawY = anchor.y + rawDy;
+  if (!ui.snap || (e && e.shiftKey)) return { dx: rawDx, dy: rawDy, x: rawX, y: rawY, guides: [] };
+  const tol = 10 / view.z, f = F(), guides = [];
+  let x = rawX, y = rawY, lockX = false, lockY = false, origLockX = false, origLockY = false;
+  const ax0 = Math.abs(rawDx), ay0 = Math.abs(rawDy);
+  if (ax0 <= tol && ay0 > ax0) { x = anchor.x; lockX = true; origLockX = true; }
+  else if (ay0 <= tol && ax0 >= ay0 && ax0 > 0) { y = anchor.y; lockY = true; origLockY = true; }
+  // Yapısal akslar (dikey / yatay / eğik): hareket eden aksın kendisi hariç
+  const axes = (f && f.axes || []).filter(a => !a.hidden && a.a && a.b && dist(a.a, a.b) >= 1 && !(ignore && ignore.has(a.id)));
+  let bestVx = null, bestVd = tol, bestHy = null, bestHd = tol, bestDg = null, bestDd = tol;
+  for (const a of axes) {
+    const L = dist(a.a, a.b), ux = (a.b.x - a.a.x) / L, uy = (a.b.y - a.a.y) / L;
+    if (Math.abs(ux) < 1e-4) {
+      if (!lockX) { const d = Math.abs(rawX - a.a.x); if (d <= bestVd) { bestVd = d; bestVx = a; } }
+    } else if (Math.abs(uy) < 1e-4) {
+      if (!lockY) { const d = Math.abs(rawY - a.a.y); if (d <= bestHd) { bestHd = d; bestHy = a; } }
+    } else {
+      if (!lockX && !lockY) {
+        const t = (rawX - a.a.x) * ux + (rawY - a.a.y) * uy, qx = a.a.x + ux * t, qy = a.a.y + uy * t, d = Math.hypot(rawX - qx, rawY - qy);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, x: Math.round(qx * 100) / 100, y: Math.round(qy * 100) / 100, both: true }; }
+      } else if (lockX && !lockY) {
+        const iy = a.a.y + uy * ((x - a.a.x) / ux), d = Math.abs(rawY - iy);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, y: Math.round(iy * 100) / 100 }; }
+      } else if (lockY && !lockX) {
+        const ix = a.a.x + ux * ((y - a.a.y) / uy), d = Math.abs(rawX - ix);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, x: Math.round(ix * 100) / 100 }; }
+      }
+    }
+  }
+  if (bestVx) { x = bestVx.a.x; lockX = true; guides.push({ from: bestVx.a, to: bestVx.b, axis: 'x', kind: 'axis' }); }
+  if (bestHy) { y = bestHy.a.y; lockY = true; guides.push({ from: bestHy.a, to: bestHy.b, axis: 'y', kind: 'axis' }); }
+  if (bestDg && (!bestVx && !bestHy || (bestDg.x != null && !lockX) || (bestDg.y != null && !lockY))) {
+    if (bestDg.both && !lockX && !lockY) { x = bestDg.x; y = bestDg.y; lockX = lockY = true; }
+    else if (bestDg.x != null && !lockX) { x = bestDg.x; lockX = true; }
+    else if (bestDg.y != null && !lockY) { y = bestDg.y; lockY = true; }
+    guides.push({ from: bestDg.a.a, to: bestDg.a.b, axis: 'diag', kind: 'axis' });
+  }
+  // Diğer nesnelerin köşeleriyle hizalama takibi (henüz kilitlenmemiş eksenlerde)
+  if (!lockX || !lockY) {
+    const refs = trackRefs(ignore, null);
+    let bx = null, by = null, dxb = tol, dyb = tol;
+    for (const o of refs) {
+      if (!lockX) { const ddx = Math.abs(rawX - o.x); if (ddx < dxb || (bx && ddx === dxb && Math.abs(rawY - o.y) < Math.abs(rawY - bx.y))) { dxb = ddx; bx = o; } }
+      if (!lockY) { const ddy = Math.abs(rawY - o.y); if (ddy < dyb || (by && ddy === dyb && Math.abs(rawX - o.x) < Math.abs(rawX - by.x))) { dyb = ddy; by = o; } }
+    }
+    if (bx) { x = bx.x; lockX = true; guides.push({ from: bx, axis: 'x', kind: 'track' }); }
+    if (by) { y = by.y; lockY = true; guides.push({ from: by, axis: 'y', kind: 'track' }); }
+  }
+  if (!lockX || !lockY) {
+    const sp = snapToGrid({ x: lockX ? x : rawX, y: lockY ? y : rawY });
+    if (!lockX) x = sp.x;
+    if (!lockY) y = sp.y;
+  }
+  if (origLockX && Math.abs(y - anchor.y) > 0.5) guides.unshift({ from: { x: anchor.x, y: anchor.y }, to: { x, y }, axis: 'x', kind: 'orig' });
+  if (origLockY && Math.abs(x - anchor.x) > 0.5) guides.unshift({ from: { x: anchor.x, y: anchor.y }, to: { x, y }, axis: 'y', kind: 'orig' });
+  return { dx: x - anchor.x, dy: y - anchor.y, x, y, guides };
 }
 function wallNear(p, maxD = 40, ok = null) {
   let best = null;
@@ -1168,7 +1282,8 @@ function setWallType(w, v) {
     if (was ? w.t === old.t : w.t > 15) w.t = spec.t;
   }
   else if (was) { if (w.h < 150) w.h = curFloorH(); if (w.t < 10) w.t = v === 'curtain' ? 10 : P.wallT; }
-  if (v !== 'curtain') { delete w.mul; delete w.mulN; }
+  if (v !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; }
+  if (v !== 'solid') { delete w.comp; delete w.vf; }
   if (isLowWall(w)) delete w.top;
   if (v !== 'railing') delete w.rs;
   if (v !== 'fence') delete w.fs;
@@ -1193,7 +1308,7 @@ function mkOp(def, wall, d) {
   }
   return o;
 }
-function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
+function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && ((LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') || def.id === 'beam')) { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
 // yeni parametrik çatı (#115): beşik, 30°, kiremit; duvarların üstünde (kat yüksekliği); hazır ayarın kendi alanları korunur
 // çatıyı bu kattaki dolu duvarların dış hattına oturt (#115): çatının kendi açısında sınır kutusu (duvar kalınlığı dahil), yükseklik = en yüksek duvar üstü
 function roofFitWalls(o, f = F(), dz = 0) {
@@ -1367,7 +1482,9 @@ const wallPt = (w, s) => { const L = wLen(w) || 1; return { x: w.a.x + (w.b.x - 
 function splitArcAt(w, s, f) {
   const A = wallArc(w), t = clamp(s / (wLen(w) || 1), 0, 1), m = arcAt(A, A.len * t), dm = A.len * t, sg = Math.sign(A.s);
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
+  if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = { x: m.x, y: m.y }; delete w.top; f.walls.push(nw); setBulge(w, sag(A.sweep * t)); setBulge(nw, sag(A.sweep * (1 - t)));
   f.ops.forEach(op => { if (op.wall === w.id && op.d > dm) { op.wall = nw.id; op.d -= dm; } });
   return nw;
@@ -1375,7 +1492,9 @@ function splitArcAt(w, s, f) {
 function splitWallAt(w, s, f = F()) {
   if (isCurved(w)) return splitArcAt(w, s, f);
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
+  if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = m; f.walls.push(nw); setWallTop(w, tA); setWallTop(nw, tB);
   f.ops.forEach(op => { if (op.wall === w.id && op.d > s) { op.wall = nw.id; op.d -= s; } });
   return nw;
@@ -1871,11 +1990,17 @@ function drawPreview() {
     }
   }
   if (cur && cur.guides && cur.guides.length && (ui.drag || tool !== 'select')) {
-    // nokta takibi kılavuzları: referans köşeden imlece kesikli çizgi + halka
-    const gc = C.lt ? '#0891b2' : '#22d3ee';
+    // nokta takibi ve taşıma eksen kılavuzları (#16, #242): pal() renkleri
+    const gc = C.guide || C.accent;
     for (const gd of cur.guides) {
-      s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${cur.x}" y2="${cur.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
-      s += `<circle cx="${gd.from.x}" cy="${gd.from.y}" r="${5 / z}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      if (gd.kind === 'axis' && gd.to) {
+        s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${gd.to.x}" y2="${gd.to.y}" stroke="${ac}" stroke-opacity=".85" stroke-width="${1.6 / z}" stroke-dasharray="${7 / z} ${4 / z}" pointer-events="none"/>`;
+        s += `<circle cx="${cur.x}" cy="${cur.y}" r="${5 / z}" fill="none" stroke="${ac}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      } else {
+        const to = gd.to || cur;
+        s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${to.x}" y2="${to.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
+        s += `<circle cx="${gd.from.x}" cy="${gd.from.y}" r="${(gd.kind === 'orig' ? 4 : 5) / z}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      }
     }
   }
   if (tool === 'draft' && ui.dr && ui.dr.pts.length && cur) {
