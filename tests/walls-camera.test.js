@@ -191,6 +191,7 @@ test('(#73) wallJoints skips railing and fence walls', () => {
   const { wallJoints } = new Function(`
     const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const wLen = w => dist(w.a, w.b);
+    const wallLen = w => wLen(w);
     function polyArea(pts) { return 1; }
     ${src.slice(start, end)}
     return { wallJoints };
@@ -287,4 +288,186 @@ test('(#74) setCamAspect and viewHalfH execution on mock cameras', () => {
   const pCam = { fov: 90 };
   const vh = viewHalfH(pCam, 100);
   assert.ok(Math.abs(vh - 100) < 1e-6, `viewHalfH({fov:90}, 100) is ${vh}, expected ~100`);
+});
+
+/* ------------------------------------------------------------------
+   (#250) Curtain wall horizontal transoms
+   ------------------------------------------------------------------ */
+
+test('(#250) curtainRows, curtainTransoms, curtainTransomRuns and cleanCurtain', () => {
+  const { curtainRows, curtainTransoms, curtainTransomRuns, cleanCurtain, setWallType } = new Function(`
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const wLen = w => dist(w.a, w.b);
+    const wallLen = w => wLen(w);
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    ${constLine('WALL_TYPES')}
+    ${constLine('LOW_WALL')}
+    ${fnSrc('isLowWall')}
+    ${fnSrc('isSolidWall')}
+    ${constLine('canAttachWall')}
+    ${constLine('wallTopOn')}
+    ${constLine('wallTopH')}
+    ${fnSrc('wallTopFaceAt')}
+    ${fnSrc('wallTopAt')}
+    ${fnSrc('wallTopPts')}
+    const curFloorH = () => 270;
+    const P = { wallT: 20 };
+    ${fnSrc('curtainRows')}
+    ${fnSrc('curtainTransoms')}
+    ${fnSrc('curtainTransomRuns')}
+    ${fnSrc('cleanCurtain')}
+    ${fnSrc('setWallType')}
+    return { curtainRows, curtainTransoms, curtainTransomRuns, cleanCurtain, setWallType };
+  `)();
+
+  const cw = (extra = {}) => ({ a: { x: 0, y: 0 }, b: { x: 400, y: 0 }, t: 10, h: 400, wt: 'curtain', ...extra });
+
+  // defaults: no intermediate transoms (backward compatible)
+  assert.strictEqual(curtainRows(cw()), 1);
+  assert.deepStrictEqual(curtainTransoms(cw()), []);
+
+  // spacing-based: 400 / 100 = 4 rows -> 3 intermediate transoms at 100, 200, 300
+  assert.strictEqual(curtainRows(cw({ tr: 100 })), 4);
+  assert.deepStrictEqual(curtainTransoms(cw({ tr: 100 })), [100, 200, 300]);
+
+  // count-based: trN = 2 -> 3 rows -> 2 transoms
+  assert.strictEqual(curtainRows(cw({ trN: 2 })), 3);
+  assert.strictEqual(curtainTransoms(cw({ trN: 2 })).length, 2);
+
+  // trN wins over tr (including trN = 0)
+  assert.strictEqual(curtainRows(cw({ tr: 100, trN: 0 })), 1);
+  assert.deepStrictEqual(curtainTransoms(cw({ tr: 100, trN: 0 })), []);
+  assert.strictEqual(curtainRows(cw({ tr: 100, trN: 1 })), 2);
+  assert.deepStrictEqual(curtainTransoms(cw({ tr: 100, trN: 1 })), [200]);
+
+  // clipping around a door (d=200, w=100, sill=0, h=210)
+  const door = { d: 200, w: 100, sill: 0, h: 210, type: 'door' };
+  assert.deepStrictEqual(curtainTransomRuns(cw({ tr: 100 }), 400, 100, [door]), [[0, 150], [250, 400]]);
+  assert.deepStrictEqual(curtainTransomRuns(cw({ tr: 100 }), 400, 300, [door]), [[0, 400]]);
+
+  // clipping around a window (d=200, w=120, sill=90, h=120)
+  const win = { d: 200, w: 120, sill: 90, h: 120, type: 'window' };
+  assert.deepStrictEqual(curtainTransomRuns(cw({ tr: 100 }), 400, 150, [win]), [[0, 140], [260, 400]]);
+  assert.deepStrictEqual(curtainTransomRuns(cw({ tr: 100 }), 400, 50, [win]), [[0, 400]]);
+
+  // clipping against sloped top (200 at d=0 to 400 at d=400)
+  const slopedW = cw({ tr: 100, top: [[0, 200], [1, 400]] });
+  assert.deepStrictEqual(curtainTransomRuns(slopedW, 400, 100, []), [[0, 400]]);
+  const r300 = curtainTransomRuns(slopedW, 400, 300, []);
+  assert.strictEqual(r300.length, 1);
+  assert.ok(Math.abs(r300[0][0] - 210) < 0.1 && r300[0][1] === 400, `expected [210, 400], got ${JSON.stringify(r300)}`);
+
+  // setWallType & cleanCurtain drop tr/trN when leaving curtain
+  const wDrop = cw({ mul: 90, mulN: 2, tr: 120, trN: 3 });
+  setWallType(wDrop, 'solid');
+  assert.strictEqual(wDrop.tr, undefined);
+  assert.strictEqual(wDrop.trN, undefined);
+
+  const wClean = { wt: 'curtain', tr: 100, trN: 0 };
+  cleanCurtain(wClean);
+  assert.strictEqual(wClean.tr, undefined);
+  assert.strictEqual(wClean.trN, undefined);
+
+  const wClamp = { wt: 'curtain', tr: 5 };
+  cleanCurtain(wClamp);
+  assert.strictEqual(wClamp.tr, 20);
+});
+
+test('(#250) archPrims & archSvg emit horizontal transoms on curtain walls', () => {
+  const { archPrims, archSvg } = new Function(`
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const wLen = w => dist(w.a, w.b);
+    const wallLen = w => wLen(w);
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const L = (tr, en) => en;
+    const pal = () => ({ lt: true, bg: '#fff', wall: '#222', text: '#111', sub: '#666', halo: '#fff', glass: '#bae6fd', gMin: '#e2e8f0', stone: '#ccc', grass: '#86efac' });
+    const visFloor = f => f;
+    const floorH = f => f.wallH || 270;
+    const floorElev = () => 0;
+    const slabPolys = () => [];
+    const groundP = () => ({ plinth: 0 });
+    const groundFloorIdx = () => 0;
+    const groundCuts = () => [];
+    const terrainObj = () => null;
+    const terrainZ = () => 0;
+    const wallElev = w => +w.elev || 0;
+    const furnElev = o => +o.elev || 0;
+    const fmtLevel = z => (z / 100).toFixed(2);
+    const scaleBarSpec = () => ({ len: 200, mid: '1 m', end: '2 m' });
+    ${constLine('WALL_TYPES')}
+    ${constLine('MUL_DEF')}
+    ${constLine('LOW_WALL')}
+    ${fnSrc('isLowWall')}
+    ${fnSrc('isSolidWall')}
+    const railStyle = () => 'bars';
+    const fenceStyle = () => 'picket';
+    const GATE_TYPES = new Set(['door', 'double', 'slide']);
+    ${fnSrc('lowWallSolid')}
+    ${fnSrc('curtainBays')}
+    ${fnSrc('curtainRows')}
+    ${fnSrc('curtainTransoms')}
+    ${fnSrc('curtainTransomRuns')}
+    ${constLine('canAttachWall')}
+    ${constLine('wallTopOn')}
+    ${constLine('wallTopH')}
+    ${fnSrc('wallTopFaceAt')}
+    ${fnSrc('wallTopAt')}
+    ${fnSrc('wallTopPts')}
+    ${fnSrc('lineCutIntervals')}
+    ${fnSrc('subIntervals')}
+    ${fnSrc('archPrims')}
+    ${fnSrc('archSvg')}
+    const P = {
+      name: 'Transom Test',
+      wallH: 400,
+      floors: [{
+        id: 'f1', name: 'Ground', walls: [
+          { id: 'w1', a: { x: 0, y: 0 }, b: { x: 400, y: 0 }, t: 10, h: 400, wt: 'curtain', tr: 100, mul: 100 }
+        ], ops: [
+          { id: 'o1', wall: 'w1', d: 200, w: 100, h: 210, sill: 0, type: 'door', flip: 0, side: 1 }
+        ], rooms: [], slabs: [], voids: [], furn: []
+      }]
+    };
+    return { archPrims, archSvg };
+  `)();
+
+  const spec = { cut: false, O: { x: 200, y: 100 }, n: { x: 0, y: -1 } };
+  const { prims } = archPrims(spec);
+  const cwFace = prims.find(p => p.t === 'face' && p.curtain);
+  assert.ok(cwFace, 'curtain wall face emitted');
+  assert.ok(Array.isArray(cwFace.transoms) && cwFace.transoms.length === 5, `expected 5 transom segments (2+2 split by door + 1 full above), got ${cwFace.transoms && cwFace.transoms.length}`);
+  const out = archSvg(spec, 'South', { mode: '2d' });
+  assert.ok(out && /<path d="M[^"]*H[^"]*"/.test(out.svg), 'archSvg draws horizontal transom path');
+});
+
+test('(#250) wiring: build3D, renderProps, applyProp, expandCurved and MCP server', () => {
+  assert.match(fnSrc('build3D'), /curtainTransoms\(w,\s*H\)/, 'build3D uses curtainTransoms');
+  assert.match(fnSrc('build3D'), /curtainTransomRuns\(w,\s*L,\s*y,\s*ops/, 'build3D clips transoms via curtainTransomRuns');
+  assert.ok(!/'tr'/.test(markerBlock(src, 'CURVED-WALL')), 'expandCurved keeps tr/trN on curved wall pieces');
+  assert.ok(/k === 'wall' && p === 'tr'\) \{[^}]*delete o\.trN;/.test(src), 'applyProp handles tr and clears trN');
+  assert.ok(/k === 'wall' && p === 'trN'\) \{[^}]*delete o\.tr;/.test(src), 'applyProp handles trN and clears tr');
+  assert.ok(/tool\(\s*['"]add_wall['"][\s\S]*?tr:[\s\S]*?trN:/.test(mcpSrc), 'mcp/server.js add_wall exposes tr and trN');
+
+  const { cleanMullions } = new Function(`
+    const FENCE_STYLES = ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'];
+    const RAIL_STYLES = ['bars', 'glass', 'cable', 'solid'];
+    ${fnSrcOf(mcpSrc, 'cleanMullions')}
+    return { cleanMullions };
+  `)();
+  const w1 = { wt: 'curtain' };
+  cleanMullions(w1, { tr: 120 });
+  assert.strictEqual(w1.tr, 120);
+  assert.strictEqual(w1.trN, undefined);
+  cleanMullions(w1, { trN: 3 });
+  assert.strictEqual(w1.tr, undefined);
+  assert.strictEqual(w1.trN, 3);
+  cleanMullions(w1, { trN: 0 });
+  assert.strictEqual(w1.tr, undefined);
+  assert.strictEqual(w1.trN, undefined);
+  cleanMullions(w1, { tr: 150 });
+  w1.wt = 'solid';
+  cleanMullions(w1, {});
+  assert.strictEqual(w1.tr, undefined);
+  assert.strictEqual(w1.trN, undefined);
 });

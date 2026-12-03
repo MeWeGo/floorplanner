@@ -666,6 +666,66 @@ function curtainBays(w) {
   const L = wallLen(w) || 1, m = +w.mul > 0 ? +w.mul : MUL_DEF;
   return Math.max(1, Math.round(L / m));
 }
+// cam cephe yatay kayıt (transom) sıra sayısı (#250): trN (ara yatay profil adedi) varsa o + 1,
+// yoksa tr (aralık cm) varsa round(H / tr), ikisi de yoksa 1 (ara yatay profil yok — eski projeler değişmez)
+function curtainRows(w, H = +w.h || 270) {
+  if (!w) return 1;
+  if (w.trN != null && +w.trN >= 0) return Math.max(1, Math.min(101, Math.round(+w.trN) + 1));
+  if (w.tr != null && +w.tr > 0) return Math.max(1, Math.min(101, Math.round(H / +w.tr)));
+  return 1;
+}
+function curtainTransoms(w, H = +w.h || 270) {
+  const nR = curtainRows(w, H), out = [];
+  for (let i = 1; i < nR; i++) out.push(H * i / nR);
+  return out;
+}
+// tek bir yatay kaydın [0, L] boyunca görünür aralıkları: eğimli üstün altında ve açıklıkların dışında kalır (#250)
+function curtainTransomRuns(w, L, y, ops = [], rail = 5) {
+  const H = +w.h || 270;
+  if (!(L > 0) || y <= rail + 1 || y >= H - rail - 1) return [];
+  let runs;
+  if (typeof wallTopOn === 'function' && wallTopOn(w)) {
+    const tp = wallTopPts(w, 0, L), thr = y + rail;
+    runs = [];
+    for (let i = 0; i + 1 < tp.length; i++) {
+      const [d0, h0] = tp[i], [d1, h1] = tp[i + 1];
+      if (d1 <= d0) continue;
+      let a = null, b = null;
+      if (h0 >= thr && h1 >= thr) { a = d0; b = d1; }
+      else if (h0 >= thr && h1 < thr) { a = d0; b = d0 + (d1 - d0) * (thr - h0) / (h1 - h0); }
+      else if (h0 < thr && h1 >= thr) { a = d0 + (d1 - d0) * (thr - h0) / (h1 - h0); b = d1; }
+      if (a != null && b > a + 0.01) {
+        if (runs.length && a <= runs[runs.length - 1][1] + 0.05) runs[runs.length - 1][1] = Math.max(runs[runs.length - 1][1], b);
+        else runs.push([a, b]);
+      }
+    }
+  } else runs = [[0, L]];
+  for (const o of ops || []) {
+    const sy0 = (+o.sill || 0) - 2, sy1 = (+o.sill || 0) + (+o.h || 0) + 2;
+    if (y <= sy0 || y >= sy1) continue;
+    const ox0 = (+o.d || 0) - (+o.w || 0) / 2, ox1 = (+o.d || 0) + (+o.w || 0) / 2;
+    const next = [];
+    for (const [r0, r1] of runs) {
+      if (ox1 <= r0 || ox0 >= r1) { next.push([r0, r1]); continue; }
+      if (ox0 > r0) next.push([r0, ox0]);
+      if (ox1 < r1) next.push([ox1, r1]);
+    }
+    runs = next;
+  }
+  return runs.filter(([a, b]) => b - a >= 2);
+}
+function cleanCurtain(w) {
+  if (!w) return;
+  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; return; }
+  if (w.trN != null) {
+    const n = Number.isFinite(+w.trN) ? clamp(Math.round(+w.trN), 0, 100) : -1;
+    delete w.tr;
+    if (n > 0) w.trN = n; else delete w.trN;
+  } else if (w.tr != null) {
+    const m = Number.isFinite(+w.tr) ? Math.round(+w.tr) : 0;
+    if (m > 0) w.tr = clamp(m, 20, 1000); else delete w.tr;
+  }
+}
 // korkuluk / çit dikme konumları (a ucundan cm; uçlar dahil), açıklık aralıkları atlanır
 function lowWallSolid(L, ops) {
   const out = []; let p = 0;
@@ -2053,7 +2113,7 @@ function normalizeProject(P) {
   cleanGround(P); // 3B zemin (#147)
   cleanSite(P); // konum + plan kuzeyi (#205)
   cleanQty(P); // metraj birim fiyatları (#199)
-  P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
+  P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; if (typeof cleanCurtain === 'function') cleanCurtain(w); cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
     for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); }
     for (const r of f.rooms) cleanSurfHp(r);
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)

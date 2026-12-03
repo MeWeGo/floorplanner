@@ -474,6 +474,12 @@ function build3D(keepCam = false) {
           const mh = hx - 2 * rail;
           if (mh > 1) box(g, 6, mh, w.t * 0.55, frameCol, x - L / 2, rail + mh / 2, 0, 0, 0, false);
         }
+        // yatay kayıt / profiller (#250): eğimli üst ve açıklıklar etrafında temizce kesilir
+        for (const y of curtainTransoms(w, H)) {
+          for (const [s0, s1] of curtainTransomRuns(w, L, y, ops, rail)) {
+            box(g, s1 - s0, 5, w.t * 0.55, frameCol, (s0 + s1) / 2 - L / 2, y, 0, 0, 0, false);
+          }
+        }
       }
       pin3();
     });

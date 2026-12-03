@@ -308,15 +308,29 @@ function archPrims(spec) {
               prims.push({ t: 'face', s0: g0, s1: g1, z0: WE + 3, z1: WE + Hg, depth: dq.d - 0.5, gate: o.type, gk, gcol, edge: !!lv.edge, id: o.id, kind: 'op', wallId: w.pid || w.id, floorIdx: i });
             }
           }
-        } else face(corners, WE, WE + H, { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, top });
+        } else {
+          const transoms = curtain && typeof curtainTransoms === 'function' ? (() => {
+            const out = [], dA = t0 * L, dB = t1 * L;
+            for (const y of curtainTransoms(w, H)) {
+              for (const [r0, r1] of curtainTransomRuns(w, L, y, ops)) {
+                const a = Math.max(r0, dA), b = Math.min(r1, dB); if (b - a < 1) continue;
+                const q0 = pr(at(a / L)), q1 = pr(at(b / L)), [s0, s1] = inCrop(Math.min(q0.s, q1.s), Math.max(q0.s, q1.s));
+                if (s1 - s0 > 0.5) out.push({ s0, s1, z: WE + y });
+              }
+            }
+            return out.length ? out : null;
+          })() : null;
+          face(corners, WE, WE + H, { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, transoms, top });
+        }
       };
       if (cut && (A.d > 0) !== (B.d > 0)) {
         const t = A.d / (A.d - B.d), sc = A.s + (B.s - A.s) * t, sin = Math.abs(B.d - A.d) / L, cw = w.t / Math.max(sin, 0.2);
         const pos = t * L, op = ops.find(o => Math.abs(pos - o.d) < o.w / 2), Hc = wallTopOn(w) ? wallTopFaceAt(w, pos, 2) : H; // eğimli üst (#96): kesitteki yükseklik
         const [c0, c1] = inCrop(sc - cw / 2, sc + cw / 2);
         if (c1 - c0 > 0.2) {
+          const trZs = curtain && typeof curtainTransoms === 'function' ? curtainTransoms(w, H).map(y => WE + y) : null;
           const bands = op ? [[WE, WE + (+op.sill || 0)], [WE + (+op.sill || 0) + (+op.h || 0), WE + Hc]] : [[WE, WE + Hc]];
-          for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'cut', s0: c0, s1: c1, z0, z1, depth: 0, curtain, id: w.pid || w.id, kind: 'wall', floorIdx: i, color: faceCol, uProj });
+          for (const [z0, z1] of bands) if (z1 - z0 > 0.5) prims.push({ t: 'cut', s0: c0, s1: c1, z0, z1, depth: 0, curtain, trZs: trZs && trZs.length ? trZs : null, id: w.pid || w.id, kind: 'wall', floorIdx: i, color: faceCol, uProj });
           if (op && op.type === 'window') prims.push({ t: 'glass', s0: c0, s1: c1, z0: WE + (+op.sill || 0), z1: WE + (+op.sill || 0) + (+op.h || 0), depth: 0, id: op.id, kind: 'op', wallId: w.pid || w.id, floorIdx: i });
         }
         if (A.d > 0) faceOf(0, t); else faceOf(t, 1);
@@ -516,6 +530,11 @@ function archSvg(spec, title, opts) {
       for (const ms of msL) { const mx = X(ms); md += `M${mx} ${Y(topAt(ms))}V${Y(p.z0)}`; }
       if (md) out += `<path d="${md}" stroke="${st}" stroke-width="${mode === 'cad' ? 0.9 : 1.1}" fill="none" pointer-events="none"/>`;
     }
+    if (p.curtain && p.transoms && p.transoms.length) {
+      let td = '';
+      for (const tr of p.transoms) td += `M${X(tr.s0)} ${Y(tr.z)}H${X(tr.s1)}`;
+      if (td) out += `<path d="${td}" stroke="${st}" stroke-width="${mode === 'cad' ? 0.9 : 1.1}" fill="none" pointer-events="none"/>`;
+    }
     for (const hh of p.holes || []) {
       const win = hh.type === 'window', x = X(hh.s0), y = Y(hh.z1), ww = hh.s1 - hh.s0, hgt = hh.z1 - hh.z0;
       const opFill = mode === 'cad'
@@ -535,6 +554,11 @@ function archSvg(spec, title, opts) {
     const cFill = mode === 'cad' ? (p.curtain ? C.bg : 'url(#arch-cut-hatch)') : (p.curtain ? C.glass : C.wall);
     const cStroke = mode === 'cad' ? st : C.wall;
     out += `<rect${attr(p.id, p.kind || 'wall')} x="${X(p.s0)}" y="${Y(p.z1)}" width="${p.s1 - p.s0}" height="${p.z1 - p.z0}" fill="${cFill}" stroke="${cStroke}" stroke-width="${mode === 'cad' ? 1.8 : 1}"/>`;
+    if (p.curtain && p.trZs && p.trZs.length) {
+      let td = '';
+      for (const z of p.trZs) if (z > p.z0 + 1 && z < p.z1 - 1) td += `M${X(p.s0)} ${Y(z)}H${X(p.s1)}`;
+      if (td) out += `<path d="${td}" stroke="${cStroke}" stroke-width="${mode === 'cad' ? 1.4 : 1.6}" fill="none" pointer-events="none"/>`;
+    }
   }
   for (const p of prims.filter(p => p.t === 'glass')) {
     out += `<rect${attr(p.id, 'op')} x="${X(p.s0) + (p.s1 - p.s0) * 0.4}" y="${Y(p.z1)}" width="${(p.s1 - p.s0) * 0.2}" height="${p.z1 - p.z0}" fill="${mode === 'cad' ? C.bg : C.glass}" stroke="${st}" stroke-width="0.8"/>`;
@@ -930,8 +954,11 @@ function archRenderProps() {
     if (os.every(x => x.o.wt === 'fence')) h += fld(L('Çit stili', 'Fence style'), 'wall', 'fs', fenceStyle(o), { sel: Object.fromEntries(Object.entries(FENCE_STYLES).map(([kk, v]) => [kk, L(...v)])) });
     if (os.every(x => x.o.wt === 'curtain')) {
       const bays = curtainBays(o), fixed = o.mulN != null;
+      const trH = +o.h || curFloorH(), rows = curtainRows(o, trH), trFixed = o.trN != null;
       h += fld(L('Dikme aralığı (cm)', 'Mullion spacing (cm)'), 'wall', 'mul', fixed ? Math.round(wLen(o) / bays) : (+o.mul || MUL_DEF), { min: 20, max: 1000, step: 10 })
-        + fld(L('Ara dikme adedi', 'Intermediate mullions'), 'wall', 'mulN', bays - 1, { min: 0, max: 200, step: 1 });
+        + fld(L('Ara dikme adedi', 'Intermediate mullions'), 'wall', 'mulN', bays - 1, { min: 0, max: 200, step: 1 })
+        + fld(L('Yatay profil aralığı (cm)', 'Transom spacing (cm)'), 'wall', 'tr', rows > 1 ? (trFixed ? Math.round(trH / rows) : (+o.tr || Math.round(trH / rows))) : 0, { min: 0, max: 1000, step: 10 })
+        + fld(L('Ara yatay profil adedi', 'Intermediate transoms'), 'wall', 'trN', rows - 1, { min: 0, max: 100, step: 1 });
     }
     h += fld(L('🎨 Duvar boyası', '🎨 Wall paint'), 'wall', 'color', o.color || '#f5f1e8', { type: 'color' });
     h += `<div class="row swatches">${PAINTS.map(([c, tr, en]) => `<button class="btn sm swatch${o.color === c ? ' on' : ''}" data-act="paint" data-c="${c}" title="${L(tr, en)}" style="background:${c}"></button>`).join('')}<button class="btn sm" data-act="paint" data-c="">${L('↺ Varsayılan', '↺ Default')}</button></div>`;

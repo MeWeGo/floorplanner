@@ -12,7 +12,7 @@
 
    Conventions (mirrors app.js — keep in sync!):
    - All units are CENTIMETRES; the Y axis points DOWN (screen convention).
-   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
+   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), tr?:cm, trN?:n (curtain horizontal transoms), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
    - Openings are parametric on a wall: d = distance from the wall's "a" end
      to the opening CENTRE (cm). Deleting a wall deletes its openings.
    - Furniture comes from the catalogue (see CATALOG below).
@@ -3253,9 +3253,11 @@ function cleanMullions(w, a = w) {
   // railing style (mirror railStyle in app.js): absent = bars
   if (w.wt !== 'railing') delete w.rs;
   else if (a.rs != null) { if (!RAIL_STYLES.includes(a.rs)) throw new Error('rs must be one of ' + RAIL_STYLES.join(', ')); if (a.rs === 'bars') delete w.rs; else w.rs = a.rs; }
-  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; return; }
+  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; return; }
   if (a.mulN != null) { const n = Math.round(+a.mulN); if (!(n >= 0 && n <= 200)) throw new Error('mulN must be an integer 0..200'); w.mulN = n; delete w.mul; }
   else if (a.mul != null) { const m = Math.round(+a.mul); if (!(m >= 20 && m <= 1000)) throw new Error('mul must be 20..1000 cm'); delete w.mulN; if (m === 120) delete w.mul; else w.mul = m; }
+  if (a.trN != null) { const n = Math.round(+a.trN); if (!(n >= 0 && n <= 100)) throw new Error('trN must be an integer 0..100'); delete w.tr; if (n === 0) delete w.trN; else w.trN = n; }
+  else if (a.tr != null) { const m = Math.round(+a.tr); if (!(m === 0 || (m >= 20 && m <= 1000))) throw new Error('tr must be 0 or 20..1000 cm'); delete w.trN; if (m === 0) delete w.tr; else w.tr = m; }
 }
 // Eğri duvar (#202): w.bulge = a → b kirişinin ortasından normal (−uy, ux) yönünde yayın tepe noktasına uzaklık (cm); |bulge| ≤ kiriş / 2, < 0.5 = düz. app.js setBulge / cleanBulge ile aynı.
 const BULGE_MIN = 0.5;
@@ -4148,6 +4150,8 @@ tool('add_wall',
     wt: { type: 'string', enum: ['solid', 'curtain', 'railing', 'fence'], description: 'Wall type: "solid" (default), "curtain" (glass facade), "railing" (balustrade, default h 100 / t 6) or "fence" (garden fence, default h 110 / t 8).' },
     mul: { type: 'number', description: 'Curtain walls only: vertical mullion spacing in cm (20..1000, default 120).' },
     mulN: { type: 'integer', description: 'Curtain walls only: number of intermediate vertical mullions (0 = one uninterrupted pane; overrides mul).' },
+    tr: { type: 'number', description: 'Curtain walls only: horizontal transom spacing in cm (0 = none, or 20..1000).' },
+    trN: { type: 'integer', description: 'Curtain walls only: number of intermediate horizontal transoms (0..100; 0 = none; overrides tr).' },
     rs: { type: 'string', enum: ['bars', 'glass', 'cable', 'solid'], description: 'Railings only: style - "bars" (vertical balusters, default), "glass" (glass panel), "cable" (horizontal bars / cable) or "solid" (parapet).' },
     fs: { type: 'string', enum: ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'], description: 'Garden fences only: style - "picket" (wood pickets, default), "stone" (stone garden wall, 150 / 35), "brick" (brick wall with piers, 160 / 25), "iron" (stone base + wrought-iron pickets, 170 / 30), "slats" (horizontal privacy slats, 180 / 8), "mesh" (wire mesh / panel, 150 / 5) or "hedge" (140 / 60). Height / thickness default to the style when omitted.' },
     color: { type: 'string', description: 'Optional wall paint colour (#hex). Omit for the default wall colour.' },
