@@ -1125,7 +1125,7 @@ function elevBuildTabs(force = false, cur = null) {
     const sig = cur.tabs.map(t => t[0] + ':' + t[1]).join('|');
     if (force || tb.dataset.sig !== sig) {
       tb.dataset.sig = sig;
-      tb.innerHTML = cur.tabs.map(([k, n]) => `<button class="btn sm" type="button" data-elevk="${k}">${esc(n)}</button>`).join('');
+      tb.innerHTML = `<button class="btn sm" type="button" data-elevk="plan" title="Esc">🗺 ${L('Plan', 'Plan')}</button>` + cur.tabs.map(([k, n]) => `<button class="btn sm" type="button" data-elevk="${k}">${esc(n)}</button>`).join('');
     }
   }
   if (ps && (force || !ps.options.length)) {
@@ -1136,6 +1136,7 @@ function elevBuildTabs(force = false, cur = null) {
 function elevSyncBar() {
   const st = archState(), tb = $('#elevTabs');
   if (tb) tb.querySelectorAll('[data-elevk]').forEach(b => b.classList.toggle('primary', b.dataset.elevk === st.key));
+  if ($('#bElevMode')) $('#bElevMode').classList.toggle('primary', !!ui.outline);
   if ($('#bElevSel')) $('#bElevSel').classList.toggle('primary', st.tool === 'select');
   if ($('#bElevPlace')) $('#bElevPlace').classList.toggle('primary', st.tool === 'place');
   if ($('#bElevFurn')) $('#bElevFurn').classList.toggle('primary', !!st.showFurn);
@@ -1170,7 +1171,10 @@ function elevBindDom() {
   if ($('#bElevFit')) $('#bElevFit').onclick = () => archFit();
   if ($('#bElevClose')) $('#bElevClose').onclick = () => showElev(false);
   if ($('#elevPlaceSel')) $('#elevPlaceSel').onchange = () => { archState().placeId = $('#elevPlaceSel').value; archSetTool('place'); };
-  if ($('#elevTabs')) $('#elevTabs').addEventListener('click', e => { const b = e.target.closest('[data-elevk]'); if (b) showElev(true, b.dataset.elevk); });
+  if ($('#elevTabs')) $('#elevTabs').addEventListener('click', e => { const b = e.target.closest('[data-elevk]'); if (b) showElev(b.dataset.elevk !== 'plan', b.dataset.elevk === 'plan' ? null : b.dataset.elevk); });
+  if ($('#bElevMode')) $('#bElevMode').onclick = () => { setOutline(!ui.outline); archRedraw(false); elevSyncBar(); };
+  if ($('#bElevSvg')) $('#bElevSvg').onclick = () => archDownload('svg');
+  if ($('#bElevPng')) $('#bElevPng').onclick = () => archDownload('png');
   archBindCanvas($('#elevCv'), renderProps);
 }
 function archKey(e) {
@@ -1289,26 +1293,423 @@ $('#modal').addEventListener('click', e => {
     else if (ac.dataset.archact === 'tomain') { const k = st.key; closeModal(); showElev(true, k); }
     return;
   }
-  const d = e.target.closest('[data-archdl]'); if (!d) return;
-  const cur = archCurrentSpec(st.key), dr = cur.spec && archSvg(cur.spec, cur.title, { mode: st.mode, live: false, showFurn: st.showFurn });
-  if (!dr) return;
-  const base = fname('x').replace(/\.x$/, '') + '-' + cur.title.toLowerCase().replace(/[^a-z0-9ğüşöçı]+/gi, '-') + '-' + st.mode;
-  if (d.dataset.archdl === 'svg') download(base + '.svg', new Blob([dr.svg], { type: 'image/svg+xml' }));
-  else svgToPng(dr.svg, dr.w, dr.h, base + '.png');
+  const d = e.target.closest('[data-archdl]'); if (d) archDownload(d.dataset.archdl);
 });
-// 3B kesit (issue #30): seçili kesitin önünü kırp (renderer genel kırpma düzlemi)
+// SVG / PNG indirme: açılır pencere ve ana tuval sekmesi ortak (#241)
+function archDownload(fmt) {
+  const st = archState(), mode = archActiveMode();
+  const cur = archCurrentSpec(st.key), dr = cur.spec && archSvg(cur.spec, cur.title, { mode, live: false, showFurn: st.showFurn });
+  if (!dr) return;
+  const base = fname('x').replace(/\.x$/, '') + '-' + cur.title.toLowerCase().replace(/[^a-z0-9ğüşöçı]+/gi, '-') + '-' + mode;
+  if (fmt === 'svg') download(base + '.svg', new Blob([dr.svg], { type: 'image/svg+xml' }));
+  else svgToPng(dr.svg, dr.w, dr.h, base + '.png');
+}
+// 3B kesit kapakları (issue #240): kesit düzleminin kestiği duvar, döşeme, boşluk, kolon ve çatıların içi dolu (poché) kesit poligonları
+const SEC_CAP_EPS = 0.17; // kırpma düzleminin +n tarafında (cm): genel clippingPlanes kapakları kesmesin
+const SEC_CAP_OFF = { col: 0.15, wall: 0.17, roof: 0.19, roomSlab: 0.21, freeSlab: 0.22, slab: 0.24, plinth: 0.26 };
+// Kapalı çatı yüzlerini (yerel [x,y,z]) düşey kesit düzlemiyle (Oc, n, u) kesip (s, y) düzleminde kapalı çokgen halkaları döner
+function secSliceRoof(entries, o, Oc, n, u, fy) {
+  const th = (+o.rot || 0) * Math.PI / 180, cs = Math.cos(th), sn = Math.sin(th), segs = [];
+  const xform = poly => poly.map(p => {
+    const wx = o.x + p[0] * cs - p[1] * sn, wy = o.y + p[0] * sn + p[1] * cs;
+    return { s: (wx - Oc.x) * u.x + (wy - Oc.y) * u.y, d: (wx - Oc.x) * n.x + (wy - Oc.y) * n.y, y: fy + p[2] };
+  });
+  for (const ent of entries) {
+    const loops = Array.isArray(ent[0]) && Array.isArray(ent[0][0]) ? [ent[0], ...(ent[1] || [])] : [ent];
+    const hits = [];
+    for (const raw of loops) {
+      if (!raw || raw.length < 3) continue;
+      const pts = xform(raw);
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], q = pts[(i + 1) % pts.length];
+        if ((p.d >= 0) === (q.d >= 0)) continue;
+        const k = p.d / (p.d - q.d);
+        hits.push([p.s + (q.s - p.s) * k, p.y + (q.y - p.y) * k]);
+      }
+    }
+    if (hits.length < 2) continue;
+    let s0 = Infinity, s1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const h of hits) { if (h[0] < s0) s0 = h[0]; if (h[0] > s1) s1 = h[0]; if (h[1] < y0) y0 = h[1]; if (h[1] > y1) y1 = h[1]; }
+    const ax = (s1 - s0) >= (y1 - y0) ? 0 : 1;
+    hits.sort((a, b) => a[ax] - b[ax]);
+    for (let i = 0; i + 1 < hits.length; i += 2) {
+      if (Math.hypot(hits[i + 1][0] - hits[i][0], hits[i + 1][1] - hits[i][1]) > 0.1) segs.push([hits[i], hits[i + 1]]);
+    }
+  }
+  const used = new Uint8Array(segs.length), out = [], tol = 0.75;
+  const near = (a, b, t = tol) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= t;
+  const pick = pt => {
+    let bi = -1, bend = 0, bd = tol;
+    for (let j = 0; j < segs.length; j++) {
+      if (used[j]) continue;
+      const d0 = Math.hypot(segs[j][0][0] - pt[0], segs[j][0][1] - pt[1]);
+      if (d0 < bd) { bd = d0; bi = j; bend = 0; }
+      const d1 = Math.hypot(segs[j][1][0] - pt[0], segs[j][1][1] - pt[1]);
+      if (d1 < bd) { bd = d1; bi = j; bend = 1; }
+    }
+    return bi >= 0 ? { i: bi, next: segs[bi][1 - bend] } : null;
+  };
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    const loop = [segs[i][0], segs[i][1]];
+    for (let guard = 0; guard < segs.length; guard++) {
+      if (loop.length >= 3 && near(loop[loop.length - 1], loop[0], tol)) break;
+      const nx = pick(loop[loop.length - 1]);
+      if (!nx) break;
+      used[nx.i] = 1; loop.push(nx.next);
+    }
+    for (let guard = 0; guard < segs.length; guard++) {
+      if (loop.length >= 3 && near(loop[loop.length - 1], loop[0], tol)) break;
+      const pr = pick(loop[0]);
+      if (!pr) break;
+      used[pr.i] = 1; loop.unshift(pr.next);
+    }
+    if (loop.length > 3 && near(loop[loop.length - 1], loop[0], tol * 2)) loop.pop();
+    if (loop.length < 3) continue;
+    let A = 0; for (let k = 0; k < loop.length; k++) { const a = loop[k], b = loop[(k + 1) % loop.length]; A += a[0] * b[1] - b[0] * a[1]; }
+    if (Math.abs(A) < 2) continue;
+    if (A < 0) loop.reverse();
+    out.push(loop);
+  }
+  return out;
+}
+// 3B kesit düzleminin kestiği tüm katı elemanların (s, y) kesit kapak çokgenleri (saf veri; 3B sahne ve testler paylaşır)
+function secCapPolys(sec, opts = {}) {
+  if (!sec || !sec.a || !sec.b || !P || !P.floors) return { O: { x: 0, y: 0 }, n: { x: 0, y: 1 }, u: { x: -1, y: 0 }, caps: [] };
+  const eps = opts.eps != null ? opts.eps : SEC_CAP_EPS;
+  const { O, n } = sectionFrame(sec), u = { x: -n.y, y: n.x };
+  const Oc = { x: O.x + n.x * eps, y: O.y + n.y * eps }, caps = [];
+  const showFn = opts.allFloors ? () => true : (typeof v3dShown === 'function' ? v3dShown : () => true);
+  const elevFn = opts.useFloorElev ? floorElev : (typeof v3dElev === 'function' ? v3dElev : floorElev);
+  const pushRect = (kind, layer, s0, s1, y0, y1, floorIdx, id = null) => {
+    if (s1 - s0 < 0.2 || y1 - y0 < 0.2) return;
+    caps.push({ kind, layer, pts: [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], floorIdx, id });
+  };
+  const sliceFlat = (poly, holes, y0, y1, kind, layer, floorIdx, id) => {
+    if (!poly || poly.length < 3 || y1 - y0 < 0.2) return;
+    let ivs = lineCutIntervals(poly, Oc, u);
+    if (!ivs.length) return;
+    if (holes && holes.length) {
+      const hIvs = holes.flatMap(h => lineCutIntervals(h, Oc, u));
+      if (hIvs.length) ivs = subIntervals(ivs, hIvs);
+    }
+    for (const [s0, s1] of ivs) pushRect(kind, layer, s0, s1, y0, y1, floorIdx, id);
+  };
+  const sliceSloped = (obj, t, yBase, holes, layer, floorIdx, id) => {
+    if (!obj || !obj.pts || obj.pts.length < 3 || t < 0.2 || typeof surfTinOf !== 'function') return;
+    const tin = surfTinOf(obj), V = tin.v, T = tin.t;
+    const inHole = (x, y) => (holes || []).some(h => pointInPoly({ x, y }, h));
+    const hIvs = (holes || []).flatMap(h => lineCutIntervals(h, Oc, u));
+    for (const [ia, ib, ic] of T) {
+      const a = V[ia], b = V[ib], c = V[ic];
+      if (inHole((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3)) continue;
+      const vs = [a, b, c], ds = vs.map(p => (p.x - Oc.x) * n.x + (p.y - Oc.y) * n.y), hits = [];
+      for (let i = 0; i < 3; i++) {
+        const j = (i + 1) % 3, d0 = ds[i], d1 = ds[j];
+        if ((d0 >= 0) === (d1 >= 0)) continue;
+        const k = d0 / (d0 - d1), p = vs[i], q = vs[j];
+        const x = p.x + (q.x - p.x) * k, y = p.y + (q.y - p.y) * k, z = p.z + (q.z - p.z) * k;
+        hits.push([(x - Oc.x) * u.x + (y - Oc.y) * u.y, z]);
+      }
+      if (hits.length < 2) continue;
+      hits.sort((p, q) => p[0] - q[0]);
+      const [sa, za] = hits[0], [sb, zb] = hits[hits.length - 1];
+      if (sb - sa < 0.1) continue;
+      const segs = hIvs.length ? subIntervals([[sa, sb]], hIvs) : [[sa, sb]];
+      for (const [s0, s1] of segs) {
+        const z0 = za + (zb - za) * (s0 - sa) / (sb - sa), z1 = za + (zb - za) * (s1 - sa) / (sb - sa);
+        const yt0 = yBase + z0, yt1 = yBase + z1;
+        caps.push({ kind: 'slab', layer, pts: [[s0, yt0 - t], [s1, yt1 - t], [s1, yt1], [s0, yt0]], floorIdx, id });
+      }
+    }
+  };
+  const finOf = typeof finishKind === 'function' ? finishKind : v => (v && v !== 'none' ? v : null);
+  const vHoles = typeof voidHoles === 'function' ? voidHoles : (vs, pts) => (vs || []).filter(v => v.pts && v.pts.length >= 3 && v.type !== 'roof').map(v => v.pts);
+  const isSolid = typeof isSolidWall === 'function' ? isSolidWall : w => !w.wt || w.wt === 'solid';
+  const rSlabT = typeof roomSlabT === 'function' ? roomSlabT : r => (+r.slabT > 0 ? +r.slabT : 0);
+  const isSloped = typeof surfSloped === 'function' ? surfSloped : () => false;
+  const inVoid = typeof roomInVoid === 'function' ? roomInVoid : () => false;
+  const fElev = typeof furnElev === 'function' ? furnElev : o => (+o.elev || 0);
+  const gp = typeof groundP === 'function' ? groundP(P) : { plinth: 20 };
+  const gi = typeof groundFloorIdx === 'function' ? groundFloorIdx() : 0;
+
+  P.floors.forEach((f0, fidx) => {
+    if (!showFn(f0)) return;
+    const elev = elevFn(fidx), f = visFloor(f0, false, true);
+    const rooms = f.rooms || [], slabs = (f.slabs || []).filter(s => s.pts && s.pts.length >= 3), voids = f.voids || [];
+    const glassRooms = rooms.filter(r => r.pts && r.pts.length >= 3 && finOf(r.floor) === 'glass');
+    const dipRooms = rooms.filter(r => r.pts && r.pts.length >= 3 && !glassRooms.includes(r) && isSloped(r) && rSlabT(r) > 0 && r.hp.some(q => +q.z < 0));
+    const glassCuts = [...glassRooms, ...dipRooms, ...slabs.filter(s => finOf(s.floor) === 'glass')];
+    const sPolys = slabPolys(f);
+    // kat döşemesi
+    if (finOf(f.slabFloor) !== 'glass') {
+      for (const pts of sPolys) sliceFlat(pts, vHoles([...voids, ...glassCuts], pts), elev - 20, elev, 'slab', 'slab', fidx, null);
+    }
+    // subasman eteği (#148)
+    if (gp.plinth > 20 && fidx === gi) {
+      const gy = typeof groundY3D === 'function' ? groundY3D() : (elev - gp.plinth), dep = elev - 20 - gy;
+      if (dep > 0.5) for (const pts of sPolys) sliceFlat(pts, null, gy, elev - 20, 'slab', 'plinth', fidx, null);
+    }
+    // serbest döşemeler (#22, eğimli / kotlu dahil)
+    const slabLv = typeof stackLevels === 'function' ? stackLevels(slabs, 'slab') : slabs.map(() => 0);
+    slabs.forEach((s, si) => {
+      if (finOf(s.floor) === 'glass') return;
+      const t = clamp(+s.t || 20, 5, 100), yTop = elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si] || 0, 3) * 0.1;
+      if (isSloped(s)) sliceSloped(s, t, yTop, vHoles(voids, s.pts), 'freeSlab', fidx, s.id);
+      else sliceFlat(s.pts, vHoles([...voids, ...glassCuts], s.pts), yTop - t, yTop, 'slab', 'freeSlab', fidx, s.id);
+    });
+    // oda döşeme blokları (#63, eğimli oda zeminleri dahil)
+    const roomLv = typeof stackLevels === 'function' ? stackLevels(rooms, 'room') : rooms.map(() => 0);
+    rooms.forEach((r, ri) => {
+      if (!r.pts || r.pts.length < 3 || inVoid(f, r) || glassRooms.includes(r)) return;
+      const st = rSlabT(r); if (!(st > 0)) return;
+      const yTop = elev + 0.6 + (roomLv[ri] || 0) * 0.5 - 0.3;
+      if (isSloped(r)) sliceSloped(r, st, yTop, vHoles(voids, r.pts), 'roomSlab', fidx, r.id);
+      else sliceFlat(r.pts, vHoles([...voids, ...glassCuts.filter(x => x !== r)], r.pts), yTop - st, yTop, 'slab', 'roomSlab', fidx, r.id);
+    });
+    // çukur boşluklar (v.dep): taban plakası + çevre perdeleri
+    for (const v of voids) {
+      const dep = v.type === 'roof' ? 0 : +v.dep || 0; if (!(dep > 0) || !v.pts || v.pts.length < 3) continue;
+      sliceFlat(v.pts, null, elev - dep - 20, elev - dep, 'slab', 'plinth', fidx, v.id);
+      const c = typeof polyCentroid === 'function' ? polyCentroid(v.pts) : { x: v.pts.reduce((a, p) => a + p.x, 0) / v.pts.length, y: v.pts.reduce((a, p) => a + p.y, 0) / v.pts.length };
+      const WT = 15;
+      v.pts.forEach((p, idx) => {
+        const q = v.pts[(idx + 1) % v.pts.length], Ln = dist(p, q); if (Ln < 1) return;
+        let nx = -(q.y - p.y) / Ln, ny = (q.x - p.x) / Ln;
+        const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+        if (nx * (c.x - mx) + ny * (c.y - my) > 0) { nx = -nx; ny = -ny; }
+        const ux = (q.x - p.x) / Ln, uy = (q.y - p.y) / Ln, hw = (Ln + WT) / 2, ox = mx + nx * WT / 2, oy = my + ny * WT / 2;
+        const rect = [
+          { x: ox - ux * hw - nx * WT / 2, y: oy - uy * hw - ny * WT / 2 },
+          { x: ox + ux * hw - nx * WT / 2, y: oy + uy * hw - ny * WT / 2 },
+          { x: ox + ux * hw + nx * WT / 2, y: oy + uy * hw + ny * WT / 2 },
+          { x: ox - ux * hw + nx * WT / 2, y: oy - uy * hw + ny * WT / 2 }
+        ];
+        sliceFlat(rect, null, elev - dep - 20, elev, 'slab', 'plinth', fidx, v.id);
+      });
+    }
+    // duvarlar: solid duvarlar (açıklık altı/üstü + eğimli üst dahil) ve dolu parapet/çit gövdeleri
+    for (const w of f.walls || []) {
+      const L = wLen(w); if (L < 1) continue;
+      if (typeof isAccFan === 'function' && isAccFan(w)) continue;
+      const H = +w.h || floorH(f), we = elev + wallElev(w), t = +w.t || 20, wid = w.pid || w.id;
+      const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
+      const segRect = (d0, d1, ht = t / 2) => {
+        const ax = w.a.x + ux * d0, ay = w.a.y + uy * d0, bx = w.a.x + ux * d1, by = w.a.y + uy * d1, hx = -uy * ht, hy = ux * ht;
+        return [{ x: ax + hx, y: ay + hy }, { x: bx + hx, y: by + hy }, { x: bx - hx, y: by - hy }, { x: ax - hx, y: ay - hy }];
+      };
+      const sliceWallSeg = (d0, d1, y0, y1, sloped) => {
+        if (d1 - d0 < 0.5 || y1 - y0 < 0.5) return;
+        const ivs = lineCutIntervals(segRect(d0, d1), Oc, u);
+        if (!ivs.length) return;
+        if (!sloped || y1 < H - 0.01) {
+          for (const [s0, s1] of ivs) pushRect('wall', 'wall', s0, s1, we + y0, we + y1, fidx, wid);
+          return;
+        }
+        const bev = typeof wallTopHasBevel === 'function' && wallTopHasBevel(w);
+        const dAt = s => { const px = Oc.x + u.x * s - w.a.x, py = Oc.y + u.y * s - w.a.y; return clamp(px * ux + py * uy, d0, d1); };
+        const topAt = s => {
+          const px = Oc.x + u.x * s - w.a.x, py = Oc.y + u.y * s - w.a.y, dd = clamp(px * ux + py * uy, d0, d1);
+          if (!bev) return wallTopFaceAt(w, dd, 1);
+          const tr = clamp((px * (-uy) + py * ux) / (t / 2), -1, 1), hP = wallTopFaceAt(w, dd, 1), hM = wallTopFaceAt(w, dd, -1);
+          return (hP + hM) / 2 + (hP - hM) / 2 * tr;
+        };
+        for (const [s0, s1] of ivs) {
+          const da = dAt(s0), db = dAt(s1), ss = [s0, s1];
+          if (Math.abs(db - da) > 0.5) {
+            for (const [dk] of wallTopPts(w, Math.min(da, db), Math.max(da, db), 1)) {
+              if (dk > Math.min(da, db) + 0.1 && dk < Math.max(da, db) - 0.1) ss.push(s0 + (s1 - s0) * (dk - da) / (db - da));
+            }
+          }
+          ss.sort((a, b) => a - b);
+          for (let k = 0; k + 1 < ss.length; k++) {
+            const sa = ss[k], sb = ss[k + 1]; if (sb - sa < 0.1) continue;
+            const ta = Math.max(y0, topAt(sa)), tb = Math.max(y0, topAt(sb));
+            if (ta - y0 < 0.2 && tb - y0 < 0.2) continue;
+            caps.push({ kind: 'wall', layer: 'wall', pts: [[sa, we + y0], [sb, we + y0], [sb, we + tb], [sa, we + ta]], floorIdx: fidx, id: wid });
+          }
+        }
+      };
+      const ops = (f.ops || []).filter(o => o.wall === w.id).sort((a, b) => a.d - b.d);
+      if (isLowWall(w)) {
+        const runs = typeof lowWallSolid === 'function' ? lowWallSolid(L, ops) : [[0, L]];
+        if (w.wt === 'railing' && typeof railStyle === 'function' && railStyle(w) === 'solid') {
+          for (const [r0, r1] of runs) sliceWallSeg(r0, r1, 0, H, false);
+        } else if (w.wt === 'fence') {
+          const fs = typeof fenceStyle === 'function' ? fenceStyle(w) : 'picket';
+          if (fs === 'stone' || fs === 'brick' || fs === 'hedge') for (const [r0, r1] of runs) sliceWallSeg(r0, r1, 0, H, false);
+          else if (fs === 'iron' && typeof FENCE_SPEC !== 'undefined' && FENCE_SPEC.iron) {
+            const bh = Math.min(FENCE_SPEC.iron.base, H * 0.45);
+            for (const [r0, r1] of runs) sliceWallSeg(r0, r1, 0, bh, false);
+          }
+        }
+        continue;
+      }
+      if (!isSolid(w)) continue;
+      const sloped = typeof wallTopOn === 'function' && wallTopOn(w);
+      let pos = 0;
+      for (const o of ops) {
+        const s = Math.max(pos, o.d - o.w / 2), e = Math.min(L, o.d + o.w / 2);
+        sliceWallSeg(pos, s, 0, H, sloped);
+        if ((+o.sill || 0) > 0) sliceWallSeg(s, e, 0, +o.sill, false);
+        sliceWallSeg(s, e, Math.min(H, (+o.sill || 0) + (+o.h || 0)), H, sloped);
+        pos = Math.max(pos, e);
+      }
+      sliceWallSeg(pos, L, 0, H, sloped);
+    }
+    // duvar köşe birleşimleri (wallJoints): köşeden geçen kesitlerde de dolu kapak
+    if (typeof wallJoints === 'function') {
+      for (const j of wallJoints(f)) {
+        const solid = j.walls.filter(isSolid); if (!solid.length) continue;
+        const ivs = lineCutIntervals(j.poly, Oc, u); if (!ivs.length) continue;
+        const jb = Math.max(...solid.map(wallElev)), wid = solid[0].pid || solid[0].id;
+        const bev = typeof wallTopHasBevel === 'function' && solid.some(wallTopHasBevel);
+        if (bev) {
+          const zOf = p => Math.min(...solid.map(w => {
+            const L = wLen(w) || 1, ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
+            const d = clamp((p.x - w.a.x) * ux + (p.y - w.a.y) * uy, 0, L);
+            const s = clamp(((p.x - w.a.x) * (-uy) + (p.y - w.a.y) * ux) / ((w.t || 20) / 2), -1.5, 1.5);
+            const hP = wallTopFaceAt(w, d, 1), hM = wallTopFaceAt(w, d, -1);
+            return wallElev(w) + (hP + hM) / 2 + (hP - hM) / 2 * s;
+          }));
+          for (const [s0, s1] of ivs) {
+            const z0 = zOf({ x: Oc.x + u.x * s0, y: Oc.y + u.y * s0 }), z1 = zOf({ x: Oc.x + u.x * s1, y: Oc.y + u.y * s1 });
+            if (Math.max(z0, z1) - jb < 0.5) continue;
+            caps.push({ kind: 'wall', layer: 'wall', pts: [[s0, elev + jb], [s1, elev + jb], [s1, elev + Math.max(jb, z1)], [s0, elev + Math.max(jb, z0)]], floorIdx: fidx, id: wid });
+          }
+        } else {
+          const H = Math.min(...solid.map(w => wallElev(w) + (typeof wallTopAt === 'function' ? wallTopAt(w, dist(w.a, j) <= dist(w.b, j) ? 0 : wLen(w)) : (+w.h || floorH(f))))) - jb;
+          if (H >= 1) for (const [s0, s1] of ivs) pushRect('wall', 'wall', s0, s1, elev + jb, elev + jb + H, fidx, wid);
+        }
+      }
+    }
+    // kolonlar ve çatılar
+    const furnOff = o => {
+      for (let i = slabs.length - 1; i >= 0; i--) if (typeof pointInPoly === 'function' && pointInPoly(o, slabs[i].pts)) return (+slabs[i].off || 0) + (typeof surfZAt === 'function' ? surfZAt(slabs[i], o.x, o.y) : 0);
+      for (let i = rooms.length - 1; i >= 0; i--) if (isSloped(rooms[i]) && typeof pointInPoly === 'function' && pointInPoly(o, rooms[i].pts)) return surfZAt(rooms[i], o.x, o.y);
+      return typeof voidDrop === 'function' ? voidDrop(f, fidx, o) : 0;
+    };
+    const roofVoids = voids.filter(v => v.type === 'roof' && v.pts && v.pts.length > 2);
+    for (const o of f.furn || []) {
+      const fy = elev + furnOff(o) + fElev(o);
+      if (o.k === 'roof' && typeof roofFaces === 'function') {
+        const rawFaces = roofFaces(o);
+        if (!rawFaces || !rawFaces.length) continue;
+        const entries = roofVoids.length && typeof roofCut === 'function' && typeof roofLocalPts === 'function'
+          ? (() => { const cut = roofCut(rawFaces, roofVoids.map(v => roofLocalPts(o, v.pts))); return [...cut.faces, ...cut.lining.map(q => [q, []])]; })()
+          : rawFaces;
+        for (const loop of secSliceRoof(entries, o, Oc, n, u, fy)) caps.push({ kind: 'roof', layer: 'roof', pts: loop, floorIdx: fidx, id: o.id });
+      } else if (o.type === 'colSq' || o.type === 'column') {
+        const w = +o.w || 40, d = +o.d || 40, h = +o.h || floorH(f);
+        if (o.type === 'colSq') {
+          const th = (+o.rot || 0) * Math.PI / 180, cs = Math.cos(th), sn = Math.sin(th);
+          const boxRect = (bw, bd) => [[-bw / 2, -bd / 2], [bw / 2, -bd / 2], [bw / 2, bd / 2], [-bw / 2, bd / 2]].map(([lx, ly]) => ({ x: o.x + lx * cs - ly * sn, y: o.y + lx * sn + ly * cs }));
+          sliceFlat(boxRect(w * 1.25, d * 1.25), null, fy, fy + h * 0.05, 'col', 'col', fidx, o.id);
+          sliceFlat(boxRect(w, d), null, fy + h * 0.05, fy + h * 0.95, 'col', 'col', fidx, o.id);
+          sliceFlat(boxRect(w * 1.25, d * 1.25), null, fy + h * 0.95, fy + h, 'col', 'col', fidx, o.id);
+        } else {
+          const dc = (o.x - Oc.x) * n.x + (o.y - Oc.y) * n.y, sc = (o.x - Oc.x) * u.x + (o.y - Oc.y) * u.y;
+          const cylCap = (r, y0, y1) => { if (Math.abs(dc) < r - 0.1) { const hc = Math.sqrt(r * r - dc * dc); pushRect('col', 'col', sc - hc, sc + hc, y0, y1, fidx, o.id); } };
+          cylCap(w * 0.62, fy, fy + h * 0.05);
+          cylCap(w * 0.45, fy + h * 0.05, fy + h * 0.95);
+          cylCap(w * 0.62, fy + h * 0.95, fy + h);
+        }
+      }
+    }
+  });
+  return { O: Oc, n, u, caps };
+}
+function clearSecCaps() {
+  if (!T3 || !T3.secCaps) return;
+  const g = T3.secCaps; T3.secCaps = null;
+  if (T3.scene && g.parent === T3.scene) T3.scene.remove(g);
+  const geos = new Set(), mats = new Set();
+  g.traverse(o => {
+    if (o.geometry) geos.add(o.geometry);
+    if (o.material) for (const m of [].concat(o.material)) mats.add(m);
+  });
+  for (const gg of geos) gg.dispose();
+  for (const mm of mats) mm.dispose();
+}
+function buildSecCaps(sec) {
+  if (!T3 || typeof THREE === 'undefined') return null;
+  const data = secCapPolys(sec);
+  if (!data || !data.caps.length) return null;
+  const { O, n, u, caps } = data, lt = isLight();
+  const COLS = lt
+    ? { wall: 0x2b3440, slab: 0x3d4856, col: 0x222933, roof: 0x4b3b30 }
+    : { wall: 0x526277, slab: 0x3b495c, col: 0x64748b, roof: 0x6b5344 };
+  const buckets = { wall: [], slab: [], col: [], roof: [] }, edgePos = [];
+  const to3 = (s, y, dOff) => [O.x + u.x * s + n.x * dOff, y, O.y + u.y * s + n.y * dOff];
+  for (const cap of caps) {
+    const pts = cap.pts; if (!pts || pts.length < 3) continue;
+    const off = SEC_CAP_OFF[cap.layer] != null ? SEC_CAP_OFF[cap.layer] : SEC_CAP_EPS;
+    const dOff = off - SEC_CAP_EPS, eOff = dOff - 0.02;
+    const out = buckets[cap.kind] || buckets.wall;
+    let tris;
+    if (pts.length === 3) tris = [[0, 1, 2]];
+    else if (pts.length === 4) tris = [[0, 1, 2], [0, 2, 3]];
+    else {
+      try { tris = THREE.ShapeUtils.triangulateShape(pts.map(([s, y]) => new THREE.Vector2(s, y)), []); }
+      catch (e) { tris = []; }
+    }
+    for (const [i0, i1, i2] of tris) {
+      const a = pts[i0], b = pts[i1], c = pts[i2]; if (!a || !b || !c) continue;
+      const a2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (Math.abs(a2) < 1e-4) continue;
+      const [p0, p1, p2] = a2 > 0 ? [a, b, c] : [a, c, b];
+      out.push(...to3(p0[0], p0[1], dOff), ...to3(p1[0], p1[1], dOff), ...to3(p2[0], p2[1], dOff));
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      edgePos.push(...to3(a[0], a[1], eOff), ...to3(b[0], b[1], eOff));
+    }
+  }
+  const grp = new THREE.Group(); grp.userData.secCap = true; grp.userData.fpDecal = true;
+  const nx = -n.x, nz = -n.y;
+  for (const kind of ['wall', 'slab', 'col', 'roof']) {
+    const pos = buckets[kind]; if (!pos.length) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const nrm = new Float32Array(pos.length);
+    for (let i = 0; i < pos.length; i += 3) { nrm[i] = nx; nrm[i + 1] = 0; nrm[i + 2] = nz; }
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    const col = COLS[kind];
+    const mat = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: lt ? 0.35 : 0.45, side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const m = new THREE.Mesh(geo, mat);
+    m.userData.fpDecal = true; m.userData.secCap = true; m.userData.secCapKind = kind;
+    m.raycast = () => {}; m.castShadow = false; m.receiveShadow = false;
+    grp.add(m);
+  }
+  if (edgePos.length) {
+    const eGeo = new THREE.BufferGeometry();
+    eGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgePos, 3));
+    const eMat = new THREE.LineBasicMaterial({ color: lt ? 0x111827 : 0xcbd5e1, transparent: true, opacity: lt ? 0.75 : 0.6 });
+    const l = new THREE.LineSegments(eGeo, eMat);
+    l.userData.fpDecal = true; l.userData.secCap = true; l.raycast = () => {};
+    grp.add(l);
+  }
+  return grp.children.length ? grp : null;
+}
+// 3B kesit (issue #30, #240): seçili kesitin önünü kırp (renderer genel kırpma düzlemi) ve kesilen duvar/döşemeleri dolu kapaklarla kapat
 function applySecClip() {
   if (!T3 || !T3.r) return;
   const had = !!(T3.r.clippingPlanes && T3.r.clippingPlanes.length);
+  clearSecCaps();
   const fd = ui.secCut && findAnyFloor(ui.secCut);
   if (!fd || fd.kind !== 'section') {
     ui.secCut = null; T3.r.clippingPlanes = [];
     if (had && ui.live3d && T3.live && T3.live.sky.parent === T3.scene) applyLive3D();
+    if (typeof markScene3D === 'function') markScene3D();
     req3D(); return;
   }
   const { O, n } = sectionFrame(fd.o);
   T3.r.clippingPlanes = [new THREE.Plane(new THREE.Vector3(n.x, 0, n.y), -(n.x * O.x + n.y * O.y))];
+  const caps = buildSecCaps(fd.o);
+  if (caps && T3.scene) { T3.secCaps = caps; T3.scene.add(caps); }
   if (!had && ui.live3d && T3.live && T3.live.sky.parent === T3.scene) applyLive3D();
+  if (typeof markScene3D === 'function') markScene3D();
   req3D();
 }
 // kesite / cepheye dik bak (izleyici n'nin tersinde, n yönüne bakar)

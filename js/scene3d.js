@@ -80,6 +80,7 @@ function build3D(keepCam = false) {
   if (T3.fpPrev) S.remove(T3.fpPrev); // 3B araç önizlemesi de kalıcıdır
   if (T3.ghost) S.remove(T3.ghost); // 3B yerleştirme hayaleti kalıcıdır: sahne temizliğinde dispose edilmesin
   if (T3.avatars) for (const a of T3.avatars.values()) S.remove(a.g); // canlı odadaki yürüyen figürleri de
+  if (typeof clearSecCaps === 'function') clearSecCaps(); // kesit kapakları build sonunda applySecClip ile yeniden kurulur (#240)
   // sahne sınırları (ışık gölge kamerası ve kamera sığdırma için) — çizimden ÖNCE hesaplanır
   let all = null;
   P.floors.forEach(f => {

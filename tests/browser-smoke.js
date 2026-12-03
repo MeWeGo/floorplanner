@@ -1348,22 +1348,30 @@ check('section tool, 2D section / elevation drawings and the 3D cutaway (issues 
     const sec = F().sections[0], out = { sec: !!sec, name: sec && sec.name, drawn2d: sec ? document.querySelectorAll('#gDims [data-id="' + sec.id + '"]').length : 0 };
     if (!sec) return out;
     document.querySelector('#props [data-act="secdraw"]').click();
-    const svg = document.querySelector('#modal .archview svg');
-    out.modal = ui.modal; out.sectionSvg = !!svg; out.cutRects = svg ? svg.querySelectorAll('rect').length : 0; out.levels = svg ? /±0\\.00/.test(svg.textContent) && /\\+2\\.90/.test(svg.textContent) : false;
-    document.querySelector('#modal [data-arch="elev:north"]').click();
-    out.elev = !!document.querySelector('#modal .archview svg') && ui.archDraw && /North|Kuzey/.test(ui.archDraw.title);
-    closeModal(); sel = [sec.id]; refresh();
+    const svg = document.querySelector('#elevGeo');
+    out.modal = ui.viewElev ? 'arch' : ui.modal; out.tabs = [...document.querySelectorAll('#elevTabs [data-elevk]')].map(b => b.dataset.elevk); out.sectionSvg = !!svg && svg.children.length > 0; out.cutRects = svg ? svg.querySelectorAll('rect').length : 0; out.levels = svg ? /±0\\.00/.test(svg.textContent) && /\\+2\\.90/.test(svg.textContent) : false;
+    document.querySelector('#elevTabs [data-elevk="elev:north"]').click();
+    out.elev = !!document.querySelector('#elevGeo').children.length && ui.archDraw && /North|Kuzey/.test(ui.archDraw.title);
+    document.querySelector('#elevTabs [data-elevk="plan"]').click(); out.backToPlan = !ui.viewElev; sel = [sec.id]; refresh();
     document.querySelector('#props [data-act="sec3d"]').click(); await new Promise(r => setTimeout(r, 150));
     out.clip = ui.view3d ? T3.r.clippingPlanes.length : -1;
-    if (ui.view3d) { set3DCam('south'); out.camSouth = T3.cam.position.z > T3.ctl.target.z; ui.secCut = null; applySecClip(); out.unclip = T3.r.clippingPlanes.length; show3D(false); }
+    if (ui.view3d) {
+      out.capMeshes = T3.secCaps ? T3.secCaps.children.filter(c => c.isMesh).length : 0;
+      out.capKinds = T3.secCaps ? T3.secCaps.children.filter(c => c.isMesh).map(c => c.userData.secCapKind).sort() : [];
+      set3DCam('south'); out.camSouth = T3.cam.position.z > T3.ctl.target.z;
+      ui.secCut = null; applySecClip();
+      out.unclip = T3.r.clippingPlanes.length;
+      out.capsCleared = T3.secCaps === null && !T3.scene.children.some(c => c.userData && c.userData.secCap);
+      show3D(false);
+    }
     sel = []; refresh();
     return out;
   })()`);
   if (!info.sec || info.name !== 'A' || info.drawn2d !== 1) throw new Error('the section tool did not create section A on the plan: ' + JSON.stringify(info));
-  if (info.modal !== 'arch' || !info.sectionSvg || info.cutRects < 6 || !info.levels) throw new Error('the 2D section drawing is missing parts: ' + JSON.stringify(info));
+  if (info.modal !== 'arch' || !info.tabs.includes('plan') || !info.tabs.some(t => t.startsWith('sec:')) || !info.backToPlan || !info.sectionSvg || info.cutRects < 6 || !info.levels) throw new Error('the 2D section drawing is missing parts: ' + JSON.stringify(info));
   if (!info.elev) throw new Error('the north elevation did not render');
-  if (info.clip !== -1 && (info.clip !== 1 || info.unclip !== 0 || !info.camSouth)) throw new Error('3D cutaway / facade camera broken: ' + JSON.stringify(info));
-  return info.clip === -1 ? 'section + drawings (3D unavailable)' : 'section A drawn, section + elevation sheets, 3D cutaway on/off, south facade camera';
+  if (info.clip !== -1 && (info.clip !== 1 || info.unclip !== 0 || !info.camSouth || info.capMeshes < 2 || !info.capKinds.includes('wall') || !info.capKinds.includes('slab') || !info.capsCleared)) throw new Error('3D cutaway / solid caps / facade camera broken: ' + JSON.stringify(info));
+  return info.clip === -1 ? 'section + drawings (3D unavailable)' : 'section A drawn, section + elevation sheets, 3D cutaway solid caps on/off, south facade camera';
 });
 
 check('drawing layers: active layer stamps, hide removes from 2D/3D/export, lock blocks selection (issue #32)', async page => {
