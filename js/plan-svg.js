@@ -1090,6 +1090,46 @@ function furnBody(f) {
   const md = furnPlanSvg(f); if (md) return md; // katalog eşyası: 3B modelin üstten görünüşü (stüdyoya açılınca görülenle aynı)
   const C = pal(), hw = f.w / 2, hd = f.d / 2, col = f.color, sk = C.furnStroke, fop = `fill-opacity="${C.outline ? 0 : C.furnOp}"`;
   let s = '';
+  if (typeof isColFurn === 'function' && isColFurn(f)) {
+    // kolon (#248): düz kolon tam w × d, kaidesiz; kaideli/yivli stillerde ince dış iz, pahlıda sekizgen/pahlı kesit
+    const cs = colStyleOf(f), sw = C.outline ? 1.5 : 2;
+    if (cs === 'plinth' || cs === 'base' || cs === 'fluted') {
+      const m = cs === 'fluted' ? 1.22 : 1.25, da = cs === 'fluted' ? '' : ' stroke-dasharray="4 3"';
+      s += (f.type === 'column' && cs !== 'fluted')
+        ? `<ellipse rx="${hw * m}" ry="${hd * m}" fill="none" stroke="${sk}" stroke-opacity="0.45" stroke-width="1"${da} pointer-events="none"/>`
+        : `<rect x="${-hw * m}" y="${-hd * m}" width="${f.w * m}" height="${f.d * m}" fill="none" stroke="${sk}" stroke-opacity="0.45" stroke-width="1"${da} pointer-events="none"/>`;
+    }
+    if (cs === 'chamfered') {
+      const pts = f.type === 'colSq'
+        ? (() => { const c = Math.min(f.w, f.d) * 0.16; return [[-hw + c, -hd], [hw - c, -hd], [hw, -hd + c], [hw, hd - c], [hw - c, hd], [-hw + c, hd], [-hw, hd - c], [-hw, -hd + c]]; })()
+        : Array.from({ length: 8 }, (_, i) => { const a = (i + 0.5) * Math.PI / 4; return [Math.cos(a) * hw, Math.sin(a) * hd]; });
+      s += `<polygon points="${pts.map(p => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+    } else if (f.type === 'column') {
+      s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+      if (cs === 'fluted') s += `<ellipse rx="${hw * 0.78}" ry="${hd * 0.78}" fill="none" stroke="${sk}" stroke-opacity="0.55" stroke-width="0.9" stroke-dasharray="3 2" pointer-events="none"/>`;
+    } else {
+      s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" ${fop} stroke="${sk}" stroke-width="${sw}"/>`;
+      if (cs === 'fluted') s += `<rect x="${-hw * 0.76}" y="${-hd * 0.76}" width="${f.w * 0.76}" height="${f.d * 0.76}" fill="none" stroke="${sk}" stroke-opacity="0.55" stroke-width="0.9" pointer-events="none"/>`;
+    }
+    if (C.outline) s += furnCadSvg(f, hw, hd, sk);
+    return s;
+  }
+  if (typeof isBeamFurn === 'function' && isBeamFurn(f)) {
+    // kiriş (#247): üstten taşıyıcı kesik çizgili izdüşüm (koyu / açık / beyaz kağıt çıktıda pal() ile okunaklı)
+    const sw = C.outline ? 1.3 : 1.6, bfop = C.outline ? 0 : 0.16;
+    s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" fill-opacity="${bfop}" stroke="${sk}" stroke-width="${sw}" stroke-dasharray="8 5"/>`;
+    s += `<line x1="${-hw}" y1="0" x2="${hw}" y2="0" stroke="${sk}" stroke-opacity="0.45" stroke-width="0.9" stroke-dasharray="10 4 2 4" pointer-events="none"/>`;
+    return s;
+  }
+  if (typeof isProfFurn === 'function' && isProfFurn(f)) {
+    // yapı profili / mertek / aşık (#238): üstten boy kesiti — dış kutu + kesit biçimini gösteren iç çizgiler (pal() ile okunaklı)
+    const sw = C.outline ? 1.2 : 1.5, p = profOf(f), t = profT(f), ln = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${sk}" stroke-opacity="0.6" stroke-width="0.9" pointer-events="none"/>`;
+    s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" fill-opacity="${C.outline ? 0 : 0.2}" stroke="${sk}" stroke-width="${sw}"/>`;
+    if (p === 'i') s += ln(-hw, 0, hw, 0);
+    else if (p === 'u' || p === 'c' || p === 'box') s += ln(-hw, -hd + t, hw, -hd + t) + (p === 'u' || p === 'c' ? '' : ln(-hw, hd - t, hw, hd - t));
+    else if (p === 'l') s += ln(-hw, -hd + t, hw, -hd + t);
+    return s;
+  }
   if (f.k === 'round') s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>` + (C.outline ? furnCadSvg(f, hw, hd, sk) : '');
   else if (f.k === 'poly') s += `<polygon points="${(f.pts || []).map(p => p.x + ',' + p.y).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>`;
   else if (f.k === 'roof') s += roofSvg(f, col, fop, sk);

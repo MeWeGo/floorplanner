@@ -356,12 +356,38 @@ function archPrims(spec) {
       const z0 = E + fe, z1 = z0 + Math.max(5, +o.h || 50);
       const th = (+o.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
       const hw = (+o.w || 40) / 2, hd = (+o.d || 40) / 2;
-      const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => pr({ x: o.x + lx * c - ly * sn, y: o.y + lx * sn + ly * c }));
+      if (typeof isProfFurn === 'function' && isProfFurn(o) && typeof furnTilted === 'function' && furnTilted(o)) {
+        // eğik mertek / profil (#238): eğik kutunun (s, z) gövde zarfı
+        const M = partRotM(o.rx, o.ry, 0), cs = [], hh = (+o.h || 10) / 2, cth = Math.cos(th), sth = Math.sin(th);
+        for (const lx of [-hw, hw]) for (const ly of [-hd, hd]) for (const lz of [-hh, hh]) cs.push({ x: o.x + (M[0][0] * lx + M[0][1] * ly + M[0][2] * lz) * cth - (M[1][0] * lx + M[1][1] * ly + M[1][2] * lz) * sth, y: o.y + (M[0][0] * lx + M[0][1] * ly + M[0][2] * lz) * sth + (M[1][0] * lx + M[1][1] * ly + M[1][2] * lz) * cth, z: M[2][0] * lx + M[2][1] * ly + M[2][2] * lz });
+        const zmin = Math.min(...cs.map(q => q.z)), pc = cs.map(q => { const p = pr(q); return { s: p.s, d: p.d, z: z0 + q.z - zmin }; });
+        const dep = pc.reduce((a, p) => a + p.d, 0) / pc.length; if (cut && dep <= 0) continue;
+        const hull = partHull(pc.map(p => [p.s, p.z])), sv = hull.map(p => p[0]), zv = hull.map(p => p[1]), s0 = Math.min(...sv), s1 = Math.max(...sv);
+        if (s1 - s0 < 0.5 || (crop && (s1 < crop[0] || s0 > crop[1]))) continue;
+        prims.push({ t: 'rpoly', id: o.id, kind: 'furn', subkind: 'prof', floorIdx: i, color: o.color || null, pts: hull.map(p => ({ s: p[0], z: p[1] })), s0, s1, z0: Math.min(...zv), z1: Math.max(...zv), depth: dep });
+        continue;
+      }
+      const wPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => ({ x: o.x + lx * c - ly * sn, y: o.y + lx * sn + ly * c }));
+      const isCol = o.type === 'column' || o.type === 'colSq', isBm = o.type === 'beam' || (typeof isProfFurn === 'function' && isProfFurn(o));
+      if (cut && (isCol || isBm)) {
+        const ivs = lineCutIntervals(wPts, O, u);
+        if (ivs.length) {
+          for (const [cs0, cs1] of ivs) {
+            const cc = inCrop(cs0, cs1);
+            if (cc[1] - cc[0] > 0.5) prims.push({ t: 'cut', s0: cc[0], s1: cc[1], z0, z1, depth: 0, id: o.id, kind: 'furn', subkind: isBm ? 'beam' : 'col', floorIdx: i, color: o.color || null });
+          }
+          continue;
+        }
+      }
+      const corners = wPts.map(pr);
       const depth = corners.reduce((a, q) => a + q.d, 0) / 4;
       if (cut && depth <= 0) continue;
       const sv = corners.map(q => q.s), [s0, s1] = inCrop(Math.min(...sv), Math.max(...sv));
       if (s1 - s0 < 0.5) continue;
-      prims.push({ t: 'furn', id: o.id, kind: 'furn', floorIdx: i, s0, s1, z0, z1, depth, color: o.color || null, k: o.k || 'rect', type: o.type || '', name: o.name || '', icon: o.icon || '' });
+      const fp = { t: 'furn', id: o.id, kind: 'furn', floorIdx: i, s0, s1, z0, z1, depth, color: o.color || null, k: o.k || 'rect', type: o.type || '', name: o.name || '', icon: o.icon || '' };
+      if (isCol || isBm) fp.struct = true;
+      if (isCol && o.colStyle && o.colStyle !== 'plain') fp.colStyle = o.colStyle;
+      prims.push(fp);
     }
     // kesilen odaların adları
     if (cut) for (const r of f.rooms) for (const [s0, s1] of lineCutIntervals(r.pts, O, u)) {
@@ -446,7 +472,7 @@ function archSvg(spec, title, opts) {
   opts = opts || {};
   const mode = opts.mode === 'cad' ? 'cad' : '2d', live = !!opts.live, showFurn = opts.showFurn !== false;
   const C = pal(!live), { prims, levels } = archPrims(spec), st = mode === 'cad' ? C.wall : C.text;
-  const geo = prims.filter(p => p.t !== 'label' && (showFurn || p.t !== 'furn'));
+  const geo = prims.filter(p => p.t !== 'label' && (showFurn || p.t !== 'furn' || p.struct));
   if (!geo.length) return null;
   let s0 = Math.min(...geo.map(p => p.s0)), s1 = Math.max(...geo.map(p => p.s1));
   const M = 90, LM = 170, w = Math.round(s1 - s0 + LM + M), zBot = -groundP(P).plinth;
@@ -488,7 +514,7 @@ function archSvg(spec, title, opts) {
     out += `<text x="${lvX0 + 2}" y="${y + 20}" font-size="13" fill="${C.sub}" font-family="Segoe UI,sans-serif">${esc(lv.name)}</text></g>`;
   }
   // uzaktan yakına: yüzler (duvar, döşeme, çatı, mobilya), sonra kesilenler, en son etiketler
-  const faces = prims.filter(p => p.t === 'face' || p.t === 'rpoly' || (showFurn && p.t === 'furn')).sort((a, b) => b.depth - a.depth);
+  const faces = prims.filter(p => p.t === 'face' || p.t === 'rpoly' || ((showFurn || p.struct) && p.t === 'furn')).sort((a, b) => b.depth - a.depth);
   for (const p of faces) {
     if (p.t === 'rpoly') {
       const rf = mode === 'cad' ? C.bg : (p.color || C.gMin);
@@ -503,6 +529,19 @@ function archSvg(spec, title, opts) {
         const nSt = Math.max(2, Math.min(24, Math.round(ht / 18)));
         let stp = ''; for (let k = 1; k < nSt; k++) { const yy = yt + ht * k / nSt; stp += `M${x0} ${yy}H${x0 + wd}`; }
         fsvg += `<path d="${stp}" stroke="${st}" stroke-width="0.6" stroke-opacity="0.65" fill="none"/>`;
+      } else if ((p.type === 'column' || p.type === 'colSq') && p.colStyle && p.colStyle !== 'plain' && ht > 20) {
+        // kaideli / başlıklı / yivli kolonlar (#248): düz kolonda ekstra kaide çizgisi yok
+        const ph = Math.min(ht * 0.12, Math.max(8, ht * 0.05));
+        if (p.colStyle === 'plinth' || p.colStyle === 'base' || p.colStyle === 'fluted') {
+          fsvg += `<line x1="${x0}" y1="${yt + ht - ph}" x2="${x0 + wd}" y2="${yt + ht - ph}" stroke="${st}" stroke-width="0.8"/>`;
+        }
+        if (p.colStyle === 'plinth' || p.colStyle === 'fluted') {
+          fsvg += `<line x1="${x0}" y1="${yt + ph}" x2="${x0 + wd}" y2="${yt + ph}" stroke="${st}" stroke-width="0.8"/>`;
+        }
+        if (p.colStyle === 'fluted' && wd > 10) {
+          let fl = ''; for (let k = 1; k <= 3; k++) { const xx = x0 + wd * k / 4; fl += `M${xx} ${yt + ph}V${yt + ht - ph}`; }
+          fsvg += `<path d="${fl}" stroke="${st}" stroke-width="0.5" stroke-opacity="0.55" fill="none"/>`;
+        }
       }
       out += `<g${attr(p.id, 'furn')}>${p.name ? `<title>${esc(p.name)}</title>` : ''}${fsvg}</g>`;
       continue;

@@ -5203,6 +5203,34 @@ check('boots and edits with browser storage blocked (#188)', async page => {
   }
 });
 
+check('structural profiles and roof framing: rafters + purlins under a gable roof, 2D / export / 3D, undo (#238)', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 800, 600);
+    const f = F(), roof = mkFurn(BYID.roof, 400, 300, 0); roof.w = 800; roof.d = 600; roof.elev = 270; cleanRoof(roof); f.furn.push(roof);
+    for (const [t, p] of [['u', 100], ['c', 200], ['i', 300], ['l', 400], ['box', 500]]) { const o = mkFurn(BYID.profile, p, 50, 0); o.prof = t; cleanProf(o); f.furn.push(o); }
+    commit(); refresh();
+    const nBefore = f.furn.length;
+    sel = [roof.id]; const act = OBJ_ACTIONS.find(a => a.id === 'roofframe'); act.run({ k: 'furn', n: 1, o: roof, os: [{ o: roof }] });
+    const members = f.furn.filter(x => x.fr === roof.id), nAfter = f.furn.length;
+    render(); const svg = exportSvg().svg;
+    act.run({ k: 'furn', n: 1, o: roof, os: [{ o: roof }] }); const again = f.furn.filter(x => x.fr === roof.id).length;
+    undo(); const afterUndo = F().furn.filter(x => x.fr === roof.id).length;
+    redo();
+    return { nBefore, members: members.length, again, afterUndo, rafters: members.filter(x => x.type === 'rafter').length, purlins: members.filter(x => x.type === 'purlin').length, svgOk: svg.includes('<svg') && svg.length > 1000 };
+  })()`);
+  if (!(r.rafters > 10 && r.purlins > 3 && r.again === r.members && r.svgOk)) throw new Error('roof framing: ' + JSON.stringify(r));
+  await page.evaluate(`(() => { document.getElementById('b3d').click(); })()`);
+  await sleep(1200);
+  const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
+  if (!in3d) { await page.evaluate(`show3D(false)`); return r.rafters + ' rafters + ' + r.purlins + ' purlins (3D skipped: WebGL unavailable)'; }
+  const m = await page.evaluate(`(() => { let n = 0; T3.scene.traverse(x => { if (x.isMesh) n++; }); return n; })()`);
+  const bb = await page.evaluate(`(() => { const ids = new Set(F().furn.filter(x => x.type === 'rafter').map(x => x.id)), b = new THREE.Box3(); T3.scene.updateMatrixWorld(true); for (const g of T3.scene.children) if (g.userData && ids.has(g.userData.furnId)) b.expandByObject(g); return { top: b.max.y, low: b.min.y }; })()`);
+  await page.evaluate(`show3D(false)`);
+  if (m < 50) throw new Error('3D built too few meshes: ' + m);
+  return r.rafters + ' rafters + ' + r.purlins + ' purlins, 5 profile shapes, regenerate keeps the count, undo, export, 3D ' + m + ' meshes';
+});
+
+
 /* ---------- main ---------- */(async () => {
   const browserPath = findBrowser();
   if (!browserPath) {

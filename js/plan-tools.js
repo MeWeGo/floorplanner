@@ -17,7 +17,7 @@ function partsSvg(f) {
 const FURN_PLAN_CACHE = new Map(), FURN_PLAN_MAX = 600;
 function furnPlanSvg(f) {
   const C = pal();
-  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof') return '';
+  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof' || (typeof isColFurn === 'function' && isColFurn(f)) || (typeof isBeamFurn === 'function' && isBeamFurn(f)) || (typeof isProfFurn === 'function' && isProfFurn(f))) return '';
   const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp].join('|');
   let svg = FURN_PLAN_CACHE.get(key);
   if (svg === undefined) {
@@ -660,7 +660,7 @@ function underlayFloor() {
   if (f && f !== F()) return visFloor(f); // kendisi seçiliyse (başka katta seçilmiş) bir alt kata dön
   return fi > 0 ? visFloor(P.floors[fi - 1]) : null;
 }
-const isStructFurn = o => o.k === 'stairs' || o.k === 'ramp' || o.type === 'column' || o.type === 'colSq';
+const isStructFurn = o => o.k === 'stairs' || o.k === 'ramp' || o.type === 'column' || o.type === 'colSq' || o.type === 'beam';
 // İzdüşüm: duvarlar (köşe dolgularıyla), döşeme/balkon sınırları, boşluklar, kolon ve merdivenler — silik, tıklanmaz
 function underlaySvg() {
   const uf = underlayFloor(); if (!uf) return '';
@@ -1307,7 +1307,7 @@ function mkOp(def, wall, d) {
   }
   return o;
 }
-function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
+function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && ((LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') || def.id === 'beam')) { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
 // yeni parametrik çatı (#115): beşik, 30°, kiremit; duvarların üstünde (kat yüksekliği); hazır ayarın kendi alanları korunur
 // çatıyı bu kattaki dolu duvarların dış hattına oturt (#115): çatının kendi açısında sınır kutusu (duvar kalınlığı dahil), yükseklik = en yüksek duvar üstü
 function roofFitWalls(o, f = F(), dz = 0) {
