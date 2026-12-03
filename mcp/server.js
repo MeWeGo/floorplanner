@@ -460,7 +460,7 @@ const PART_TYPES = ['box', 'cyl', 'sphere', 'extrude'];
 const PART_ALIAS = Object.assign(Object.create(null), { box: 'box', cube: 'box', cyl: 'cyl', cylinder: 'cyl', sphere: 'sphere', sph: 'sphere', ball: 'sphere', extrude: 'extrude', prism: 'extrude' }); // no prototype keys ("constructor")
 const PART_MATS = ['matte', 'gloss', 'metal', 'glass', 'mirror', 'wood', 'fabric', 'leather', 'stone', 'marble', 'ceramic', 'chrome', 'plastic', 'rubber', 'foliage'];
 const partMatOk = v => PART_MATS.includes(v) || (typeof v === 'string' && /^tex:[\w-]{1,32}$/.test(v)); // tex:<id> = project texture
-const PARTS_MAX = 64, PARTS_SOFT = 40;
+const PARTS_MAX = 256, PARTS_SOFT = 128;
 /* light parts: light = point (bulb) | spot (downward cone) | strip (LED strip). Optional lm (lumens 100–10000), lk (Kelvin
    2200–6500, default 2700), lcol (#rrggbb, wins over lk), beam (spot angle 10–120°). The item's lon: 0 switches them all off. */
 const PART_LIGHTS = ['point', 'spot', 'strip'];
@@ -2001,7 +2001,7 @@ function ifcToProject(text, opts = {}) {
     if (def) { fl(st).furn.push(catItem(id, g, def, z0, z1, st)); stats.components++; stats.matched++; continue; }
     if (t === 'IFCFLOWTERMINAL') { stats.skipped++; continue; } // tanınmayan tesisat ucu (menfez, sprinkler …) plana eklenmez
     const base = { id: uid(), type: 'shape', name: (nm || tr('Bileşen', 'Component')).slice(0, 80), icon: '⬡', h: Math.max(1, Math.min(5000, Math.round(z1 - z0))), color: looksDeep(id).col || (furnish ? '#bcaaa4' : '#94a3b8'), label: '' };
-    const lv = leavesOf(id), multi = lv.length >= 2 && lv.length <= 64 ? partsItem(lv, base, st) : null; // en çok PARTS_MAX parça
+    const lv = leavesOf(id), multi = lv.length >= 2 && lv.length <= 256 ? partsItem(lv, base, st) : null; // en çok PARTS_MAX parça
     fl(st).furn.push(multi || elevOf(polyItem(ft, base), z0, st)); stats.components++;
   }
 
@@ -4416,7 +4416,7 @@ function storeExtra(e) {
   if (!e || typeof e !== 'object' || Array.isArray(e)) return out;
   const pts = storePts(e.pts, 3); if (pts) out.pts = pts;
   if (Array.isArray(e.parts) && e.parts.length) {
-    if (e.parts.length > 64) throw new Error('too many parts (max 64)');
+    if (e.parts.length > 256) throw new Error('too many parts (max 256)');
     out.parts = e.parts.filter(p => p && typeof p === 'object' && !Array.isArray(p)).map(storePart);
     const b = e.pbase;
     if (b && typeof b === 'object' && [b.w, b.d, b.h].every(v => storeFin(v) && v > 0 && v < 1e5)) out.pbase = { w: b.w, d: b.d, h: b.h };

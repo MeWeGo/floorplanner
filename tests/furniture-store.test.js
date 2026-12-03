@@ -139,7 +139,7 @@ test('storePreset rebuilds the item from known, shape-checked fields only', () =
   assert.throws(() => storePreset({ ...PRESET, kind: 'op' }), /furniture/);
   assert.throws(() => storePreset({ ...PRESET, w: 0 }), /width/);
   assert.throws(() => storePreset({ ...PRESET, h: Infinity }), /height/);
-  assert.throws(() => storePreset({ ...PRESET, extra: { parts: new Array(65).fill(PRESET.extra.parts[0]) } }), /64/);
+  assert.throws(() => storePreset({ ...PRESET, extra: { parts: new Array(257).fill(PRESET.extra.parts[0]) } }), /256/);
   const big = new Array(64).fill(0).map((_, i) => ({ type: 'extrude', x: i, y: 0, z: 0, w: 1, d: 1, h: 1, pts: new Array(200).fill({ x: 1.123456789, y: 2.123456789 }) }));
   assert.throws(() => storePreset({ ...PRESET, extra: { parts: big } }), /large/);
 });

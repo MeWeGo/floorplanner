@@ -219,7 +219,7 @@ function storeExtra(e) {
   if (!e || typeof e !== 'object' || Array.isArray(e)) return out;
   const pts = storePts(e.pts, 3); if (pts) out.pts = pts;
   if (Array.isArray(e.parts) && e.parts.length) {
-    if (e.parts.length > 64) throw new Error('too many parts (max 64)');
+    if (e.parts.length > 256) throw new Error('too many parts (max 256)');
     out.parts = e.parts.filter(p => p && typeof p === 'object' && !Array.isArray(p)).map(storePart);
     const b = e.pbase;
     if (b && typeof b === 'object' && [b.w, b.d, b.h].every(v => storeFin(v) && v > 0 && v < 1e5)) out.pbase = { w: b.w, d: b.d, h: b.h };

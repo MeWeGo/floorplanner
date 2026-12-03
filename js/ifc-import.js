@@ -877,7 +877,7 @@ function ifcToProject(text, opts = {}) {
     if (def) { fl(st).furn.push(catItem(id, g, def, z0, z1, st)); stats.components++; stats.matched++; continue; }
     if (t === 'IFCFLOWTERMINAL') { stats.skipped++; continue; } // tanınmayan tesisat ucu (menfez, sprinkler …) plana eklenmez
     const base = { id: uid(), type: 'shape', name: (nm || tr('Bileşen', 'Component')).slice(0, 80), icon: '⬡', h: Math.max(1, Math.min(5000, Math.round(z1 - z0))), color: looksDeep(id).col || (furnish ? '#bcaaa4' : '#94a3b8'), label: '' };
-    const lv = leavesOf(id), multi = lv.length >= 2 && lv.length <= 64 ? partsItem(lv, base, st) : null; // en çok PARTS_MAX parça
+    const lv = leavesOf(id), multi = lv.length >= 2 && lv.length <= 256 ? partsItem(lv, base, st) : null; // en çok PARTS_MAX parça
     fl(st).furn.push(multi || elevOf(polyItem(ft, base), z0, st)); stats.components++;
   }
 

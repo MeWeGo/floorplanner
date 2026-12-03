@@ -32,7 +32,7 @@ test('cleanParts leaves old items alone and fills pbase / version on new ones', 
   assert.ok(!('parts' in broken) && !('pbase' in broken) && !('partsV' in broken));
   const o = E.cleanParts(Object.assign({}, old, { parts: [null, { type: 'box', w: 10, d: 10, h: 10 }] }));
   assert.strictEqual(o.parts.length, 1); assert.deepStrictEqual(o.pbase, { w: 80, d: 40, h: 70 }); assert.strictEqual(o.partsV, E.PARTS_V);
-  const many = E.cleanParts({ w: 10, d: 10, h: 10, parts: Array.from({ length: 100 }, () => ({})) });
+  const many = E.cleanParts({ w: 10, d: 10, h: 10, parts: Array.from({ length: E.PARTS_MAX + 36 }, () => ({})) });
   assert.strictEqual(many.parts.length, E.PARTS_MAX);
 });
 
