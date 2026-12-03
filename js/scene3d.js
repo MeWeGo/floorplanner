@@ -240,11 +240,11 @@ function build3D(keepCam = false) {
       if (slabWater) addWater(shp, elev + 0.3, slabWater);
     }
     // serbest döşemeler (issue #22): duvar gerektirmeyen balkon/teras plakası; üst yüz = kat kotu + kot farkı.
-    // +0.2 cm (ve çakışmada katman başına +0.1) otomatik plakayla aynı düzlemde titremesin; odalar +0.6'da kalır
-    const slabs = (f.slabs || []).filter(s => s.pts && s.pts.length >= 3), slabLv = stackLevels(slabs, 'slab');
-    slabs.forEach((s, si) => {
+    // +0.2 cm otomatik plakayla aynı düzlemde titremesin; çakışan döşemeler birbirini itmez (koyulan kotta kalır)
+    const slabs = (f.slabs || []).filter(s => s.pts && s.pts.length >= 3);
+    slabs.forEach(s => {
       const t = clamp(+s.t || 20, 5, 100), sc = s.color || (lt ? '#c9c3b8' : '#3a4352'), kind = finishKind(s.floor);
-      if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1, Math.min(t, 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
+      if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2, Math.min(t, 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
       let top = mat(sc), water = null;
       if (kind && det) {
         const fm = floorMat(kind, sc, lt, { floorTex, texs }); extraMats.push(fm);
@@ -254,17 +254,19 @@ function build3D(keepCam = false) {
       const slope = surfSloped(s); // eğimli döşeme: yükseklik noktalarından üçgen ağı (sabit kalınlık)
       let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: t, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
       const m = new THREE.Mesh(geo, [top, mat(shade(sc, -0.25))]);
-      m.position.y = elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1;
+      m.position.y = elev + (+s.off || 0) + 0.2;
       m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id; S.add(m); // 3B'de seçilebilir (#82)
       if (water && !slope) addWater(shp, m.position.y + 0.25, water);
     });
-    // mobilya bir serbest döşemenin üstündeyse o döşemenin kotuna oturur (en üstteki döşeme kazanır)
+    // mobilya bir serbest döşemenin üstündeyse en yüksek döşemenin kotuna oturur
     // dış mekân eşyası araziye oturur (#149, P.ground.snap): zemin katta, yapı izinin / odaların dışındaki eşya toprak kotunda
     const tSnap = groundP(P).snap && fidx === groundFloorIdx() ? slabPolys(f) : null;
     const terrainDrop = o => !tSnap || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || o.mount === 'ceil' || tSnap.some(q => pointInPoly(o, q)) || f.rooms.some(r => pointInPoly(o, r.pts)) ? null : terrainZ(o.x, o.y) + zoneLiftAt(o) - floorElev(fidx);
     const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
     const furnOff = o => {
-      for (let i = slabs.length - 1; i >= 0; i--) if (pointInPoly(o, slabs[i].pts)) return (+slabs[i].off || 0) + surfZAt(slabs[i], o.x, o.y);
+      let top = null;
+      for (let i = 0; i < slabs.length; i++) if (pointInPoly(o, slabs[i].pts)) { const z = (+slabs[i].off || 0) + surfZAt(slabs[i], o.x, o.y); if (top === null || z > top) top = z; }
+      if (top !== null) return top;
       for (let i = f.rooms.length - 1; i >= 0; i--) { const r = f.rooms[i]; if (surfSloped(r) && pointInPoly(o, r.pts)) return surfZAt(r, o.x, o.y); } // eğimli oda zemini
       const td = terrainDrop(o); if (td !== null) return td;
       return voidDrop(f, fidx, o);
