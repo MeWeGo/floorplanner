@@ -878,7 +878,7 @@ function cmdList() {
     act('furnstudio', '🧩', 'Mobilya stüdyosu: yeni mobilya', 'Furniture studio: new furniture', '', () => fsNew(), false, 'create furniture builder editor parts mobilya oluştur parça'),
     act('autodims', '📐', 'Otomatik ölçülendir (odalar + dış zincirler)', 'Auto-dimension (rooms + outer chains)', '', () => autoDimsRun(), false, 'dimension dimensions ölçü ölçülendirme otomatik auto chain zincir'),
     act('units', '📏', 'Birim: metre ↔ fit-inç', 'Units: metric ↔ feet & inches', '', () => setUnits(isImp() ? 'metric' : 'imperial'), true, 'units imperial metric feet inches ft in birim fit inç metre'),
-    act('elev', '📐', 'Görünüşler ve kesitler', 'Elevations & sections', '', () => archModal('elev:south'), true, 'facade cephe drawing çizim'),
+    act('elev', '📐', 'Görünüşler ve kesitler', 'Elevations & sections', '', () => showElev(true, 'elev:south'), true, 'facade cephe drawing çizim'),
     act('elevmain', '📐', 'Ana tuvalde görünüş / kesit', 'Elevation / section on main canvas', '', () => showElev(!ui.viewElev), true, 'facade cephe elevation section görünüş kesit'),
     act('furnLabel', '🔤', 'Mobilya yazılarını göster / gizle', 'Show / hide furniture labels', '', () => { layersVis.furnLabel = !layersVis.furnLabel; refresh(); }, false, 'etiket label text yazı tefriş'),
     act('furnIcon', '🙂', 'Mobilya simgelerini (emoji) göster / gizle', 'Show / hide furniture icons (emoji)', '', () => { layersVis.furnIcon = !layersVis.furnIcon; refresh(); }, false, 'emoji icon simge ikon tefriş'),

@@ -794,7 +794,7 @@ function onPropsClick(e) {
   if (a === 'copy') { copySel(); return renderProps(); }
   if (a === 'paste') return paste(false);
   if (a === 'flipH' || a === 'flipV') return flipSel(a === 'flipH' ? 'h' : 'v');
-  if (a === 'archview') return archModal('elev:south');
+  if (a === 'archview') return showElev(true, 'elev:south');
   if (a === 'floorlvlreset') { delete F().lvl; commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; } // kat yeniden alttakinin üstüne dizilir
   if (a === 'wallhfloor' || a === 'wallhall' || a === 'floorhreset') {
     // duvar yüksekliğini topluca değiştir (#59)
@@ -841,7 +841,7 @@ function onPropsClick(e) {
   if (a.startsWith('lyr')) return layerAct(a, b.dataset.lid);
   const sco = os.length === 1 && os[0].kind === 'section' ? os[0].o : null;
   if (sco && a === 'secflip') { sco.dir = -(sco.dir || 1); commit(); refresh(); if (ui.secCut === sco.id) { applySecClip(); lookAtSection(sco); } return; }
-  if (sco && a === 'secdraw') return archModal('sec:' + sco.id);
+  if (sco && a === 'secdraw') return showElev(true, 'sec:' + sco.id);
   if (sco && a === 'sec3d') {
     ui.secCut = ui.secCut === sco.id ? null : sco.id;
     if (ui.secCut && !ui.view3d) show3D(true); else applySecClip();

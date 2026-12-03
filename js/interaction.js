@@ -454,7 +454,7 @@ const OBJ_ACTIONS = [
     id: 'secdraw', group: 'kind', icon: '📐',
     label: ['Kesit çizimi', 'Section drawing'],
     when: c => c.k === 'section' && c.n === 1,
-    run: c => { if (c.o) archModal('sec:' + c.o.id); }
+    run: c => { if (c.o) showElev(true, 'sec:' + c.o.id); }
   },
   {
     id: 'axcopy', group: 'kind', icon: '⧉',

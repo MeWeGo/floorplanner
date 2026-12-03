@@ -1125,7 +1125,7 @@ function elevBuildTabs(force = false, cur = null) {
     const sig = cur.tabs.map(t => t[0] + ':' + t[1]).join('|');
     if (force || tb.dataset.sig !== sig) {
       tb.dataset.sig = sig;
-      tb.innerHTML = cur.tabs.map(([k, n]) => `<button class="btn sm" type="button" data-elevk="${k}">${esc(n)}</button>`).join('');
+      tb.innerHTML = `<button class="btn sm" type="button" data-elevk="plan" title="Esc">🗺 ${L('Plan', 'Plan')}</button>` + cur.tabs.map(([k, n]) => `<button class="btn sm" type="button" data-elevk="${k}">${esc(n)}</button>`).join('');
     }
   }
   if (ps && (force || !ps.options.length)) {
@@ -1136,6 +1136,7 @@ function elevBuildTabs(force = false, cur = null) {
 function elevSyncBar() {
   const st = archState(), tb = $('#elevTabs');
   if (tb) tb.querySelectorAll('[data-elevk]').forEach(b => b.classList.toggle('primary', b.dataset.elevk === st.key));
+  if ($('#bElevMode')) $('#bElevMode').classList.toggle('primary', !!ui.outline);
   if ($('#bElevSel')) $('#bElevSel').classList.toggle('primary', st.tool === 'select');
   if ($('#bElevPlace')) $('#bElevPlace').classList.toggle('primary', st.tool === 'place');
   if ($('#bElevFurn')) $('#bElevFurn').classList.toggle('primary', !!st.showFurn);
@@ -1170,7 +1171,10 @@ function elevBindDom() {
   if ($('#bElevFit')) $('#bElevFit').onclick = () => archFit();
   if ($('#bElevClose')) $('#bElevClose').onclick = () => showElev(false);
   if ($('#elevPlaceSel')) $('#elevPlaceSel').onchange = () => { archState().placeId = $('#elevPlaceSel').value; archSetTool('place'); };
-  if ($('#elevTabs')) $('#elevTabs').addEventListener('click', e => { const b = e.target.closest('[data-elevk]'); if (b) showElev(true, b.dataset.elevk); });
+  if ($('#elevTabs')) $('#elevTabs').addEventListener('click', e => { const b = e.target.closest('[data-elevk]'); if (b) showElev(b.dataset.elevk !== 'plan', b.dataset.elevk === 'plan' ? null : b.dataset.elevk); });
+  if ($('#bElevMode')) $('#bElevMode').onclick = () => { setOutline(!ui.outline); archRedraw(false); elevSyncBar(); };
+  if ($('#bElevSvg')) $('#bElevSvg').onclick = () => archDownload('svg');
+  if ($('#bElevPng')) $('#bElevPng').onclick = () => archDownload('png');
   archBindCanvas($('#elevCv'), renderProps);
 }
 function archKey(e) {
@@ -1289,13 +1293,17 @@ $('#modal').addEventListener('click', e => {
     else if (ac.dataset.archact === 'tomain') { const k = st.key; closeModal(); showElev(true, k); }
     return;
   }
-  const d = e.target.closest('[data-archdl]'); if (!d) return;
-  const cur = archCurrentSpec(st.key), dr = cur.spec && archSvg(cur.spec, cur.title, { mode: st.mode, live: false, showFurn: st.showFurn });
-  if (!dr) return;
-  const base = fname('x').replace(/\.x$/, '') + '-' + cur.title.toLowerCase().replace(/[^a-z0-9ğüşöçı]+/gi, '-') + '-' + st.mode;
-  if (d.dataset.archdl === 'svg') download(base + '.svg', new Blob([dr.svg], { type: 'image/svg+xml' }));
-  else svgToPng(dr.svg, dr.w, dr.h, base + '.png');
+  const d = e.target.closest('[data-archdl]'); if (d) archDownload(d.dataset.archdl);
 });
+// SVG / PNG indirme: açılır pencere ve ana tuval sekmesi ortak (#241)
+function archDownload(fmt) {
+  const st = archState(), mode = archActiveMode();
+  const cur = archCurrentSpec(st.key), dr = cur.spec && archSvg(cur.spec, cur.title, { mode, live: false, showFurn: st.showFurn });
+  if (!dr) return;
+  const base = fname('x').replace(/\.x$/, '') + '-' + cur.title.toLowerCase().replace(/[^a-z0-9ğüşöçı]+/gi, '-') + '-' + mode;
+  if (fmt === 'svg') download(base + '.svg', new Blob([dr.svg], { type: 'image/svg+xml' }));
+  else svgToPng(dr.svg, dr.w, dr.h, base + '.png');
+}
 // 3B kesit kapakları (issue #240): kesit düzleminin kestiği duvar, döşeme, boşluk, kolon ve çatıların içi dolu (poché) kesit poligonları
 const SEC_CAP_EPS = 0.17; // kırpma düzleminin +n tarafında (cm): genel clippingPlanes kapakları kesmesin
 const SEC_CAP_OFF = { col: 0.15, wall: 0.17, roof: 0.19, roomSlab: 0.21, freeSlab: 0.22, slab: 0.24, plinth: 0.26 };
