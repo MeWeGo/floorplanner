@@ -7,7 +7,7 @@
    tip değildir. Kapı açılış yönü (side) kaydedilir ama yerleştirirken imlecin tarafını izler (duvar yönü
    her duvarda farklıdır); S ile çevrilir. #41 alanları (mat, color, frameCol, glass) da taşınır. */
 const PRESET_OP_EXTRA = ['mat', 'color', 'frameCol', 'glass'];
-const PRESET_FURN_EXTRA = ['roofType', 'pitch', 'ridge', 'ridgeDir', 'hip', 'over', 'th', 'rmat', 'stepN', 'stairType', 'railing', 'rs', 'rampType', 'pts', 'faces', 'fbase', 'parts', 'pbase', 'partsV', 'elev', 'lon', 'lm', 'lk', 'lcol', 'beam', 'mount', 'colStyle', 'smat', 'rx', 'ry'];
+const PRESET_FURN_EXTRA = ['roofType', 'pitch', 'ridge', 'ridgeDir', 'hip', 'over', 'th', 'rmat', 'stepN', 'stairType', 'railing', 'rs', 'rampType', 'pts', 'faces', 'fbase', 'parts', 'pbase', 'partsV', 'elev', 'lon', 'lm', 'lk', 'lcol', 'beam', 'mount', 'colStyle', 'smat', 'prof', 'pt', 'pmat', 'rx', 'ry'];
 const clonePlain = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 function presetFromObj(kind, o, name) {
   const p = { id: uid(), name: String(name).slice(0, 60), kind };

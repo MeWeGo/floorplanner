@@ -1083,6 +1083,15 @@ function furnBody(f) {
     s += `<line x1="${-hw}" y1="0" x2="${hw}" y2="0" stroke="${sk}" stroke-opacity="0.45" stroke-width="0.9" stroke-dasharray="10 4 2 4" pointer-events="none"/>`;
     return s;
   }
+  if (typeof isProfFurn === 'function' && isProfFurn(f)) {
+    // yapı profili / mertek / aşık (#238): üstten boy kesiti — dış kutu + kesit biçimini gösteren iç çizgiler (pal() ile okunaklı)
+    const sw = C.outline ? 1.2 : 1.5, p = profOf(f), t = profT(f), ln = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${sk}" stroke-opacity="0.6" stroke-width="0.9" pointer-events="none"/>`;
+    s += `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="${col}" fill-opacity="${C.outline ? 0 : 0.2}" stroke="${sk}" stroke-width="${sw}"/>`;
+    if (p === 'i') s += ln(-hw, 0, hw, 0);
+    else if (p === 'u' || p === 'c' || p === 'box') s += ln(-hw, -hd + t, hw, -hd + t) + (p === 'u' || p === 'c' ? '' : ln(-hw, hd - t, hw, hd - t));
+    else if (p === 'l') s += ln(-hw, -hd + t, hw, -hd + t);
+    return s;
+  }
   if (f.k === 'round') s += `<ellipse rx="${hw}" ry="${hd}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>` + (C.outline ? furnCadSvg(f, hw, hd, sk) : '');
   else if (f.k === 'poly') s += `<polygon points="${(f.pts || []).map(p => p.x + ',' + p.y).join(' ')}" fill="${col}" ${fop} stroke="${sk}" stroke-width="2"/>`;
   else if (f.k === 'roof') s += roofSvg(f, col, fop, sk);

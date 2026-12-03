@@ -132,6 +132,9 @@ const CAT_DEFS = [
   ['column', 5, 'Kolon', 40, 40, 270, '', 'round', '#64748b', 'Round Column'],
   ['colSq', 5, 'Kare Kolon', 40, 40, 270, '', 'rect', '#64748b', 'Square Column'],
   ['beam', 5, 'Kiriş', 300, 25, 45, '', 'rect', '#94a3b8', 'Beam'],
+  ['profile', 5, 'Yapı Profili (U / C / I / L)', 300, 10, 20, '', 'rect', '#64748b', 'Structural Profile (U / C / I / L)'],
+  ['rafter', 5, 'Mertek', 400, 5, 10, '', 'rect', '#b08968', 'Rafter'],
+  ['purlin', 5, 'Aşık', 400, 10, 15, '', 'rect', '#b08968', 'Purlin'],
   ['car', 5, 'Araba', 180, 450, 150, '🚗', 'rect', '#fca5a5', 'Car'],
   ['table_o', 5, 'Bahçe Masası', 120, 80, 75, '⛱️', 'rect', '#d6b88f', 'Patio Table'],
   ['tree', 5, 'Ağaç', 200, 200, 400, '🌳', 'round', '#86efac', 'Tree'],
@@ -184,6 +187,86 @@ function cleanBeam(o) {
   if (isBeamFurn(o)) {
     if (!BEAM_MATS[o.smat] || o.smat === 'concrete') delete o.smat;
   }
+}
+/* Yapısal profiller ve çatı iskeleti (#238): catalogId profile | rafter (mertek) | purlin (aşık). Boy = w, kesit = d (genişlik) × h (yükseklik).
+   o.prof (i|u|c|l|box|rect; yok = türün varsayılanı), o.pt (flanş / cidar kalınlığı cm), o.pmat (steel|galv|painted|timber), o.fr (iskeleti üreten çatının id'si).
+   Eğim için mevcut ry eğimi kullanılır (+x ucu aşağı iner). */
+const PROFILES = {
+  i: ['I / H profil', 'I / H beam'],
+  u: ['U profil', 'U channel'],
+  c: ['C profil', 'C channel'],
+  l: ['L köşebent', 'L angle'],
+  box: ['Kutu profil', 'Box section'],
+  rect: ['Dolu dikdörtgen', 'Solid rectangle'],
+};
+const PROF_MATS = { steel: ['Çelik', 'Steel'], galv: ['Galvaniz', 'Galvanised'], painted: ['Boyalı çelik', 'Painted steel'], timber: ['Ahşap', 'Timber'] };
+const PROF_MAT_COL = { steel: '#64748b', galv: '#cbd5e1', painted: '#b91c1c', timber: '#b08968' };
+const PROF_DEF = { profile: { prof: 'i', pmat: 'steel' }, rafter: { prof: 'rect', pmat: 'timber' }, purlin: { prof: 'rect', pmat: 'timber' } };
+const isProfFurn = o => !!(o && typeof o.type === 'string' && Object.prototype.hasOwnProperty.call(PROF_DEF, o.type));
+const profOf = o => o && PROFILES[o.prof] ? o.prof : (isProfFurn(o) ? PROF_DEF[o.type].prof : 'rect');
+const profMatOf = o => o && PROF_MATS[o.pmat] ? o.pmat : (isProfFurn(o) ? PROF_DEF[o.type].pmat : 'steel');
+// flanş / cidar kalınlığı: yoksa kesitin %8'i (en az 0.3 cm); her zaman kesite sığar
+function profT(o) {
+  const m = Math.max(0.2, Math.min(+o.d || 0, +o.h || 0) / 2 - 0.05), v = +o.pt;
+  return Math.max(0.1, Math.min(m, v > 0 ? v : Math.max(0.3, Math.min(+o.d || 0, +o.h || 0) * 0.08)));
+}
+// kesit dikdörtgenleri [z0, y0, z1, y1] (yerel cm: z = enine, merkez 0; y = 0 … h); kesit boy (w) boyunca süpürülür
+function profRects(o) {
+  const d = Math.max(1, +o.d || 1), h = Math.max(1, +o.h || 1), t = profT(o), hd = d / 2, p = profOf(o), tw = Math.max(0.2, t * 0.7);
+  if (p === 'i') return [[-hd, 0, hd, t], [-hd, h - t, hd, h], [-tw / 2, t, tw / 2, h - t]];
+  if (p === 'u') return [[-hd, 0, -hd + t, h], [-hd + t, 0, hd, t], [-hd + t, h - t, hd, h]];
+  if (p === 'c') { const lip = Math.max(0.1, Math.min(h * 0.2, h / 2 - t)); return [[-hd, 0, -hd + t, h], [-hd + t, 0, hd, t], [-hd + t, h - t, hd, h], [hd - t, t, hd, t + lip], [hd - t, h - t - lip, hd, h - t]]; }
+  if (p === 'l') return [[-hd, 0, -hd + t, h], [-hd + t, 0, hd, t]];
+  if (p === 'box') return [[-hd, 0, hd, t], [-hd, h - t, hd, h], [-hd, t, -hd + t, h - t], [hd - t, t, hd, h - t]];
+  return [[-hd, 0, hd, h]];
+}
+function cleanProf(o) {
+  if (!o) return;
+  if (o.k === 'roof') { for (const [k, a, b] of [['fsp', 20, 200], ['psp', 60, 400]]) if (o[k] != null) { const v = +o[k]; if (v > 0 && isFinite(v)) o[k] = Math.max(a, Math.min(b, Math.round(v))); else delete o[k]; } return; } // çatı iskeleti aralıkları
+  if (!isProfFurn(o)) { delete o.prof; delete o.pt; delete o.pmat; return; }
+  const df = PROF_DEF[o.type];
+  if (!PROFILES[o.prof] || o.prof === df.prof) delete o.prof;
+  if (!PROF_MATS[o.pmat] || o.pmat === df.pmat) delete o.pmat;
+  if (o.pt != null) { const v = +o.pt; if (v > 0 && isFinite(v)) o.pt = Math.round(profT(Object.assign({}, o, { pt: v })) * 10) / 10; else delete o.pt; }
+}
+// çatı iskeleti (#238): beşik / tek eğimli, mahya yönü w ya da d, saçaklı. Mertekler mahyadan saçağa eğimli, düzlemin altında; aşıklar mahya boyunca yatay, mertek altında.
+// Her öğe { type, x, y, rot, w, d, h, ry?, elev } (x, y plan cm; elev = çatı tabanına göre en alt nokta + çatı kotu). Kırma / özel çokgenli çatılar için null
+function roofFraming(roof, opt) {
+  opt = opt || {};
+  if (!roof || roof.k !== 'roof' || !isParamRoof(roof) || hasRoofPts(roof) || (Array.isArray(roof.faces) && roof.faces.length)) return null;
+  const q = roofP(roof); if (q.flat || q.type === 'hip') return null;
+  const num = (v, df, a, b) => { v = +v; return isFinite(v) && v > 0 ? Math.max(a, Math.min(b, v)) : df; };
+  const rd = v => Math.round(v * 10) / 10, sw = q.dir === 'd', W = Math.max(1, sw ? +roof.d || 0 : +roof.w || 0), D = Math.max(1, sw ? +roof.w || 0 : +roof.d || 0);
+  const rsp = num(opt.rafterSpacing, 60, 20, 200), psp = num(opt.purlinSpacing, 150, 60, 400);
+  const rw = num(opt.rafterW, 5, 1, 30), rh = num(opt.rafterH, 10, 2, 40), pw = num(opt.purlinW, 10, 2, 40), ph = num(opt.purlinH, 15, 3, 50);
+  const hd = D / 2, X = W / 2 + q.over, Y = hd + q.over, base = +roof.elev || 0, pl = roofPlanes(q, W, D), R = Math.PI / 180;
+  const cr = Math.cos((+roof.rot || 0) * R), sr = Math.sin((+roof.rot || 0) * R), out = [];
+  const toPlan = (xi, yi) => { const lx = sw ? -yi : xi, ly = sw ? xi : yi; return [roof.x + lx * cr - ly * sr, roof.y + lx * sr + ly * cr]; }; // iç çerçeve (x' mahya boyunca) → plan
+  const ang = (lx, ly) => (((Math.atan2(lx * sr + ly * cr, lx * cr - ly * sr) / R) % 360) + 360) % 360;
+  const sides = [];
+  if (q.type === 'shed') sides.push({ uy: 1, y0: -Y, run: 2 * Y, s0: q.over, wall: D, b: pl[0][1], c: pl[0][2] });
+  else { const yr = q.ridge * D; sides.push({ uy: -1, y0: yr, run: yr + Y, s0: 0, wall: yr + hd, b: pl[0][1], c: pl[0][2] }, { uy: 1, y0: yr, run: Y - yr, s0: 0, wall: hd - yr, b: pl[1][1], c: pl[1][2] }); }
+  const withR = opt.rafters !== false, withP = opt.purlins !== false, nr = Math.max(2, Math.ceil((2 * X - rw) / rsp) + 1);
+  for (const sd of sides) {
+    const z0 = sd.b * sd.y0 + sd.c, m = Math.abs(sd.b), th = Math.atan(m), ct = Math.cos(th), st = Math.sin(th), L = sd.run / ct, sm = sd.run / 2;
+    if (withR) {
+      const rot = rd(ang(sw ? -sd.uy : 0, sw ? 0 : sd.uy)), sc = sm - st * rh / 2, zc = z0 - m * sm - ct * rh / 2;
+      for (let i = 0; i < nr; i++) {
+        const p = toPlan(-X + rw / 2 + i * (2 * X - rw) / (nr - 1), sd.y0 + sd.uy * sc);
+        out.push({ type: 'rafter', x: rd(p[0]), y: rd(p[1]), rot, w: rd(L), d: rw, h: rh, ry: rd(th / R), elev: rd(base + zc - (st * L / 2 + ct * rh / 2)) });
+      }
+    }
+    if (withP) {
+      const n = Math.max(1, Math.floor(sd.wall / psp + 1e-6)) + 1, rot = rd(ang(sw ? 0 : 1, sw ? 1 : 0));
+      for (let k = 0; k < n; k++) {
+        const s = sd.s0 + (k === n - 1 ? sd.wall : k * psp);
+        if (q.type !== 'shed' && sd.uy > 0 && k === 0) continue;               // mahya aşığı bir kez
+        const top = z0 - m * s - rh / ct, p = toPlan(0, sd.y0 + sd.uy * s);
+        out.push({ type: 'purlin', x: rd(p[0]), y: rd(p[1]), rot, w: rd(2 * X), d: pw, h: ph, elev: rd(base + top - ph) });
+      }
+    }
+  }
+  return out;
 }
 /* STRUCT-PARAM:END */
 /* GROUND-PARAM:BEGIN — proje zemini (#147): saf JS, mcp/server.js ile birebir aynı (tests/ground-surface.test.js karşılaştırır).
@@ -2091,7 +2174,7 @@ function normalizeProject(P) {
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
     for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } } // çukur derinliği
-    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (typeof cleanBeam === 'function') cleanBeam(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
+    for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (typeof cleanBeam === 'function') cleanBeam(o); if (typeof cleanProf === 'function') cleanProf(o); if (typeof o.fr !== 'string') delete o.fr; if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
   return P;
 }
 function loadProject(obj, msg) {

@@ -339,8 +339,19 @@ function archPrims(spec) {
       const z0 = E + fe, z1 = z0 + Math.max(5, +o.h || 50);
       const th = (+o.rot || 0) * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
       const hw = (+o.w || 40) / 2, hd = (+o.d || 40) / 2;
+      if (typeof isProfFurn === 'function' && isProfFurn(o) && typeof furnTilted === 'function' && furnTilted(o)) {
+        // eğik mertek / profil (#238): eğik kutunun (s, z) gövde zarfı
+        const M = partRotM(o.rx, o.ry, 0), cs = [], hh = (+o.h || 10) / 2, cth = Math.cos(th), sth = Math.sin(th);
+        for (const lx of [-hw, hw]) for (const ly of [-hd, hd]) for (const lz of [-hh, hh]) cs.push({ x: o.x + (M[0][0] * lx + M[0][1] * ly + M[0][2] * lz) * cth - (M[1][0] * lx + M[1][1] * ly + M[1][2] * lz) * sth, y: o.y + (M[0][0] * lx + M[0][1] * ly + M[0][2] * lz) * sth + (M[1][0] * lx + M[1][1] * ly + M[1][2] * lz) * cth, z: M[2][0] * lx + M[2][1] * ly + M[2][2] * lz });
+        const zmin = Math.min(...cs.map(q => q.z)), pc = cs.map(q => { const p = pr(q); return { s: p.s, d: p.d, z: z0 + q.z - zmin }; });
+        const dep = pc.reduce((a, p) => a + p.d, 0) / pc.length; if (cut && dep <= 0) continue;
+        const hull = partHull(pc.map(p => [p.s, p.z])), sv = hull.map(p => p[0]), zv = hull.map(p => p[1]), s0 = Math.min(...sv), s1 = Math.max(...sv);
+        if (s1 - s0 < 0.5 || (crop && (s1 < crop[0] || s0 > crop[1]))) continue;
+        prims.push({ t: 'rpoly', id: o.id, kind: 'furn', subkind: 'prof', floorIdx: i, color: o.color || null, pts: hull.map(p => ({ s: p[0], z: p[1] })), s0, s1, z0: Math.min(...zv), z1: Math.max(...zv), depth: dep });
+        continue;
+      }
       const wPts = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, ly]) => ({ x: o.x + lx * c - ly * sn, y: o.y + lx * sn + ly * c }));
-      const isCol = o.type === 'column' || o.type === 'colSq', isBm = o.type === 'beam';
+      const isCol = o.type === 'column' || o.type === 'colSq', isBm = o.type === 'beam' || (typeof isProfFurn === 'function' && isProfFurn(o));
       if (cut && (isCol || isBm)) {
         const ivs = lineCutIntervals(wPts, O, u);
         if (ivs.length) {

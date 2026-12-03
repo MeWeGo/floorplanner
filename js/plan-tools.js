@@ -17,7 +17,7 @@ function partsSvg(f) {
 const FURN_PLAN_CACHE = new Map(), FURN_PLAN_MAX = 600;
 function furnPlanSvg(f) {
   const C = pal();
-  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof' || (typeof isColFurn === 'function' && isColFurn(f)) || (typeof isBeamFurn === 'function' && isBeamFurn(f))) return '';
+  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof' || (typeof isColFurn === 'function' && isColFurn(f)) || (typeof isBeamFurn === 'function' && isBeamFurn(f)) || (typeof isProfFurn === 'function' && isProfFurn(f))) return '';
   const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp].join('|');
   let svg = FURN_PLAN_CACHE.get(key);
   if (svg === undefined) {

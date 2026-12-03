@@ -1192,6 +1192,12 @@ function furn3D(g, o, C) {
       }
       break;
     }
+    case 'profile': case 'rafter': case 'purlin': {
+      // yapı profili / mertek / aşık (#238): kesit dikdörtgenleri (I, U, C, L, kutu, dolu) boy (w) boyunca süpürülür
+      const pm = profMatOf(o), mc = pm === 'timber' ? W(col) : pm === 'galv' ? MT(col) : pm === 'painted' ? sf('paint', col) : MT(col);
+      for (const r of profRects(o)) bb(w, r[3] - r[1], r[2] - r[0], mc, 0, r[1], (r[0] + r[2]) / 2, 0, ed);
+      break;
+    }
     case 'beam': {
       // mimari kiriş (#247): betonarme / sıvalı / boyalı / ahşap / çelik dolu 3B gövde
       const sm = typeof beamMatOf === 'function' ? beamMatOf(o) : (o.smat || 'concrete');

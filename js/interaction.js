@@ -365,6 +365,26 @@ const OBJ_ACTIONS = [
     }
   },
   {
+    id: 'roofframe', group: 'kind', icon: '🪵',
+    label: c => F().furn.some(x => x.fr === c.o.id) ? ['Mertek & aşıkları yenile', 'Regenerate rafters & purlins'] : ['Mertek & aşık ekle', 'Add rafters & purlins'],
+    tip: ['Çatının altına mertekleri (eğimli) ve aşıkları (mahya boyunca) aralıklarla diz; aralıkları aşağıdan ayarla', 'Lay rafters (along the slope) and purlins (along the ridge) under the roof at the spacings set below'],
+    when: c => c.k === 'furn' && c.n === 1 && isParamRoof(c.o) && !roofP(c.o).flat && roofP(c.o).type !== 'hip' && !(Array.isArray(c.o.pts) && c.o.pts.length >= 3), // beşik / tek eğimli, özel çokgensiz
+    run: c => {
+      const roof = c.o, list = roofFraming(roof, { rafterSpacing: roof.fsp, purlinSpacing: roof.psp });
+      if (!list) { toast(L('Mertek ve aşık yalnız beşik ve tek eğimli çatılarda üretilir (kırma ya da özel çokgen çatılarda değil)', 'Rafters and purlins are built for gable and shed roofs only (not hip or custom-outline roofs)')); return; }
+      deleteIds(F().furn.filter(x => x.fr === roof.id).map(x => x.id));
+      for (const m of list) { const o = mkFurn(BYID[m.type], m.x, m.y, m.rot); o.w = m.w; o.d = m.d; o.h = m.h; o.elev = m.elev; if (m.ry) o.ry = m.ry; o.fr = roof.id; F().furn.push(o); }
+      commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+      toast(L(`${list.length} mertek / aşık eklendi`, `Added ${list.length} rafters / purlins`));
+    }
+  },
+  {
+    id: 'roofframeclr', group: 'kind', icon: '✖',
+    label: ['Mertek & aşıkları sil', 'Remove rafters & purlins'],
+    when: c => c.k === 'furn' && c.n === 1 && isParamRoof(c.o) && F().furn.some(x => x.fr === c.o.id),
+    run: c => { deleteIds(F().furn.filter(x => x.fr === c.o.id).map(x => x.id)); sel = []; commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); }
+  },
+  {
     id: 'roofhipauto', group: 'kind', icon: '↺',
     label: ['Eşit eğim', 'Equal pitch'],
     tip: ['Uç yüzler yan yüzlerle aynı eğimde olsun', 'Make the end faces as steep as the sides'],
