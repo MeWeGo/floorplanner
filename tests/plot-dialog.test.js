@@ -32,7 +32,7 @@ const {
   const F = () => ({ name: 'Ground Floor' });
   const layersVis = { bg: false };
   const view = { x: 0, y: 0, z: 0.5 };
-  const ui = { exporting: false, plot: {} };
+  const ui = { exporting: false, outline: false, plot: {} };
   const plotBounds = () => ({ x0: 0, y0: 0, x1: 2000, y1: 1000 });
   const layerStrings = () => ({ rooms: '', walls: '<line x1="0" y1="0" x2="2000" y2="0" stroke="#181d24" stroke-width="20"/>', ops: '', furn: '', roomLabels: '', dims: '', texts: '', sketches: '' });
   const defsSvg = () => '';
@@ -42,6 +42,7 @@ const {
   ${sliceConst('PLOT_PAPER_MIN')};
   ${sliceConst('PLOT_SCALE_MIN')};
   ${sliceConst('plotNum')};
+  ${sliceConst('plotStyle')};
   ${sliceConst('plotScaleDen')};
   ${sliceFn('paperMm')};
   ${sliceFn('plotPageSize')};

@@ -46,7 +46,8 @@ test('cleanLw keeps valid non-default steps only and drops an empty object', () 
 test('wiring: layers, CAD walls, panel, normalize, drafting toolbar', () => {
   const ls = fnSrcOf(src, 'layerStrings');
   for (const [k, c] of [['rooms', 'room'], ['ops', 'op'], ['furn', 'furn'], ['dims', 'anno']]) assert.match(ls, new RegExp(`${k}: [^\\n]*lwK\\('${c}'\\)`), k);
-  assert.match(fnSrcOf(src, 'wallHollowSvg'), /const sw = 1\.8 \* lwK\('wall'\)/);
+  assert.match(fnSrcOf(src, 'wallHollowSvg'), /cadPen\(cadWallRole\(w\)\)/);
+  assert.match(fnSrcOf(src, 'cadPen'), /lwK\(CAD_PEN_LW\[role\]/); // P.lw rides on the architectural pens (#245)
   assert.match(fnSrcOf(src, 'projectPanel'), /h \+= lwPanelHtml\(\);/);
   assert.match(fnSrcOf(src, 'normalizeProject'), /cleanLw\(P\)/);
   assert.match(fnSrcOf(src, 'buildDraftBar'), /DRAFT_WEIGHTS\.map\(w => `<button class="sbtn[^`]*data-dw=/);

@@ -1417,7 +1417,9 @@ const PAPERS = { a4: [297, 210], a3: [420, 297], a2: [594, 420], a1: [841, 594],
 const PLOT_TITLE_MM = 16;
 const PLOT_PAPER_MIN = 50, PLOT_PAPER_MAX = 5000, PLOT_PAPER_DEF = [1500, 1000];
 const PLOT_SCALE_MIN = 1, PLOT_SCALE_MAX = 10000, PLOT_SCALE_DEF = 100;
-ui.plot = { paper: 'a4', orient: 'landscape', scale: '100', customW: PLOT_PAPER_DEF[0], customH: PLOT_PAPER_DEF[1], customScale: 75, area: 'all', center: true, margin: 10, win: null };
+ui.plot = { paper: 'a4', orient: 'landscape', scale: '100', customW: PLOT_PAPER_DEF[0], customH: PLOT_PAPER_DEF[1], customScale: 75, area: 'all', center: true, margin: 10, win: null, style: null };
+// çıktı stili (#245): 'screen' = ekrandaki gibi, 'cad' = mimari CAD kalem takımı (ölçeğe göre gerçek mm); seçilmemişse CAD görünümündeyken 'cad'
+const plotStyle = p => (p && (p.style === 'cad' || p.style === 'screen') ? p.style : (ui.outline ? 'cad' : 'screen'));
 const plotNum = (v, min, max, def) => { const n = +v; return Number.isFinite(n) && n > 0 ? clamp(n, min, max) : def; };
 const plotScaleDen = (scale, customScale = PLOT_SCALE_DEF) => scale === 'fit' ? null : Math.round(plotNum(scale === 'custom' ? customScale : scale, PLOT_SCALE_MIN, PLOT_SCALE_MAX, PLOT_SCALE_DEF) * 100) / 100;
 function paperMm(p) {
@@ -1459,14 +1461,17 @@ function plotBounds(area) {
 const plotBarCm = k => [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000].find(c => c * k >= 25) || 50000;
 function plotSheetSvg(p = ui.plot) {
   const f = F(), paper = paperMm(p), m = clamp(+p.margin || 0, 0, 40), b = plotBounds(p.area), t = calcPlotTransform(paper, p.scale, b, m, p.center, PLOT_TITLE_MM, p.customScale);
-  const z0 = view.z; view.z = 0.5; ui.exporting = true;
+  const den = plotScaleDen(p.scale, p.customScale), cad = plotStyle(p) === 'cad';
+  // mimari CAD stili: çizgisel görünüm + kağıtta gerçek mm kalemler (1 mm = 1 / k cm), takım ölçeğe göre (cadPenAdj)
+  const z0 = view.z, ol0 = ui.outline, pen0 = ui.pen; view.z = 0.5; ui.exporting = true;
+  if (cad) { ui.outline = true; ui.pen = { N: den === null ? 10 / t.k : den, cmPerMm: 1 / t.k }; }
   let LS, defs;
-  try { LS = layerStrings(f, false); defs = defsSvg(); } finally { view.z = z0; ui.exporting = false; }
+  try { LS = layerStrings(f, false); defs = defsSvg(); } finally { view.z = z0; ui.exporting = false; ui.outline = ol0; ui.pen = pen0; }
   const plan = `<g clip-path="url(#plotclip)"><g transform="translate(${t.ox} ${t.oy}) scale(${t.k}) translate(${-b.x0} ${-b.y0})">${P.bg && layersVis.bg ? bgSvg(false) : ''}${LS.rooms}${LS.walls}${LS.ops}${LS.furn}${LS.roomLabels}${LS.dims}${LS.texts}${LS.sketches}</g></g>`;
   // yalnızca seçilen alan basılır: plan dikdörtgeni ∩ yazdırılabilir alan
   const cx0 = Math.max(m, t.ox), cy0 = Math.max(m, t.oy), cx1 = Math.min(m + t.areaW, t.ox + t.pw), cy1 = Math.min(m + t.areaH, t.oy + t.ph);
-  const ty = paper.h - m - PLOT_TITLE_MM, den = plotScaleDen(p.scale, p.customScale);
-  const scl = den === null ? '1:' + Math.round(10 / t.k) + ' (' + L('sığdır', 'fit') + ')' : '1:' + den;
+  const ty = paper.h - m - PLOT_TITLE_MM;
+  const scl = (den === null ? '1:' + Math.round(10 / t.k) + ' (' + L('sığdır', 'fit') + ')' : '1:' + den) + (cad ? ' • CAD' : '');
   const bar = plotBarCm(t.k), bw = bar * t.k, bx = Math.max(m + 4, paper.w - m - 6 - bw), date = new Date().toLocaleDateString(isEN() ? 'en-US' : 'tr-TR');
   const frame = `<rect x="${m}" y="${m}" width="${Math.max(0, paper.w - 2 * m)}" height="${Math.max(0, paper.h - 2 * m)}" fill="none" stroke="#334155" stroke-width="0.5"/><path d="M${m} ${ty}H${paper.w - m}" stroke="#334155" stroke-width="0.35"/>`;
   const title = `<g font-family="Segoe UI,sans-serif" fill="#0f172a"><text x="${m + 4}" y="${ty + 7}" font-size="4.6" font-weight="700">${esc(P.name)} – ${esc(f.name)}</text><text x="${m + 4}" y="${ty + 12.5}" font-size="3" fill="#475569">${date}  •  ${L('Ölçek', 'Scale')} ${scl}  •  ${plotPaperLabel(p, paper)}</text>`
@@ -1496,6 +1501,7 @@ function plotDialogHtml() {
       ${lab(L('Ölçek', 'Scale'), sel('scale', scaleOpts))}
       ${customScaleCtl}
       ${lab(L('Alan', 'Area'), sel('area', [['all', L('Tüm plan', 'Whole plan')], ['view', L('Ekrandaki görünüm', 'Current view')], ['window', L('Pencere (seçilen alan)', 'Window (picked area)')]]))}
+      ${lab(L('Çizgi stili', 'Line style'), `<select data-plot="style">${[['screen', L('Ekrandaki gibi', 'As on screen')], ['cad', L('Mimari CAD (kalem kalınlıkları)', 'Architectural CAD (pen weights)')]].map(([v, n]) => `<option value="${v}" ${plotStyle(p) === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}
       ${lab(L('Kenar boşluğu (mm)', 'Margin (mm)'), `<input type="number" min="0" max="40" step="1" data-plot="margin" value="${p.margin}" style="width:70px">`)}
       <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" data-plot="center" ${p.center ? 'checked' : ''}> ${L('Kağıda ortala', 'Center on paper')}</label>
       <button class="btn sm" data-plot-act="win">▭ ${L('Pencere seç…', 'Pick window…')}</button>
