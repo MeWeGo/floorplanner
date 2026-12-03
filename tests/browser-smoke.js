@@ -2087,14 +2087,20 @@ check('print opens the plot dialog: paper, true scale, overflow warning, window 
     const r = cv.getBoundingClientRect(), at = (q, t) => { const p = w2s(q); cv.dispatchEvent(new PointerEvent(t, { clientX: r.left + p.x, clientY: r.top + p.y, bubbles: true, pointerId: 1, button: 0 })); };
     at({ x: 0, y: 0 }, 'pointerdown'); at({ x: 600, y: 400 }, 'pointermove'); at({ x: 600, y: 400 }, 'pointerup');
     out.win = ui.plot.area === 'window' && ui.plot.win && ui.plot.win.x1 === 600; out.back = ui.modal;
-    closeModal(); Object.assign(ui.plot, { scale: '100', area: 'all', win: null });
+    // custom paper beyond A0 + custom 1:N scale (#246)
+    const setP = (k, v) => { const el = document.querySelector('#modal [data-plot="' + k + '"]'); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    setP('area', 'all'); setP('paper', 'custom'); setP('customW', '1800'); setP('customH', '900'); setP('scale', 'custom'); setP('customScale', '250');
+    const csh = plotSheetSvg();
+    out.custom = /width="1800mm" height="900mm"/.test(csh.svg) && csh.t.k === 0.04 && /1:250/.test(csh.svg) && /1800×900 mm/.test(csh.svg);
+    closeModal(); Object.assign(ui.plot, { paper: 'a4', orient: 'landscape', scale: '100', area: 'all', win: null });
     return out;
   })()`);
   if (info.modal !== 'plot' || !info.preview) throw new Error('#bPrint did not open the plot dialog: ' + JSON.stringify(info));
   if (info.k !== 0.1 || !info.mm || !info.fits) throw new Error('1:100 on A4 is not 0.1 mm/cm on a 297×210 mm sheet: ' + JSON.stringify(info));
   if (!info.warn) throw new Error('no overflow warning at 1:50 on A4');
   if (info.tool !== 'plotwin' || !info.win || info.back !== 'plot') throw new Error('window picking broken: ' + JSON.stringify(info));
-  return 'dialog, 1:100 = 0.1 mm/cm on A4, overflow warning, window picked';
+  if (!info.custom) throw new Error('custom paper / scale broken (#246): ' + JSON.stringify(info));
+  return 'dialog, 1:100 = 0.1 mm/cm on A4, overflow warning, window picked, custom 1800×900 @ 1:250';
 });
 
 check('numeric wall length: typed on a selected wall, inline label, typed during an end drag (issue #36)', async page => {

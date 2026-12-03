@@ -1410,18 +1410,42 @@ function exportPng() {
 }
 // Yazdır düğmesi doğrudan yazdırmaz: önce çıktı ayarları (#35)
 function exportPrint() { openPlotDialog(); }
-/* ---------- Çıktı / plot iletişim kutusu (issue #35) ----------
-   Kağıt (A4–A0, yatay/dikey), mimari ölçek (1:50 / 1:100 / 1:200 / 1:500 / sığdır), çıktı alanı (tüm plan /
-   ekran / pencere), ortalama ve kenar boşluğu. Pafta milimetre cinsinden bir SVG'dir; 1:100'de 100 cm = 10 mm. */
+/* ---------- Çıktı / plot iletişim kutusu (issue #35, #246) ----------
+   Kağıt (A4–A0 veya özel mm, yatay/dikey), mimari ölçek (1:50 / 1:100 / 1:200 / 1:500 / sığdır / özel 1:N),
+   çıktı alanı (tüm plan / ekran / pencere), ortalama ve kenar boşluğu. Pafta milimetre cinsinden bir SVG'dir; 1:100'de 100 cm = 10 mm. */
 const PAPERS = { a4: [297, 210], a3: [420, 297], a2: [594, 420], a1: [841, 594], a0: [1189, 841] };
 const PLOT_TITLE_MM = 16;
-ui.plot = { paper: 'a4', orient: 'landscape', scale: '100', area: 'all', center: true, margin: 10, win: null };
-const paperMm = p => { const [a, b] = PAPERS[p.paper] || PAPERS.a4; return p.orient === 'portrait' ? { w: b, h: a } : { w: a, h: b }; };
+const PLOT_PAPER_MIN = 50, PLOT_PAPER_MAX = 5000, PLOT_PAPER_DEF = [1500, 1000];
+const PLOT_SCALE_MIN = 1, PLOT_SCALE_MAX = 10000, PLOT_SCALE_DEF = 100;
+ui.plot = { paper: 'a4', orient: 'landscape', scale: '100', customW: PLOT_PAPER_DEF[0], customH: PLOT_PAPER_DEF[1], customScale: 75, area: 'all', center: true, margin: 10, win: null };
+const plotNum = (v, min, max, def) => { const n = +v; return Number.isFinite(n) && n > 0 ? clamp(n, min, max) : def; };
+const plotScaleDen = (scale, customScale = PLOT_SCALE_DEF) => scale === 'fit' ? null : Math.round(plotNum(scale === 'custom' ? customScale : scale, PLOT_SCALE_MIN, PLOT_SCALE_MAX, PLOT_SCALE_DEF) * 100) / 100;
+function paperMm(p) {
+  if (p && p.paper === 'custom') {
+    const cw = Math.round(plotNum(p.customW, PLOT_PAPER_MIN, PLOT_PAPER_MAX, PLOT_PAPER_DEF[0]));
+    const ch = Math.round(plotNum(p.customH, PLOT_PAPER_MIN, PLOT_PAPER_MAX, PLOT_PAPER_DEF[1]));
+    const hi = Math.max(cw, ch), lo = Math.min(cw, ch);
+    return p.orient === 'portrait' ? { w: lo, h: hi } : { w: hi, h: lo };
+  }
+  const [a, b] = PAPERS[p && p.paper] || PAPERS.a4;
+  return p && p.orient === 'portrait' ? { w: b, h: a } : { w: a, h: b };
+}
+function plotPageSize(p, paper = paperMm(p)) {
+  return p && p.paper === 'custom'
+    ? `${paper.w}mm ${paper.h}mm`
+    : `${(p && p.paper || 'a4').toUpperCase()} ${p && p.orient === 'portrait' ? 'portrait' : 'landscape'}`;
+}
+function plotPaperLabel(p, paper = paperMm(p)) {
+  return p && p.paper === 'custom'
+    ? `${L('Özel', 'Custom')} ${paper.w}×${paper.h} mm`
+    : `${(p && p.paper || 'a4').toUpperCase()} ${p && p.orient === 'portrait' ? L('dikey', 'portrait') : L('yatay', 'landscape')}`;
+}
 // plan sınırları (cm) → kağıt (mm): k = mm / cm; taşma varsa overflow
-function calcPlotTransform(paper, scale, b, margin, center, titleH = PLOT_TITLE_MM) {
-  const areaW = paper.w - 2 * margin, areaH = paper.h - 2 * margin - titleH;
+function calcPlotTransform(paper, scale, b, margin, center, titleH = PLOT_TITLE_MM, customScale = PLOT_SCALE_DEF) {
+  const areaW = Math.max(1, paper.w - 2 * margin), areaH = Math.max(1, paper.h - 2 * margin - titleH);
   const bw = Math.max(1, b.x1 - b.x0), bh = Math.max(1, b.y1 - b.y0);
-  const k = scale === 'fit' ? Math.min(areaW / bw, areaH / bh) : 10 / +scale;
+  const den = plotScaleDen(scale, customScale);
+  const k = den === null ? Math.min(areaW / bw, areaH / bh) : 10 / den;
   const pw = bw * k, ph = bh * k;
   return { k, pw, ph, areaW, areaH, ox: margin + (center ? (areaW - pw) / 2 : 0), oy: margin + (center ? (areaH - ph) / 2 : 0), overflow: pw > areaW + 0.5 || ph > areaH + 0.5 };
 }
@@ -1432,37 +1456,51 @@ function plotBounds(area) {
   return { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad };
 }
 // ölçek çubuğu: kağıtta en az 25 mm tutan ilk yuvarlak uzunluk
-const plotBarCm = k => [50, 100, 200, 500, 1000, 2000, 5000, 10000].find(c => c * k >= 25) || 10000;
+const plotBarCm = k => [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000].find(c => c * k >= 25) || 50000;
 function plotSheetSvg(p = ui.plot) {
-  const f = F(), paper = paperMm(p), m = clamp(+p.margin || 0, 0, 40), b = plotBounds(p.area), t = calcPlotTransform(paper, p.scale, b, m, p.center);
+  const f = F(), paper = paperMm(p), m = clamp(+p.margin || 0, 0, 40), b = plotBounds(p.area), t = calcPlotTransform(paper, p.scale, b, m, p.center, PLOT_TITLE_MM, p.customScale);
   const z0 = view.z; view.z = 0.5; ui.exporting = true;
   let LS, defs;
   try { LS = layerStrings(f, false); defs = defsSvg(); } finally { view.z = z0; ui.exporting = false; }
   const plan = `<g clip-path="url(#plotclip)"><g transform="translate(${t.ox} ${t.oy}) scale(${t.k}) translate(${-b.x0} ${-b.y0})">${P.bg && layersVis.bg ? bgSvg(false) : ''}${LS.rooms}${LS.walls}${LS.ops}${LS.furn}${LS.roomLabels}${LS.dims}${LS.texts}${LS.sketches}</g></g>`;
   // yalnızca seçilen alan basılır: plan dikdörtgeni ∩ yazdırılabilir alan
   const cx0 = Math.max(m, t.ox), cy0 = Math.max(m, t.oy), cx1 = Math.min(m + t.areaW, t.ox + t.pw), cy1 = Math.min(m + t.areaH, t.oy + t.ph);
-  const ty = paper.h - m - PLOT_TITLE_MM, scl = p.scale === 'fit' ? '1:' + Math.round(10 / t.k) + ' (' + L('sığdır', 'fit') + ')' : '1:' + p.scale;
-  const bar = plotBarCm(t.k), bw = bar * t.k, bx = paper.w - m - 6 - bw, date = new Date().toLocaleDateString(isEN() ? 'en-US' : 'tr-TR');
-  const frame = `<rect x="${m}" y="${m}" width="${paper.w - 2 * m}" height="${paper.h - 2 * m}" fill="none" stroke="#334155" stroke-width="0.5"/><path d="M${m} ${ty}H${paper.w - m}" stroke="#334155" stroke-width="0.35"/>`;
-  const title = `<g font-family="Segoe UI,sans-serif" fill="#0f172a"><text x="${m + 4}" y="${ty + 7}" font-size="4.6" font-weight="700">${esc(P.name)} – ${esc(f.name)}</text><text x="${m + 4}" y="${ty + 12.5}" font-size="3" fill="#475569">${date}  •  ${L('Ölçek', 'Scale')} ${scl}  •  ${(p.paper || 'a4').toUpperCase()} ${p.orient === 'portrait' ? L('dikey', 'portrait') : L('yatay', 'landscape')}</text>`
+  const ty = paper.h - m - PLOT_TITLE_MM, den = plotScaleDen(p.scale, p.customScale);
+  const scl = den === null ? '1:' + Math.round(10 / t.k) + ' (' + L('sığdır', 'fit') + ')' : '1:' + den;
+  const bar = plotBarCm(t.k), bw = bar * t.k, bx = Math.max(m + 4, paper.w - m - 6 - bw), date = new Date().toLocaleDateString(isEN() ? 'en-US' : 'tr-TR');
+  const frame = `<rect x="${m}" y="${m}" width="${Math.max(0, paper.w - 2 * m)}" height="${Math.max(0, paper.h - 2 * m)}" fill="none" stroke="#334155" stroke-width="0.5"/><path d="M${m} ${ty}H${paper.w - m}" stroke="#334155" stroke-width="0.35"/>`;
+  const title = `<g font-family="Segoe UI,sans-serif" fill="#0f172a"><text x="${m + 4}" y="${ty + 7}" font-size="4.6" font-weight="700">${esc(P.name)} – ${esc(f.name)}</text><text x="${m + 4}" y="${ty + 12.5}" font-size="3" fill="#475569">${date}  •  ${L('Ölçek', 'Scale')} ${scl}  •  ${plotPaperLabel(p, paper)}</text>`
     + `<path d="M${bx} ${ty + 10}H${bx + bw}M${bx} ${ty + 8.5}V${ty + 11.5}M${bx + bw / 2} ${ty + 8.5}V${ty + 11.5}M${bx + bw} ${ty + 8.5}V${ty + 11.5}" stroke="#0f172a" stroke-width="0.4" fill="none"/><text x="${bx}" y="${ty + 6.5}" font-size="2.8">0</text><text x="${bx + bw}" y="${ty + 6.5}" font-size="2.8" text-anchor="end">${fmtLen(bar)}</text></g>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${paper.w}mm" height="${paper.h}mm" viewBox="0 0 ${paper.w} ${paper.h}"><defs>${defs}<clipPath id="plotclip"><rect x="${cx0}" y="${cy0}" width="${Math.max(0, cx1 - cx0)}" height="${Math.max(0, cy1 - cy0)}"/></clipPath></defs><rect width="${paper.w}" height="${paper.h}" fill="#fff"/>${plan}${frame}${title}</svg>`;
   return { svg, t, paper, b };
 }
 function plotDialogHtml() {
-  const p = ui.plot, sh = plotSheetSvg(p), t = sh.t, sel = (k, opts) => `<select data-plot="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(p[k]) === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  const p = ui.plot, sh = plotSheetSvg(p), t = sh.t, paper = sh.paper;
+  const sel = (k, opts) => `<select data-plot="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(p[k]) === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   const lab = (t2, c) => `<label style="display:flex;flex-direction:column;gap:2px;font-size:12px">${t2}${c}</label>`;
+  const paperOpts = [...Object.keys(PAPERS).map(k => [k, k.toUpperCase() + ' (' + PAPERS[k].join('×') + ' mm)']), ['custom', L('Özel (mm)…', 'Custom (mm)…')]];
+  const scaleOpts = [['50', '1:50'], ['100', '1:100'], ['200', '1:200'], ['500', '1:500'], ['fit', L('Kağıda sığdır', 'Fit to paper')], ['custom', L('Özel (1:N)…', 'Custom (1:N)…')]];
+  const customPaperCtl = p.paper === 'custom'
+    ? lab(L('Genişlik (mm)', 'Width (mm)'), `<input type="number" min="${PLOT_PAPER_MIN}" max="${PLOT_PAPER_MAX}" step="1" data-plot="customW" value="${paper.w}" style="width:82px">`)
+      + lab(L('Yükseklik (mm)', 'Height (mm)'), `<input type="number" min="${PLOT_PAPER_MIN}" max="${PLOT_PAPER_MAX}" step="1" data-plot="customH" value="${paper.h}" style="width:82px">`)
+    : '';
+  const customScaleCtl = p.scale === 'custom'
+    ? lab(L('Özel ölçek (1:N)', 'Custom scale (1:N)'), `<span style="display:inline-flex;align-items:center;gap:4px"><span class="muted">1:</span><input type="number" min="${PLOT_SCALE_MIN}" max="${PLOT_SCALE_MAX}" step="1" data-plot="customScale" value="${plotScaleDen('custom', p.customScale)}" style="width:78px"></span>`)
+    : '';
+  const pvStyle = `display:block;max-width:100%;max-height:54vh;width:${paper.w >= paper.h ? `min(100%, ${Math.round(54 * paper.w / paper.h)}vh)` : 'auto'};height:${paper.w >= paper.h ? 'auto' : '54vh'}`;
   return `<h2>🖨 ${L('Çıktı ayarları', 'Plot setup')} <button class="btn sm" data-close>✕</button></h2>
     <div class="row plotctl" style="flex-wrap:wrap;gap:10px;margin-bottom:8px;align-items:flex-end">
-      ${lab(L('Kağıt', 'Paper'), sel('paper', Object.keys(PAPERS).map(k => [k, k.toUpperCase() + ' (' + PAPERS[k].join('×') + ' mm)'])))}
+      ${lab(L('Kağıt', 'Paper'), sel('paper', paperOpts))}
+      ${customPaperCtl}
       ${lab(L('Yön', 'Orientation'), sel('orient', [['landscape', L('Yatay', 'Landscape')], ['portrait', L('Dikey', 'Portrait')]]))}
-      ${lab(L('Ölçek', 'Scale'), sel('scale', [['50', '1:50'], ['100', '1:100'], ['200', '1:200'], ['500', '1:500'], ['fit', L('Kağıda sığdır', 'Fit to paper')]]))}
+      ${lab(L('Ölçek', 'Scale'), sel('scale', scaleOpts))}
+      ${customScaleCtl}
       ${lab(L('Alan', 'Area'), sel('area', [['all', L('Tüm plan', 'Whole plan')], ['view', L('Ekrandaki görünüm', 'Current view')], ['window', L('Pencere (seçilen alan)', 'Window (picked area)')]]))}
       ${lab(L('Kenar boşluğu (mm)', 'Margin (mm)'), `<input type="number" min="0" max="40" step="1" data-plot="margin" value="${p.margin}" style="width:70px">`)}
       <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" data-plot="center" ${p.center ? 'checked' : ''}> ${L('Kağıda ortala', 'Center on paper')}</label>
       <button class="btn sm" data-plot-act="win">▭ ${L('Pencere seç…', 'Pick window…')}</button>
     </div>
-    <div style="background:#94a3b8;border-radius:8px;padding:12px;display:flex;justify-content:center"><div style="box-shadow:0 4px 18px rgba(0,0,0,.35);width:${p.orient === 'portrait' ? 42 : 100}%;max-height:56vh">${sh.svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, 'style="width:100%;height:auto;display:block"')}</div></div>
+    <div style="background:#94a3b8;border-radius:8px;padding:12px;display:flex;justify-content:center;align-items:center"><div style="box-shadow:0 4px 18px rgba(0,0,0,.35);max-width:100%;line-height:0">${sh.svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `style="${pvStyle}"`)}</div></div>
     <p style="margin:8px 0 0;font-size:12px;${t.overflow ? 'color:var(--danger);font-weight:700' : 'color:var(--muted, #64748b)'}">${t.overflow
       ? '⚠ ' + L(`Plan bu ölçekte kağıda sığmıyor (${Math.round(t.pw)}×${Math.round(t.ph)} mm, alan ${Math.round(t.areaW)}×${Math.round(t.areaH)} mm) — kenarlar kesilecek. Daha büyük kağıt, küçük ölçek ya da "Kağıda sığdır" seç.`, `The plan does not fit at this scale (${Math.round(t.pw)}×${Math.round(t.ph)} mm on a ${Math.round(t.areaW)}×${Math.round(t.areaH)} mm area) — it will be clipped. Pick a larger paper, a smaller scale or "Fit to paper".`)
       : L(`Plan kağıtta ${Math.round(t.pw)}×${Math.round(t.ph)} mm.`, `The plan measures ${Math.round(t.pw)}×${Math.round(t.ph)} mm on paper.`)}</p>
@@ -1472,13 +1510,32 @@ function openPlotDialog() { openModal(plotDialogHtml(), 'plot'); }
 function plotPrint() {
   const p = ui.plot, { svg, paper } = plotSheetSvg(p), win = window.open('', '_blank');
   if (!win) return toast(L('Açılır pencere engellendi', 'Pop-up window blocked'));
-  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(P.name)}</title><style>@page{size:${p.paper.toUpperCase()} ${p.orient};margin:0}html,body{margin:0}svg{display:block;width:${paper.w}mm;height:${paper.h}mm}</style></head><body>${svg}<script>setTimeout(()=>print(),400)<\/script></body></html>`);
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(P.name)}</title><style>@page{size:${plotPageSize(p, paper)};margin:0}html,body{margin:0}svg{display:block;width:${paper.w}mm;height:${paper.h}mm}</style></head><body>${svg}<script>setTimeout(()=>print(),400)<\/script></body></html>`);
   win.document.close();
 }
 $('#modal').addEventListener('change', e => {
   if (ui.modal !== 'plot') return;
   const t = e.target.closest('[data-plot]'); if (!t) return;
-  const k = t.dataset.plot; ui.plot[k] = t.type === 'checkbox' ? t.checked : t.value;
+  const k = t.dataset.plot;
+  if (k === 'customW' || k === 'customH') {
+    const cur = paperMm(ui.plot);
+    const nw = k === 'customW' ? Math.round(plotNum(t.value, PLOT_PAPER_MIN, PLOT_PAPER_MAX, cur.w)) : cur.w;
+    const nh = k === 'customH' ? Math.round(plotNum(t.value, PLOT_PAPER_MIN, PLOT_PAPER_MAX, cur.h)) : cur.h;
+    ui.plot.customW = nw; ui.plot.customH = nh;
+    ui.plot.orient = nw < nh ? 'portrait' : 'landscape';
+  } else if (k === 'customScale') {
+    ui.plot.customScale = plotScaleDen('custom', t.value);
+  } else if (k === 'margin') {
+    ui.plot.margin = t.value === '' || !Number.isFinite(+t.value) ? 10 : Math.round(clamp(+t.value, 0, 40));
+  } else if (k === 'orient') {
+    ui.plot.orient = t.value === 'portrait' ? 'portrait' : 'landscape';
+    if (ui.plot.paper === 'custom') {
+      const cur = paperMm(ui.plot);
+      ui.plot.customW = cur.w; ui.plot.customH = cur.h;
+    }
+  } else {
+    ui.plot[k] = t.type === 'checkbox' ? t.checked : t.value;
+  }
   if (k === 'area' && t.value === 'window' && !ui.plot.win) { startPlotWindow(); return; }
   openPlotDialog();
 });
@@ -1487,7 +1544,10 @@ $('#modal').addEventListener('click', e => {
   const a = e.target.closest('[data-plot-act]'); if (!a) return;
   if (a.dataset.plotAct === 'win') startPlotWindow();
   else if (a.dataset.plotAct === 'print') plotPrint();
-  else download(fname('svg').replace(/\.svg$/, '-' + ui.plot.paper + '.svg'), new Blob([plotSheetSvg().svg], { type: 'image/svg+xml' }));
+  else {
+    const sh = plotSheetSvg(), tag = ui.plot.paper === 'custom' ? `${sh.paper.w}x${sh.paper.h}mm` : ui.plot.paper;
+    download(fname('svg').replace(/\.svg$/, '-' + tag + '.svg'), new Blob([sh.svg], { type: 'image/svg+xml' }));
+  }
 });
 // pencere seçimi: iletişim kutusu kapanır, tuvalde bir dikdörtgen sürüklenir, sonra geri açılır
 function startPlotWindow() { closeModal(); if (ui.view3d) show3D(false); setTool('plotwin'); toast(L('Çıktı alanını tuvalde sürükleyerek seç', 'Drag the plot area on the canvas')); }
