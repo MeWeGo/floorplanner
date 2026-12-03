@@ -260,7 +260,8 @@ function renderProps() {
       if (o.color) h += `<div class="row"><button class="btn sm" data-act="slabcolreset">${L('↺ Varsayılan renk', '↺ Default colour')}</button></div>`;
     } else h += fld(L('Tür', 'Type'), 'void', 'type', o.type || 'stair', { sel: Object.fromEntries(Object.entries(VOID_TYPES).map(([id, [tr, en]]) => [id, L(tr, en)])) })
       + (isRoofVoid(o) ? `<p class="muted" style="margin:0 0 6px">${L('Bu kattaki çatıyı deler (çatı ışığı, teras çıkışı); kat döşemesine dokunmaz.', 'Cuts the roof on this floor (skylight, roof hatch); the floor slab stays closed.')}</p>` : fld(L('Çukur derinliği (cm)', 'Pit depth (cm)'), 'void', 'dep', +o.dep || 0, { min: 0, max: VOID_DEP_MAX, step: 10 })
-      + `<p class="muted" style="margin:0 0 6px">${+o.dep > 0 ? L('Tabanı olan bir çukur (havuz, asansör kuyusu…): içine koyduğunuz eşya tabana oturur.', 'A pit with a floor (pool, lift pit…): items you put in it sit on its floor.') : L('0 = açık boşluk: içine koyduğunuz eşya alt katın döşemesine iner. Derinlik girince tabanlı çukur olur.', '0 = open void: items you put in it go down to the floor below. Enter a depth for a pit with a floor.')}</p>`);
+      + `<p class="muted" style="margin:0 0 6px">${+o.dep > 0 ? L('Tabanı olan bir çukur (havuz, asansör kuyusu…): içine koyduğunuz eşya tabana oturur.', 'A pit with a floor (pool, lift pit…): items you put in it sit on its floor.') : L('0 = açık boşluk: içine koyduğunuz eşya alt katın döşemesine iner. Derinlik girince tabanlı çukur olur.', '0 = open void: items you put in it go down to the floor below. Enter a depth for a pit with a floor.')}</p>`
+      + (+o.dep > 0 ? '' : fld(L('Toprağı oy (cm)', 'Cut the ground (cm)'), 'void', 'gc', +o.gc || 0, { min: 0, max: VOID_DEP_MAX, step: 10 }) + `<p class="muted" style="margin:0 0 6px">${L('Zemin katta açık boşluğun altındaki toprağı bu derinlikte oyar (avlu, ışık kuyusu). 0 = toprak olduğu gibi kalır. Kot farkı eksi olan döşemeler toprağı kendiliğinden oyar.', 'On the ground floor, cuts the 3D ground under an open void to this depth (courtyard, light well). 0 = ground stays as is. Slabs with a negative level offset cut the ground by themselves.')}</p>`));
     if (n === 1) {
       const rb = bboxOf(k, o);
       if (rb) h += fld(L('Konum X (cm)', 'Position X (cm)'), k, 'rx', Math.round(rb.x0), { step: 10 })
@@ -677,6 +678,10 @@ function applyProp(t, final) {
   if (k === 'floor' && p === 'wallH') { const n = +v; if (!(n > 0)) return; const hv = clamp(n, FLOOR_H_MIN, FLOOR_H_MAX); if (hv === P.wallH) delete F().wallH; else F().wallH = hv; if (ui.view3d && T3) schedBuild3D(); if (final) { commit(); renderProps(); } return; }
   if (k === 'void' && p === 'dep') { // çukur derinliği: 0 = açık boşluk (alan silinir)
     const d = clamp(Math.round(+v || 0), 0, VOID_DEP_MAX); for (const { kind, o } of selObjs()) if (kind === 'void') { if (d) o.dep = d; else delete o.dep; }
+    if (ui.view3d && T3) schedBuild3D(); if (final) { commit(); renderProps(); } return;
+  }
+  if (k === 'void' && p === 'gc') { // toprağı deleme derinliği (#243): 0 = kapalı
+    const d = clamp(Math.round(+v || 0), 0, VOID_DEP_MAX); for (const { kind, o } of selObjs()) if (kind === 'void') { if (d) o.gc = d; else delete o.gc; }
     if (ui.view3d && T3) schedBuild3D(); if (final) { commit(); renderProps(); } return;
   }
   if (k === 'floor' && (p === 'lvlB' || p === 'lvlT')) { // kat kotu (m): taban = kat kotu, tavan = taban + duvar yüksekliği

@@ -2157,7 +2157,7 @@ function normalizeProject(P) {
     for (const r of f.rooms) cleanSurfHp(r);
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
-    for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } } // çukur derinliği
+    for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } if (v.type === 'roof') delete v.gc; else if (v.gc != null) { const g = clamp(Math.round(+v.gc || 0), 0, VOID_DEP_MAX); if (g) v.gc = g; else delete v.gc; } } // çukur derinliği
     for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
   return P;
 }

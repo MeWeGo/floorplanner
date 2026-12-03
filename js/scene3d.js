@@ -426,9 +426,10 @@ function build3D(keepCam = false) {
     }; // boşluktaki eşya boşluğun dibine iner
     // çukur boşluk (v.dep): taban plakası + çevre perdeleri (döşemenin altından tabana)
     for (const v of f.voids || []) {
-      const dep = v.type === 'roof' ? 0 : +v.dep || 0; if (!(dep > 0) || !v.pts || v.pts.length < 3) continue;
+      const dep = v.type === 'roof' ? 0 : +v.dep || 0, gcd = !dep && v.type !== 'roof' && elev < groundDatum3D() + 1 ? +v.gc || 0 : 0; if (!(dep > 0 || gcd > 0) || !v.pts || v.pts.length < 3) continue;
       const shp = new THREE.Shape(v.pts.map(p => new THREE.Vector2(p.x, p.y))), geo = new THREE.ExtrudeGeometry(shp, { depth: 20, bevelEnabled: false });
-      geo.rotateX(Math.PI / 2); const m = new THREE.Mesh(geo, slabMat); m.position.y = elev - dep; m.receiveShadow = true; m.userData.voidId = v.id; S.add(m);
+      geo.rotateX(Math.PI / 2); const m = new THREE.Mesh(geo, slabMat); m.position.y = elev - (dep || gcd); m.receiveShadow = true; m.userData.voidId = v.id; S.add(m);
+      if (!dep) continue; // toprağı delen boşlukta çevre perdesi yok: kazı yüzleri toprak (earthSides3D)
       const c = polyCentroid(v.pts), WT = 15;
       v.pts.forEach((p, i) => {
         const q = v.pts[(i + 1) % v.pts.length], Ln = dist(p, q); if (Ln < 1) return;

@@ -3309,7 +3309,7 @@ function normalizeProject(obj) {
     for (const o of f.ops) if (o.open == null) o.open = 0;
     for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
     for (const sl of f.slabs) { if (!(sl.t > 0)) sl.t = 20; sl.floor = sl.floor || 'concrete'; sl.off = +sl.off || 0; cleanSlabStruct(sl); }
-    for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } } // pit depth (cm)
+    for (const v of f.voids) { if (!VOID_TYPES.includes(v.type)) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = Math.max(0, Math.min(1000, Math.round(+v.dep || 0))); if (d) v.dep = d; else delete v.dep; } if (v.type === 'roof') delete v.gc; else if (v.gc != null) { const g = Math.max(0, Math.min(1000, Math.round(+v.gc || 0))); if (g) v.gc = g; else delete v.gc; } } // pit depth (cm); gc = ground cut depth (#243)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = Math.max(-50000, Math.min(50000, Math.round(n))); else delete f.lvl; } // floor level (cm, ±0 = ground)
     for (const o of f.furn) { cleanParts(o); cleanRoof(o); cleanLight(o); if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } // multi-part furniture; items without "parts" are untouched; parametric roofs clamped (#115)
   });
@@ -4625,13 +4625,16 @@ tool('add_void',
     type: { type: 'string', enum: VOID_TYPES, description: 'stair | shaft | atrium | roof. Default stair. roof = a roof opening (skylight, roof hatch): cuts only the roofs on this floor, never the floor slab; no depth.' },
     name: { type: 'string', description: 'Optional label; default is the type name.' },
     depth: { type: 'number', description: 'Optional pit depth in cm (1-1000): the void gets a floor that far below this floor (pool, lift pit, sunken area). 0 / absent = open void through the slab. Furniture placed inside a void sits on its bottom (a pit floor, or the floor below for an open void).' },
+    groundCut: { type: 'number', description: 'Optional (cm, 1-1000): on a ground-level floor, an open void also cuts a hole this deep in the 3D ground (courtyard, light well); ignored when depth is set.' },
     floorIndex: floorArg,
   },
   ['pts'],
   a => {
+    if (a.groundCut != null) { const g = num(a.groundCut, undefined, 'groundCut'); if (g < 0 || g > 1000) throw new Error('groundCut must be between 0 and 1000 cm'); }
     if (a.depth != null) { const d = num(a.depth, undefined, 'depth'); if (d < 0 || d > 1000) throw new Error('depth must be between 0 and 1000 cm'); }
     const v = mkVoid(floorOf(a), a);
     if (+a.depth > 0 && v.type !== 'roof') v.dep = Math.round(+a.depth);
+    else if (+a.groundCut > 0 && v.type !== 'roof') v.gc = Math.round(+a.groundCut);
     return 'Added ' + v.type + (v.dep ? ' pit (' + v.dep + ' cm deep)' : ' void') + ' ' + v.id + ' — area ' + fmtArea(polyArea(v.pts)) + '.';
   });
 
