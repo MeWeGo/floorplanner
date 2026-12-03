@@ -439,14 +439,14 @@ function fenceSvg(w, C, p, q, s0, e0, at, nx, ny, sw, col) {
    c1 / c2 = yüz boyası (yoksa w.color), f1 / f2 = kaplama (yerleşik desen ya da 'tex:<id>' — duvar kağıdı, fayans…).
    Alanların hepsi isteğe bağlı: eski projeler aynen açılır. wallFace() tek okuyucudur. */
 const WALL_FINS = ['none', 'wood', 'tile', 'marble', 'concrete', 'stone', 'deck'];
-const WALL_FACE_KEYS = ['c1', 'c2', 'f1', 'f2'];
+const WALL_FACE_KEYS = ['c1', 'c2', 'f1', 'f2', 'tx1', 'tx2']; // tx1 / tx2: yüz kaplamasının doku yönü ve başlangıcı (#249)
 function wallFace(w, i) {
   const cl = typeof hasComp === 'function' && hasComp(w) ? (i === 1 ? w.comp[0] : w.comp[w.comp.length - 1]) : null;
   const c = w['c' + i] || (cl ? compLayerCol(cl) : null) || w.color || null;
   const f = w['f' + i] || (cl && cl.fin) || null;
   return { col: c, fin: f && f !== 'none' ? f : null };
 }
-const wallFaced = w => WALL_FACE_KEYS.some(k => w[k]);
+const wallFaced = w => ['c1', 'c2', 'f1', 'f2'].some(k => w[k]);
 function wallFinOpts() { const a = getFloors(), o = {}; for (const k of WALL_FINS) o[k] = a[k]; for (const t of (P.textures || [])) o['tex:' + t.id] = '🖼 ' + esc(t.name); return o; }
 // yüzün baktığı oda ("Mutfak tarafı"), yoksa pusula yönü ("Kuzey yüzü"); kuzey = −y
 function wallFaceName(w, i, f = F()) {
@@ -457,8 +457,8 @@ function wallFaceName(w, i, f = F()) {
   const k = Math.round(((Math.atan2(nx, -ny) * 180 / Math.PI + 360) % 360) / 45) % 8;
   return L(['Kuzey', 'Kuzeydoğu', 'Doğu', 'Güneydoğu', 'Güney', 'Güneybatı', 'Batı', 'Kuzeybatı'][k] + ' yüzü', ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'][k] + ' face');
 }
-function wallFaceSwap(w) { for (const [a, b] of [['c1', 'c2'], ['f1', 'f2']]) { const x = w[a], y = w[b]; if (y != null) w[a] = y; else delete w[a]; if (x != null) w[b] = x; else delete w[b]; } if (typeof hasComp === 'function' && hasComp(w)) w.comp.reverse(); if (typeof vfOn === 'function' && vfOn(w)) { const a = w.vf[1], b = w.vf[2]; w.vf = {}; if (b) w.vf[1] = b; if (a) w.vf[2] = a; } }
-function cleanWallFaces(w) { for (const k of ['c1', 'c2']) if (w[k] != null && !/^#[0-9a-f]{6}$/i.test(w[k])) delete w[k]; for (const k of ['f1', 'f2']) if (w[k] != null && (typeof w[k] !== 'string' || w[k] === 'none' || !(FLOORS[w[k]] || texIdOf(w[k])))) delete w[k]; }
+function wallFaceSwap(w) { for (const [a, b] of [['c1', 'c2'], ['f1', 'f2'], ['tx1', 'tx2']]) { const x = w[a], y = w[b]; if (y != null) w[a] = y; else delete w[a]; if (x != null) w[b] = x; else delete w[b]; } if (typeof hasComp === 'function' && hasComp(w)) w.comp.reverse(); if (typeof vfOn === 'function' && vfOn(w)) { const a = w.vf[1], b = w.vf[2]; w.vf = {}; if (b) w.vf[1] = b; if (a) w.vf[2] = a; } }
+function cleanWallFaces(w) { for (const i of [1, 2]) { if (!w['f' + i] && !(typeof hasComp === 'function' && hasComp(w))) delete w['tx' + i]; else cleanTx(w, 'tx' + i); } for (const k of ['c1', 'c2']) if (w[k] != null && !/^#[0-9a-f]{6}$/i.test(w[k])) delete w[k]; for (const k of ['f1', 'f2']) if (w[k] != null && (typeof w[k] !== 'string' || w[k] === 'none' || !(FLOORS[w[k]] || texIdOf(w[k])))) delete w[k]; }
 function wallPaintSvg(w) {
   const L = wLen(w); if (L < 1) return '';
   const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L, nx = -uy, ny = ux;

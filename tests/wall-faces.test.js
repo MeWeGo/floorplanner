@@ -3,7 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { read, fnSrcOf } = require('./helpers/repo');
+const { read, fnSrcOf, constLineOf } = require('./helpers/repo');
 
 const src = read('app.js').replace(/\r\n/g, '\n');
 const line = start => { const i = src.indexOf(start); assert.ok(i >= 0, start); return src.slice(i, src.indexOf('\n', i)); };
@@ -17,13 +17,17 @@ const H = new Function(`
   let ROOMS = [];
   const F = () => ({ rooms: ROOMS });
   ${fnSrcOf(src, 'pointInPoly')}
+  ${constLineOf(src, 'TX_MAX')}
+  ${fnSrcOf(src, 'cleanTx')}
+  ${constLineOf(src, 'txOf')}
+  ${constLineOf(src, 'wallTx')}
   ${line('const WALL_FACE_KEYS')}
   ${fnSrcOf(src, 'wallFace')}
   ${line('const wallFaced')}
   ${fnSrcOf(src, 'wallFaceName')}
   ${fnSrcOf(src, 'wallFaceSwap')}
   ${fnSrcOf(src, 'cleanWallFaces')}
-  return { wallFace, wallFaced, wallFaceName, wallFaceSwap, cleanWallFaces, setRooms: r => { ROOMS = r; } };
+  return { wallTx, wallFace, wallFaced, wallFaceName, wallFaceSwap, cleanWallFaces, setRooms: r => { ROOMS = r; } };
 `)();
 
 const wall = (extra = {}) => ({ a: { x: 0, y: 0 }, b: { x: 400, y: 0 }, t: 20, ...extra });
@@ -86,4 +90,24 @@ test('wiring: panel, whole-wall paint clears face paints, mirror / split / textu
   const b3 = fnSrcOf(src, 'build3D');
   assert.match(b3, /const skins = curt \? \[\] :/);
   assert.match(b3, /skin\(shp\)/, 'sloped wall tops get skins too');
+});
+
+test('face texture direction (#249): swap swaps tx, cleaning drops it without a finish, defaults untouched', () => {
+  const w = wall({ f1: 'tile', tx1: { a: 30, x: 20, y: 5 } });
+  H.cleanWallFaces(w); assert.deepStrictEqual(w.tx1, { a: 30, x: 20, y: 5 }); assert.strictEqual(H.wallTx(w, 2), null);
+  H.wallFaceSwap(w);
+  assert.ok(!('tx1' in w) && !('f1' in w)); assert.deepStrictEqual(w.tx2, { a: 30, x: 20, y: 5 }); assert.strictEqual(w.f2, 'tile');
+  H.wallFaceSwap(w); assert.deepStrictEqual(w.tx1, { a: 30, x: 20, y: 5 });
+  const n = wall({ tx1: { a: 90, x: 0, y: 0 }, tx2: { a: 0, x: 0, y: 0 }, f2: 'wood' }); H.cleanWallFaces(n);
+  assert.ok(!('tx1' in n) && !('tx2' in n), 'no finish -> dropped; all zero -> dropped');
+  const o = wall({ f1: 'tile' }); H.cleanWallFaces(o); assert.ok(!('tx1' in o) && !('tx2' in o), 'old wall unchanged');
+});
+
+test('face texture direction wiring: reset, 3D skins, split, panel', () => {
+  assert.match(src, /const WALL_FACE_KEYS = \['c1', 'c2', 'f1', 'f2', 'tx1', 'tx2'\]/, 'reset clears tx too');
+  const b3 = fnSrcOf(src, 'build3D');
+  assert.match(b3, /tx: fk \? wallTx\(w, i\) : null/); assert.match(b3, /wallTxUV\(geo, k\.tx, L \/ 2 \+ \(w\.po \|\| 0\)\)/);
+  assert.match(src, /function wallTexDirHtml\(/); assert.match(src, /wallTexDirHtml\(o, i, fc\.fin\)/);
+  assert.match(src, /\^tx\[axy\]\[12\]\$/);
+  assert.match(fnSrcOf(src, 'splitWallAt'), /splitWallTx\(w, nw, s\)/); assert.match(fnSrcOf(src, 'splitArcAt'), /splitWallTx\(w, nw, dm\)/);
 });

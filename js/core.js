@@ -2237,16 +2237,18 @@ function finishKind(kind) {
    (saat yönü, ekranda) döner ve desen (x, y) noktasından başlar. tx yoksa ya da hepsi 0 ise önceki davranış (genel eksenler, 0,0).
    2B: desene patternTransform (finishPolySvg); 3B: geometri UV'leri aynı dönüşümün tersiyle (txApplyUV). */
 const TX_MAX = 100000;
-function cleanTx(o) {
+function cleanTx(o, key = 'tx') {
   if (!o || typeof o !== 'object') return;
-  const t = o.tx;
-  if (!t || typeof t !== 'object') { delete o.tx; return; }
+  const t = o[key];
+  if (!t || typeof t !== 'object') { delete o[key]; return; }
   const a = ((+t.a || 0) % 360 + 360) % 360, x = +t.x || 0, y = +t.y || 0;
   const r = (v, m) => Math.round(Math.max(-TX_MAX, Math.min(TX_MAX, v)) * m) / m;
   const n = { a: r(a, 100) % 360, x: r(x, 10), y: r(y, 10) };
-  if (!n.a && !n.x && !n.y) delete o.tx; else o.tx = n;
+  if (!n.a && !n.x && !n.y) delete o[key]; else o[key] = n;
 }
-const txOf = o => { const t = o && o.tx; return t && (t.a || t.x || t.y) ? t : null; };
+const txOf = (o, key = 'tx') => { const t = o && o[key]; return t && (t.a || t.x || t.y) ? t : null; };
+// duvar yüzü (#249): w.tx1 / w.tx2 = { a, x, y } — x duvarın a ucundan boyunca (cm), y duvar tabanından yukarı (cm); yüz kaplaması yoksa yok sayılır
+const wallTx = (w, i) => txOf(w, 'tx' + i);
 // seçilen kenar p → q: desen kenara paralel, başlangıç p noktasında
 const txFromEdge = (p, q) => ({ a: ((Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI) % 360 + 360) % 360, x: p.x, y: p.y });
 // plan noktası → desen koordinatı (3B UV): R(-a) · (p - başlangıç)
