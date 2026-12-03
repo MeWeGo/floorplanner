@@ -73,6 +73,153 @@ function slopedWallPrismGeo(tpP, tpM, botP, botM, L, t) {
   geo.computeVertexNormals();
   return geo;
 }
+// nervür / kaset döşeme alt dişleri (#237): (s.pts, holes) üçgenlerine kırpılmış tek birleşik BufferGeometry
+function slabRibsGeo3D(s, holes, sp) {
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return null;
+  const contour = s.pts.map(p => new THREE.Vector2(p.x, p.y));
+  const holeArr = (holes || []).filter(h => h && h.length >= 3).map(h => h.map(q => new THREE.Vector2(q.x, q.y)));
+  const triIdx = THREE.ShapeUtils.triangulateShape(contour, holeArr);
+  if (!triIdx.length) return null;
+  const verts = [...s.pts];
+  const extEdge = new Set();
+  const addLoop = (start, len) => {
+    for (let i = 0; i < len; i++) {
+      const a = start + i, b = start + (i + 1) % len;
+      extEdge.add(a < b ? a + ',' + b : b + ',' + a);
+    }
+  };
+  addLoop(0, s.pts.length);
+  for (const h of holes || []) if (h && h.length >= 3) { const st = verts.length; verts.push(...h); addLoop(st, h.length); }
+  const isExt = (a, b) => extEdge.has(a < b ? a + ',' + b : b + ',' + a);
+
+  const a1 = axes[0], d1 = a1.dir, n1 = a1.n, hw = sp.ribW / 2;
+  const isWaffle = sp.st === 'waffle' && axes.length > 1;
+  const a2 = isWaffle ? axes[1] : null;
+  const uCuts = isWaffle ? a2.vs.map(u => [u - hw, u + hw]) : null;
+  const yTop = -sp.topT, yBot = -(sp.topT + sp.ribH);
+
+  const tris = [];
+  for (const [i0, i1, i2] of triIdx) {
+    let p0 = verts[i0], p1 = verts[i1], p2 = verts[i2], a = i0, b = i1, c = i2;
+    const area = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+    if (Math.abs(area) < 1e-3) continue;
+    if (area < 0) { const tp = p1; p1 = p2; p2 = tp; const ti = b; b = c; c = ti; }
+    const ps = [
+      { x: p0.x, y: p0.y, ext: isExt(a, b) ? 1 : 0 },
+      { x: p1.x, y: p1.y, ext: isExt(b, c) ? 1 : 0 },
+      { x: p2.x, y: p2.y, ext: isExt(c, a) ? 1 : 0 },
+    ];
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const q of ps) {
+      const u = q.x * d1.x + q.y * d1.y, v = q.x * n1.x + q.y * n1.y;
+      if (u < u0) u0 = u; if (u > u1) u1 = u;
+      if (v < v0) v0 = v; if (v > v1) v1 = v;
+    }
+    tris.push({ ps, u0, u1, v0, v1 });
+  }
+  if (!tris.length) return null;
+
+  const clipHalf = (poly, ax, ay, d, clipExt) => {
+    if (!poly.length) return poly;
+    const out = [], n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const A = poly[i], B = poly[(i + 1) % n];
+      const da = A.x * ax + A.y * ay - d, db = B.x * ax + B.y * ay - d;
+      const inA = da >= -1e-6, inB = db >= -1e-6;
+      if (inA && inB) out.push({ x: A.x, y: A.y, ext: A.ext });
+      else if (inA && !inB) {
+        out.push({ x: A.x, y: A.y, ext: A.ext });
+        const t = da / (da - db);
+        out.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, ext: clipExt });
+      } else if (!inA && inB) {
+        const t = da / (da - db);
+        out.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, ext: A.ext });
+      }
+    }
+    return out;
+  };
+
+  const pos = [];
+  const tri = (ax, ay, az, bx, by, bz, cx, cy, cz) => pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  const quad = (ax, ay, bx, by) => {
+    tri(ax, yTop, ay, bx, yTop, by, bx, yBot, by);
+    tri(ax, yTop, ay, bx, yBot, by, ax, yBot, ay);
+  };
+  const emitPoly = poly => {
+    const clean = [];
+    for (let i = 0; i < poly.length; i++) {
+      const A = poly[i], B = poly[(i + 1) % poly.length];
+      if (Math.hypot(B.x - A.x, B.y - A.y) > 1e-3) clean.push(A);
+    }
+    if (clean.length < 3) return;
+    let area = 0;
+    for (let i = 0; i < clean.length; i++) { const A = clean[i], B = clean[(i + 1) % clean.length]; area += A.x * B.y - B.x * A.y; }
+    if (area < 1e-2) return;
+    const p0 = clean[0];
+    for (let i = 1; i + 1 < clean.length; i++) tri(p0.x, yBot, p0.y, clean[i].x, yBot, clean[i].y, clean[i + 1].x, yBot, clean[i + 1].y);
+    for (let i = 0; i < clean.length; i++) {
+      const A = clean[i], B = clean[(i + 1) % clean.length];
+      if (!A.ext) continue;
+      if (A.ext === 2 && uCuts) {
+        const uA = A.x * d1.x + A.y * d1.y, uB = B.x * d1.x + B.y * d1.y, du = uB - uA;
+        if (Math.abs(du) > 1e-3) {
+          const ivs = subIntervals([[Math.min(uA, uB), Math.max(uA, uB)]], uCuts);
+          for (const [s0, s1] of ivs) {
+            const t0 = (du > 0 ? s0 - uA : uA - s1) / Math.abs(du);
+            const t1 = (du > 0 ? s1 - uA : uA - s0) / Math.abs(du);
+            quad(A.x + (B.x - A.x) * t0, A.y + (B.y - A.y) * t0, A.x + (B.x - A.x) * t1, A.y + (B.y - A.y) * t1);
+          }
+          continue;
+        }
+      }
+      quad(A.x, A.y, B.x, B.y);
+    }
+  };
+
+  const vClipFlag = isWaffle ? 2 : 1;
+  for (const vk of a1.vs) {
+    const lo = vk - hw, hi = vk + hw;
+    for (const tr of tris) {
+      if (tr.v1 <= lo + 1e-3 || tr.v0 >= hi - 1e-3) continue;
+      let q = clipHalf(tr.ps, n1.x, n1.y, lo, vClipFlag);
+      q = clipHalf(q, -n1.x, -n1.y, -hi, vClipFlag);
+      if (q.length >= 3) emitPoly(q);
+    }
+  }
+
+  if (isWaffle) {
+    const gaps = [];
+    let prev = a1.v0 - 1;
+    for (const vk of a1.vs) {
+      const g1 = vk - hw;
+      if (g1 - prev > 0.2) gaps.push([prev, g1]);
+      prev = vk + hw;
+    }
+    if (a1.v1 + 1 - prev > 0.2) gaps.push([prev, a1.v1 + 1]);
+    for (const uj of a2.vs) {
+      const uLo = uj - hw, uHi = uj + hw;
+      for (const tr of tris) {
+        if (tr.u1 <= uLo + 1e-3 || tr.u0 >= uHi - 1e-3) continue;
+        let qU = clipHalf(tr.ps, d1.x, d1.y, uLo, 1);
+        qU = clipHalf(qU, -d1.x, -d1.y, -uHi, 1);
+        if (qU.length < 3) continue;
+        for (const [g0, g1] of gaps) {
+          if (tr.v1 <= g0 + 1e-3 || tr.v0 >= g1 - 1e-3) continue;
+          let q = clipHalf(qU, n1.x, n1.y, g0, 0);
+          q = clipHalf(q, -n1.x, -n1.y, -g1, 0);
+          if (q.length >= 3) emitPoly(q);
+        }
+      }
+    }
+  }
+
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
 function build3D(keepCam = false) {
   req3D();
   sync3DFloors();
@@ -243,19 +390,27 @@ function build3D(keepCam = false) {
     // +0.2 cm (ve çakışmada katman başına +0.1) otomatik plakayla aynı düzlemde titremesin; odalar +0.6'da kalır
     const slabs = (f.slabs || []).filter(s => s.pts && s.pts.length >= 3), slabLv = stackLevels(slabs, 'slab');
     slabs.forEach((s, si) => {
-      const t = clamp(+s.t || 20, 5, 100), sc = s.color || (lt ? '#c9c3b8' : '#3a4352'), kind = finishKind(s.floor);
-      if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1, Math.min(t, 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
+      const sp = slabP(s), t = sp.totalT, plateT = sp.st === 'solid' ? clamp(+s.t || 20, 5, 100) : sp.topT, sc = s.color || (lt ? '#c9c3b8' : '#3a4352'), kind = finishKind(s.floor);
+      if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1, Math.min(clamp(+s.t || 20, 5, 100), 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
       let top = mat(sc), water = null;
       if (kind && det) {
         const fm = floorMat(kind, sc, lt, { floorTex, texs }); extraMats.push(fm);
         if (kind === 'water') { water = fm; top = mat(waterBed(sc)); } else top = fm;
       }
-      const shp = withHoles(new THREE.Shape(s.pts.map(p => new THREE.Vector2(p.x, p.y))), s.pts);
+      const holes = voidHoles([...(f.voids || []), ...glassCuts.filter(r => r !== s)], s.pts);
+      const shp = new THREE.Shape(s.pts.map(p => new THREE.Vector2(p.x, p.y)));
+      for (const h of holes) shp.holes.push(new THREE.Path(h.map(q => new THREE.Vector2(q.x, q.y))));
       const slope = surfSloped(s); // eğimli döşeme: yükseklik noktalarından üçgen ağı (sabit kalınlık)
-      let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: t, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
-      const m = new THREE.Mesh(geo, [top, mat(shade(sc, -0.25))]);
+      let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: plateT, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
+      const sideMat = mat(shade(sc, -0.25));
+      const m = new THREE.Mesh(geo, [top, sideMat]);
       m.position.y = elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1;
-      m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id; S.add(m); // 3B'de seçilebilir (#82)
+      m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id;
+      if (!slope && sp.st !== 'solid') {
+        const rGeo = slabRibsGeo3D(s, holes, sp);
+        if (rGeo) { const rm = new THREE.Mesh(rGeo, sideMat); rm.receiveShadow = true; rm.castShadow = true; rm.userData.slabRibs = true; m.add(rm); }
+      }
+      S.add(m); // 3B'de seçilebilir (#82)
       if (water && !slope) addWater(shp, m.position.y + 0.25, water);
     });
     // mobilya bir serbest döşemenin üstündeyse o döşemenin kotuna oturur (en üstteki döşeme kazanır)

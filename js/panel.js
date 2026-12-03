@@ -240,11 +240,23 @@ function renderProps() {
     // serbest döşeme (#22) / döşeme boşluğu (#23): ad, tür/malzeme, konum-boyut, alan
     h += fld(L('Ad', 'Name'), k, 'name', o.name || '', { type: 'text' });
     if (k === 'slab') {
+      const sp = slabP(o), isGlass = o.floor === 'glass';
       h += fld(L('Kaplama', 'Finish'), 'slab', 'floor', o.floor || 'none', { sel: floorOpts() }) + `<div class="row"><button class="btn sm" data-act="texadd">${L('🎨 Doku oluştur / yükle…', '🎨 Create / upload texture…')}</button></div>` + glassFld('slab', o)
-        + fld(L('Renk', 'Color'), 'slab', 'color', o.color || '#cbd5e1', { type: 'color' })
-        + fld(L('Kalınlık (cm)', 'Thickness (cm)'), 'slab', 't', o.t ?? 20, { min: 5, max: 100 })
-        + fld(L('Kot farkı (cm)', 'Level offset (cm)'), 'slab', 'off', o.off || 0, { min: -SLAB_OFF_MAX, max: SLAB_OFF_MAX });
-      if (n === 1 && o.floor !== 'glass') h += slopePanelHtml(o); // eğimli döşeme (teras, rampa, eğimli zemin)
+        + fld(L('Renk', 'Color'), 'slab', 'color', o.color || '#cbd5e1', { type: 'color' });
+      if (!isGlass) h += fld(L('Döşeme türü', 'Slab type'), 'slab', 'st', sp.st, { sel: Object.fromEntries(Object.entries(SLAB_TYPES).map(([id, [tr, en]]) => [id, L(tr, en)])) });
+      if (isGlass || sp.st === 'solid') {
+        h += fld(L('Kalınlık (cm)', 'Thickness (cm)'), 'slab', 't', o.t ?? 20, { min: 5, max: 100 });
+      } else {
+        h += fld(L('Üst plak (cm)', 'Topping (cm)'), 'slab', 'topT', sp.topT, { min: SLAB_TOPT_MIN, max: SLAB_TOPT_MAX })
+          + fld(L('Diş yüksekliği (cm)', 'Rib depth (cm)'), 'slab', 'ribH', sp.ribH, { min: SLAB_RIBH_MIN, max: SLAB_RIBH_MAX })
+          + fld(L('Diş genişliği (cm)', 'Rib width (cm)'), 'slab', 'ribW', sp.ribW, { min: SLAB_RIBW_MIN, max: SLAB_RIBW_MAX })
+          + fld(sp.st === 'waffle' ? L('Diş aralığı 1 (cm)', 'Rib spacing 1 (cm)') : L('Diş aralığı (cm)', 'Rib spacing (cm)'), 'slab', 'ribS', sp.ribS, { min: Math.max(SLAB_RIBS_MIN, sp.ribW + 5), max: SLAB_RIBS_MAX, step: 5 })
+          + (sp.st === 'waffle' ? fld(L('Diş aralığı 2 (cm)', 'Rib spacing 2 (cm)'), 'slab', 'ribS2', sp.ribS2, { min: Math.max(SLAB_RIBS_MIN, sp.ribW + 5), max: SLAB_RIBS_MAX, step: 5 }) : '')
+          + fld(L('Yön açısı (°)', 'Orientation (°)'), 'slab', 'ribAng', sp.ribAng, { min: 0, max: 180, step: 15 })
+          + `<div class="stat"><span>${L('Toplam kalınlık', 'Total depth')}</span><b>${fmtLen(sp.totalT)}</b></div>`;
+      }
+      h += fld(L('Kot farkı (cm)', 'Level offset (cm)'), 'slab', 'off', o.off || 0, { min: -SLAB_OFF_MAX, max: SLAB_OFF_MAX });
+      if (n === 1 && !isGlass) h += slopePanelHtml(o); // eğimli döşeme (teras, rampa, eğimli zemin)
       if (o.color) h += `<div class="row"><button class="btn sm" data-act="slabcolreset">${L('↺ Varsayılan renk', '↺ Default colour')}</button></div>`;
     } else h += fld(L('Tür', 'Type'), 'void', 'type', o.type || 'stair', { sel: Object.fromEntries(Object.entries(VOID_TYPES).map(([id, [tr, en]]) => [id, L(tr, en)])) })
       + (isRoofVoid(o) ? `<p class="muted" style="margin:0 0 6px">${L('Bu kattaki çatıyı deler (çatı ışığı, teras çıkışı); kat döşemesine dokunmaz.', 'Cuts the roof on this floor (skylight, roof hatch); the floor slab stays closed.')}</p>` : fld(L('Çukur derinliği (cm)', 'Pit depth (cm)'), 'void', 'dep', +o.dep || 0, { min: 0, max: VOID_DEP_MAX, step: 10 })
@@ -313,7 +325,7 @@ const PROPS_BASIC = {
   op: ['type', 'w', 'h', 'sill'],
   furn: ['label', 'w', 'd', 'h', 'rot', 'color', 'roofType', 'pitch', 'stairType', 'stepN', 'rampType', 'lon', 'lm'],
   room: ['name', 'floor', 'color'],
-  slab: ['floor', 't', 'off'],
+  slab: ['floor', 'st', 't', 'topT', 'ribH', 'ribW', 'ribS', 'ribS2', 'ribAng', 'off'],
   text: ['text', 'size', 'color', 'rot'],
 };
 /* "Diğer ayarlar" bölümündeki alanları sırasını bozmadan alt başlıklarla gruplar: yalnız ilk geçişte
@@ -345,7 +357,7 @@ const PROPS_ADV_GROUPS = {
   roofType: 'struct', pitch: 'struct', ridge: 'struct', ridgeDir: 'struct', hip: 'struct', over: 'struct', th: 'struct',
   rooffit: 'struct', roofhipauto: 'struct',
   rampType: 'struct', rampfit: 'struct',
-  slabT: 'struct', dep: 'struct', curb: 'struct', setback: 'struct', sb: 'struct', zt: 'struct',
+  slabT: 'struct', st: 'struct', topT: 'struct', ribH: 'struct', ribW: 'struct', ribS: 'struct', ribS2: 'struct', ribAng: 'struct', dep: 'struct', curb: 'struct', setback: 'struct', sb: 'struct', zt: 'struct',
   open: 'struct', type: 'struct', sill: 'struct', opflip: 'struct', opside: 'struct', closed: 'struct', r: 'struct',
   lon: 'light', lm: 'light', lk: 'light', lcol: 'light', beam: 'light',
   lmset: 'light', lightcolreset: 'light', roomlights: 'light',
@@ -387,7 +399,7 @@ function propsSections(el) {
 }
 /* Ölçü satırı: G × D × Y gibi birlikte düşünülen sayı alanları tek satırda, kısa etiket üstte, birim alanın içinde.
    Yalnız panelin üst düzeyindeki (temel) alanlara uygulanır; input düğümleri taşınır, işleyiciler aynen çalışır. */
-const PROPS_GRID = { wall: [['len', 't', 'h']], op: [['w', 'h', 'sill']], furn: [['w', 'd', 'h']], slab: [['t', 'off']], text: [['size', 'rot']] };
+const PROPS_GRID = { wall: [['len', 't', 'h']], op: [['w', 'h', 'sill']], furn: [['w', 'd', 'h']], slab: [['t', 'off'], ['topT', 'ribH'], ['ribW', 'ribS']], text: [['size', 'rot']] };
 function propsGrid(el, k) {
   for (const grp of PROPS_GRID[k] || []) {
     const rows = grp.map(p => [...el.children].find(n => n.matches('label.f') && n.querySelector(`input[data-p="${p}"]:not([type=checkbox]):not([type=color])`))).filter(Boolean);
@@ -714,6 +726,7 @@ function applyProp(t, final) {
       else if (p === 'rd') { const h0 = rb.y1 - rb.y0 || 1, sc = Math.max(20, v) / h0; o.pts = o.pts.map(q => ({ x: q.x, y: Math.round(rb.y0 + (q.y - rb.y0) * sc) })); xfHp(o, o, q => ({ x: q.x, y: rb.y0 + (q.y - rb.y0) * sc })); }
     } else if (k === 'slab' && p === 't') { o.t = clamp(v, 5, 100); }
     else if (k === 'slab' && p === 'off') { o.off = clamp(v, -SLAB_OFF_MAX, SLAB_OFF_MAX); }
+    else if (k === 'slab' && ['st', 'topT', 'ribH', 'ribW', 'ribS', 'ribS2', 'ribAng'].includes(p)) { o[p] = v; cleanSlabStruct(o); }
     else if (k === 'wall' && p === 'mul') { if (!final) continue; const m = clamp(Math.round(v), 20, 1000); delete o.mulN; if (m === MUL_DEF) delete o.mul; else o.mul = m; }
     else if (k === 'wall' && p === 'mulN') { if (!final) continue; o.mulN = clamp(Math.round(v), 0, 200); }
     else if (k === 'wall' && p === 'wt') { const was = o.wt; setWallType(o, v); if (v === 'fence' && was !== 'fence' && ui.fenceFs) setFenceStyle(o, ui.fenceFs); } // yeni çit son seçilen stili alır
@@ -760,7 +773,7 @@ function applyProp(t, final) {
   if (final && k === 'op' && ['w', 'h', 'sill'].includes(p)) os.forEach(x => rememberOpSize(x.o));
   if (final && k === 'draft' && ['w', 'dash', 'color'].includes(p)) draftUi()[p] = v; // sonraki çizim aynı stille başlar
   if (k === 'zone') { for (const { o } of os) if (o.zt) cleanZone(o); if (p === 'zt') ui.zoneT = v; if (final && (p === 'zt' || p === 'color')) { commit(); return renderProps(); } } // arsa / dış zemin (#150): varsayılanlar düşer, son tür hatırlanır
-  if (final) { commit(); if (['type', 'mat', 'floor', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
+  if (final) { commit(); if (['type', 'mat', 'floor', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'slab' && ['st', 'topT', 'ribH', 'ribW', 'ribS', 'ribS2', 'ribAng'].includes(p)) || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
 }
 $('#props').addEventListener('input', e => { if (e.target.dataset.p && e.target.type !== 'checkbox') applyProp(e.target, false); });
 $('#props').addEventListener('change', e => { if (e.target.dataset.p) { applyProp(e.target, true); if (e.target.dataset.k === 'layer') renderProps(); } });

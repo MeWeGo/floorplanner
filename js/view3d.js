@@ -894,7 +894,7 @@ function walkGroundAt(lv, p, z) {
       for (const z of L.zs || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(p, z.pts)) take(g0 + 2 + (+z.curb || 0), g0); // dış zemin (#150): bordür kadar yüksek
     }
     else if (!vd) { if (!sunk) take(base, L.gnd !== undefined ? L.gnd : null); } else if (+vd.dep > 0) take(base - +vd.dep, null); // çukur boşluğun tabanı
-    for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (+s.t || 20) : null);
+    for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (typeof slabP === 'function' ? slabP(s).totalT : (+s.t || 20)) : null);
     for (const r of f.rooms || []) if (surfSloped(r) && pointInPoly(p, r.pts)) take(base + surfZAt(r, p.x, p.y), null); // eğimli oda zemini
     for (const o of f.furn || []) {
       if (o.k !== 'stairs' && o.k !== 'ramp') continue;

@@ -266,6 +266,29 @@ function slopeSvg(o) {
   }
   return s;
 }
+// nervür / kaset döşeme 2B izdüşüm çizgileri (#237): diş kenarları döşeme sınırına kırpılır, renkler pal()'den
+function slabRibLinesSvg(s, C, z) {
+  const sp = slabP(s);
+  if (sp.st === 'solid' || finishKind(s.floor) === 'glass') return '';
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return '';
+  const hw = sp.ribW / 2;
+  let d = '';
+  for (const ax of axes) {
+    for (const v of ax.vs) {
+      for (const off of [-hw, hw]) {
+        const O = { x: ax.n.x * (v + off), y: ax.n.y * (v + off) };
+        for (const [t0, t1] of lineCutIntervals(s.pts, O, ax.dir)) {
+          const x0 = O.x + ax.dir.x * t0, y0 = O.y + ax.dir.y * t0;
+          const x1 = O.x + ax.dir.x * t1, y1 = O.y + ax.dir.y * t1;
+          d += `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`;
+        }
+      }
+    }
+  }
+  if (!d) return '';
+  return `<path d="${d}" fill="none" stroke="${C.sub}" stroke-opacity="${C.outline ? 0.78 : 0.58}" stroke-width="${Math.max(0.8, 1 / z)}" stroke-dasharray="${5 / z} ${3 / z}" pointer-events="none"/>`;
+}
 // data-low: yalnızca üstünde başka nesne yoksa seçilir (boşluk 1, döşeme 2; üst üste binerlerse küçük olan önce — lowArea)
 function slabSvg(s, live) {
   if (!s.pts || s.pts.length < 3) return '';
@@ -274,6 +297,7 @@ function slabSvg(s, live) {
   let out = `<polygon points="${pts}" fill="${s.color || C.sub}" fill-opacity="${C.outline ? 0 : (s.color ? 0.35 : 0.12)}" ${hit}/>`;
   const fk = finishKind(s.floor);
   if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (s.st && s.st !== 'solid' && typeof slabRibLinesSvg === 'function') out += slabRibLinesSvg(s, C, z);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${Math.max(1.5, 1.5 / z)}" stroke-dasharray="${6 / z} ${3 / z}" pointer-events="none"/>`;
   if (s.name) {
     const c = polyCentroid(s.pts), fs = clamp(Math.sqrt(Math.abs(polyArea(s.pts))) / 16, 12, 26);

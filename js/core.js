@@ -265,6 +265,105 @@ function zoneSetback(o) {
   return out;
 }
 /* ZONE-PARAM:END */
+/* SLAB-STRUCT:BEGIN — yapısal döşeme türleri (#237): saf JS, mcp/server.js ile birebir aynı (tests/slab-struct.test.js karşılaştırır).
+   Floor.slabs[i] isteğe bağlı yapısal alanlar: st ('solid' varsayılan, yok = düz plak | 'ribbed' nervür | 'waffle' kaset),
+   topT (üst plak kalınlığı, cm), ribH (diş yüksekliği, cm), ribW (diş genişliği, cm), ribS (diş aralığı, cm),
+   ribS2 (kaset ikinci aralığı, cm; yok = ribS ile kare kaset), ribAng (yön açısı, 0..180°). */
+const SLAB_TYPES = { solid: ['Plak (düz)', 'Solid'], ribbed: ['Nervür (dişli)', 'Ribbed (one-way)'], waffle: ['Kaset', 'Waffle (coffered)'] };
+const SLAB_TOPT_DEF = 7, SLAB_TOPT_MIN = 3, SLAB_TOPT_MAX = 50;
+const SLAB_RIBH_DEF = 25, SLAB_RIBH_MIN = 5, SLAB_RIBH_MAX = 150;
+const SLAB_RIBW_DEF = 15, SLAB_RIBW_MIN = 5, SLAB_RIBW_MAX = 60;
+const SLAB_RIBS_DEF = 60, SLAB_RIBS_MIN = 20, SLAB_RIBS_MAX = 400;
+const SLAB_RIB_MAX = 140;
+function slabP(s) {
+  const st = s && SLAB_TYPES[s.st] ? s.st : 'solid';
+  const cl = (v, lo, hi, d) => { const n = +v; return Number.isFinite(n) && v !== null && v !== '' ? Math.round(Math.max(lo, Math.min(hi, n)) * 10) / 10 : d; };
+  const topT = cl(s && s.topT, SLAB_TOPT_MIN, SLAB_TOPT_MAX, SLAB_TOPT_DEF);
+  const ribH = cl(s && s.ribH, SLAB_RIBH_MIN, SLAB_RIBH_MAX, SLAB_RIBH_DEF);
+  const ribW = cl(s && s.ribW, SLAB_RIBW_MIN, SLAB_RIBW_MAX, SLAB_RIBW_DEF);
+  const sMin = Math.max(SLAB_RIBS_MIN, ribW + 5);
+  const ribS = cl(s && s.ribS, sMin, SLAB_RIBS_MAX, Math.max(sMin, SLAB_RIBS_DEF));
+  const hasS2 = st === 'waffle' && s && s.ribS2 != null && s.ribS2 !== '' && Number.isFinite(+s.ribS2);
+  const ribS2 = hasS2 ? cl(s.ribS2, sMin, SLAB_RIBS_MAX, ribS) : ribS;
+  const rawA = +(s && s.ribAng);
+  const normA = Number.isFinite(rawA) ? Math.round((((rawA % 180) + 180) % 180) * 10) / 10 : 0;
+  const ribAng = normA >= 180 ? 0 : normA;
+  const solidT = cl(s && s.t, 5, 100, 20);
+  const totalT = st === 'solid' ? solidT : Math.round((topT + ribH) * 10) / 10;
+  return { st, topT, ribH, ribW, ribS, ribS2, ribAng, totalT };
+}
+function cleanSlabStruct(s) {
+  if (!s || typeof s !== 'object') return;
+  const sp = slabP(s);
+  if (sp.st === 'solid') {
+    delete s.st; delete s.topT; delete s.ribH; delete s.ribW; delete s.ribS; delete s.ribS2; delete s.ribAng;
+    return;
+  }
+  s.st = sp.st;
+  if (sp.topT !== SLAB_TOPT_DEF) s.topT = sp.topT; else delete s.topT;
+  if (sp.ribH !== SLAB_RIBH_DEF) s.ribH = sp.ribH; else delete s.ribH;
+  if (sp.ribW !== SLAB_RIBW_DEF) s.ribW = sp.ribW; else delete s.ribW;
+  const sDef = Math.max(SLAB_RIBS_MIN, sp.ribW + 5, SLAB_RIBS_DEF);
+  if (sp.ribS !== sDef) s.ribS = sp.ribS; else delete s.ribS;
+  if (sp.st === 'waffle' && sp.ribS2 !== sp.ribS) s.ribS2 = sp.ribS2; else delete s.ribS2;
+  if (sp.ribAng) s.ribAng = sp.ribAng; else delete s.ribAng;
+}
+function slabRibAxes(pts, sp) {
+  if (!pts || pts.length < 3 || sp.st === 'solid') return [];
+  const rad = sp.ribAng * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
+  const axis = (dir, n, spacing) => {
+    let v0 = Infinity, v1 = -Infinity;
+    for (const p of pts) { const v = p.x * n.x + p.y * n.y; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    const span = v1 - v0; if (span < 1) return null;
+    const step = Math.max(spacing, span / SLAB_RIB_MAX), mid = (v0 + v1) / 2, hw = sp.ribW / 2;
+    const kMax = Math.floor((span / 2 + hw - 0.5) / step);
+    const vs = [];
+    for (let k = -kMax; k <= kMax; k++) { const v = mid + k * step; if (v + hw > v0 + 0.5 && v - hw < v1 - 0.5) vs.push(v); }
+    return { dir, n, vs, step, v0, v1 };
+  };
+  const d1 = { x: c, y: sn }, n1 = { x: -sn, y: c };
+  const out = [];
+  const a1 = axis(d1, n1, sp.ribS); if (a1 && a1.vs.length) out.push(a1);
+  if (sp.st === 'waffle') {
+    const a2 = axis(n1, d1, sp.ribS2); if (a2 && a2.vs.length) out.push(a2);
+  }
+  return out;
+}
+function slabSectionRibIvs(s, O, u, slabIvs) {
+  const sp = slabP(s);
+  if (sp.st === 'solid' || !slabIvs || !slabIvs.length) return [];
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return [];
+  const hw = sp.ribW / 2, raw = [];
+  for (const ax of axes) {
+    const un = u.x * ax.n.x + u.y * ax.n.y, vO = O.x * ax.n.x + O.y * ax.n.y;
+    if (Math.abs(un) > 1e-4) {
+      for (const v of ax.vs) {
+        const a = (v - hw - vO) / un, b = (v + hw - vO) / un;
+        raw.push(a < b ? [a, b] : [b, a]);
+      }
+    } else if (ax.vs.some(v => Math.abs(vO - v) <= hw + 1e-4)) {
+      for (const iv of slabIvs) raw.push([iv[0], iv[1]]);
+    }
+  }
+  if (!raw.length) return [];
+  raw.sort((a, b) => a[0] - b[0]);
+  const merged = [raw[0].slice()];
+  for (let i = 1; i < raw.length; i++) {
+    const last = merged[merged.length - 1];
+    if (raw[i][0] <= last[1] + 0.05) last[1] = Math.max(last[1], raw[i][1]);
+    else merged.push(raw[i].slice());
+  }
+  const out = [];
+  for (const [a0, a1] of slabIvs) {
+    for (const [b0, b1] of merged) {
+      const c0 = Math.max(a0, b0), c1 = Math.min(a1, b1);
+      if (c1 - c0 > 0.2) out.push([c0, c1]);
+    }
+  }
+  return out;
+}
+/* SLAB-STRUCT:END */
 /* LIGHT-PARAM:BEGIN — aydınlatma elemanları (#120): saf JS, mcp/server.js ile birebir aynı (tests/lights.test.js karşılaştırır).
    Alanların hepsi isteğe bağlı, eski projeler değişmez: lon (0 = kapalı; yoksa açık), lm (lümen), lk (Kelvin) ya da lcol (özel renk),
    beam (spot açısı). Tek okuyucu lightP(o); temizleyici cleanLight(o). Tavan montajı mount: 'ceil' (kat yüksekliğini izler) ayrı bir alan. */
@@ -2054,7 +2153,7 @@ function normalizeProject(P) {
   cleanSite(P); // konum + plan kuzeyi (#205)
   cleanQty(P); // metraj birim fiyatları (#199)
   P.floors.forEach(f => { for (const k in KINDS) f[k] = f[k] || []; for (const k in KINDS) for (const o of f[k]) if (o) { if (o.hidden) o.hidden = true; else delete o.hidden; } f.groups = f.groups || []; f.slabFloor = f.slabFloor || 'none'; if (f.slabColor === undefined) f.slabColor = null; for (const o of f.ops) if (o.open == null) o.open = 0; for (const w of f.walls) { if (!w.wt) w.wt = 'solid'; cleanFence(w); cleanAcc(w); cleanBel(w); cleanWallFaces(w); cleanBulge(w); if (w.top != null) { const tp = cleanWallTop(w.top); if (tp) { w.top = tp; w.h = Math.max(...tp.flatMap(p => p.length >= 3 ? [p[1], p[2]] : [p[1]])); } else delete w.top; } }
-    for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); }
+    for (const s of f.slabs) { if (!(s.t > 0)) s.t = 20; s.floor = s.floor || 'concrete'; s.off = +s.off || 0; cleanSurfHp(s); cleanSlabStruct(s); }
     for (const r of f.rooms) cleanSurfHp(r);
     for (const z of f.zones || []) cleanZone(z); // arsa / dış zemin (#150)
     if (f.lvl != null) { const n = typeof f.lvl === 'number' || (typeof f.lvl === 'string' && f.lvl.trim()) ? +f.lvl : NaN; if (Number.isFinite(n)) f.lvl = clamp(Math.round(n), -FLOOR_LVL_MAX, FLOOR_LVL_MAX); else delete f.lvl; } // kat kotu
