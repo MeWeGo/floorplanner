@@ -793,6 +793,7 @@ function onPropsClick(e) {
   if (a === 'unhideall') return unhideAll();
   if (a === 'copy') { copySel(); return renderProps(); }
   if (a === 'paste') return paste(false);
+  if (a === 'pasteInPlace') return paste(false, 'place');
   if (a === 'flipH' || a === 'flipV') return flipSel(a === 'flipH' ? 'h' : 'v');
   if (a === 'archview') return archModal('elev:south');
   if (a === 'floorlvlreset') { delete F().lvl; commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; } // kat yeniden alttakinin üstüne dizilir

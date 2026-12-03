@@ -566,6 +566,14 @@ const OBJ_ACTIONS = [
     run: c => paste(false, c.worldPt && !c.hasSel && !c.in3d ? c.worldPt : null)
   },
   {
+    id: 'pasteInPlace', act: 'pasteInPlace', cmed: 'pasteInPlace', group: 'edit', icon: '📌', key: 'Ctrl+Shift+V',
+    label: ['Yerine yapıştır', 'Paste in place'],
+    tip: ['Kopyalanan nesneleri özgün X/Y konumuna yapıştır', 'Paste copied objects at their exact original XY coordinates'],
+    cmd: { in3d: true, alias: 'paste exact origin original floor kat yapıştır yerine aynı konum' },
+    when: (c, surf) => c.hasClip && c.hasSel && surf !== 'panel',
+    run: () => paste(false, 'place')
+  },
+  {
     id: 'dup', group: 'edit', cmed: 'dup', icon: '⧉', key: 'Ctrl+D',
     label: ['Çoğalt', 'Duplicate'],
     cmd: { in3d: false, alias: 'copy kopyala' },
@@ -625,6 +633,13 @@ const OBJ_ACTIONS = [
     disabled: c => !c.hasClip,
     when: c => !c.hasSel && (!c.in3d || c.hasClip),
     run: c => paste(false, c.worldPt && !c.in3d ? c.worldPt : null)
+  },
+  {
+    id: 'pasteInPlaceCanvas', act: 'pasteInPlace', cmed: 'pasteInPlace', group: 'canvas', icon: '📌', key: 'Ctrl+Shift+V',
+    label: ['Yerine yapıştır', 'Paste in place'],
+    tip: ['Kopyalanan nesneleri özgün X/Y konumuna yapıştır', 'Paste copied objects at their exact original XY coordinates'],
+    when: c => !c.hasSel && c.hasClip,
+    run: () => paste(false, 'place')
   },
   {
     id: 'selall', group: 'canvas', icon: '⬚', key: 'Ctrl+A', touchId: 'all',
