@@ -54,7 +54,7 @@ function parts3D(g, o, C) {
     let mesh;
     if (p.type === 'extrude' && p.pts) {
       const geo = new THREE.ExtrudeGeometry(new THREE.Shape(p.pts.map(q => new THREE.Vector2(q.x, -q.y))), { depth: p.h, bevelEnabled: false });
-      const tl = tex && C.det !== 0 ? surfTile(tex) : null; // ekstrüzyon UV'si cm cinsinden: desen tekrarına böl
+      const tl = tex ? surfTile(tex) : null; // ekstrüzyon UV'si cm cinsinden: desen tekrarına böl
       if (tl && tl[0] && tl[1]) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tl[0], uv.getY(i) / tl[1]); }
       geo.rotateX(-Math.PI / 2); mesh = new THREE.Mesh(geo, m); mesh.position.set(p.x, p.z, p.y);
     } else {
