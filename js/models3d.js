@@ -242,7 +242,7 @@ function floorMat(kind, color, lt, C) {
 const waterBed = c => mixHex(c, '#0c4a6e', 0.7);
 /* ---------- Model yüzeyleri: alt parça malzemeleri ve prosedürel dokular (#93) ----------
    Mobilya ve doğrama alt parçaları renklerini sf(tür, renk) ile etiketler. Tür, CAD görünümünde Lambert / Phong
-   malzemesini ve (detay açıkken, C.det) tek bir paylaşılan prosedürel dokuyu seçer; gerçekçi görünüm (realLook) aynı
+   malzemesini ve (detay seviyesinden bağımsız, #253) tek bir paylaşılan prosedürel dokuyu seçer; gerçekçi görünüm (realLook) aynı
    türden pürüzlülük / metal / kabartma değerini alır. Dokular renk taşımaz (açık gri desen): malzeme rengi (o.color,
    op.color, op.frameCol …) çarparak boyar, böylece her tür için sahnede tek bir CanvasTexture vardır ve kullanıcı rengi
    her iki temada da aynı çalışır. Kutu / silindir / küre UV'leri cm'ye göre ölçeklenir (surfGeo): desen parçanın
@@ -410,7 +410,7 @@ function surfMat(kind, color, op, C) {
   const key = 'S|' + kind + '|' + color + '|' + (op || '');
   if (C.cache[key]) return C.cache[key];
   const id = texIdOf(kind), sp = SURF[kind] || (id ? [0.7, 0, 0.3, 0] : SURF.plastic);
-  const map = C.det && surfTile(kind) ? surfTexture(kind, C) : null, tint = id && map ? 0xffffff : color, side = THREE.DoubleSide;
+  const map = surfTile(kind) ? surfTexture(kind, C) : null, tint = id && map ? 0xffffff : color, side = THREE.DoubleSide;
   const see = kind === 'glass' || kind === 'water' || op, tr = see ? { transparent: true, opacity: op || (kind === 'water' ? 0.72 : 0.35), depthWrite: !(kind === 'glass' || kind === 'water') } : {};
   let m;
   if (kind === 'ember') m = new THREE.MeshBasicMaterial({ color, side });     // köz: ışıktan bağımsız parlak
@@ -423,7 +423,7 @@ function surfMat(kind, color, op, C) {
 // cm ölçekli UV'li birim geometri (dokulu türler için): ex / ey / ez = parçanın x / yükseklik / z boyu (cm).
 // Ölçek mesh.scale'de kalır, yalnızca UV'ler desen tekrarına göre büyür; aynı tekrar oranları tek geometriyi paylaşır.
 function surfGeo(type, ex, ey, ez, c, C) {
-  const s = surfOf(c); if (!s || !C.det) return null;
+  const s = surfOf(c); if (!s) return null;
   const tl = surfTile(s.fk); if (!tl || !tl[0] || !tl[1]) return null;       // dokusuz ya da gerilen (halı) tür: birim UV
   const q = v => Math.max(0.125, Math.round(v * 8) / 8), [tu, tv] = tl;
   let S;
@@ -529,7 +529,7 @@ function roof3D(g, o, C) {
   const topCol = (cTop && compLayerCol(cTop)) || o.color || '#b45309';
   if (pos.length) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (tl) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, C.mat(kind && C.det ? sf(kind, topCol) : topCol)); m.castShadow = m.receiveShadow = true; g.add(m);
+    const m = new THREE.Mesh(geo, C.mat(kind ? sf(kind, topCol) : topCol)); m.castShadow = m.receiveShadow = true; g.add(m);
   }
   if (bPos.length) {
     const bGeo = new THREE.BufferGeometry(); bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3)); bGeo.computeVertexNormals();

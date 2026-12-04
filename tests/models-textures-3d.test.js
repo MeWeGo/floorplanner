@@ -390,7 +390,7 @@ function makeSurfEnv() {
   return fn(documentStub, THREEStub);
 }
 
-test('(7) surfMat caches materials, shares textures across tints, sets userData.fk, and skips textures at det=0', () => {
+test('(7) surfMat caches materials, shares textures across tints, sets userData.fk, and keeps textures at det=0 (#253)', () => {
   const E = makeSurfEnv();
   const C = { cache: {}, texs: [], stex: {}, geo: {}, det: 1 };
 
@@ -421,13 +421,15 @@ test('(7) surfMat caches materials, shares textures across tints, sets userData.
 
   const C0 = { cache: {}, texs: [], stex: {}, geo: {}, det: 0 };
   const wDet0 = E.surfMat('wood', '#b08968', 0, C0);
-  assert.strictEqual(wDet0.map, null, 'det=0 material must have no map');
-  assert.strictEqual(C0.texs.length, 0, 'det=0 must not create textures');
+  const wDet0b = E.surfMat('wood', '#8a6a4f', 0, C0);
+  assert.ok(wDet0.map, 'det=0 (large plan) material keeps its texture (#253)');
+  assert.strictEqual(wDet0b.map, wDet0.map, 'det=0 textures stay shared across tints');
+  assert.strictEqual(C0.texs.length, 1, 'det=0 still makes one texture per kind');
 });
 
 // ---------- (8) surfGeo UV scaling & caching ----------
 
-test('(8) surfGeo scales UVs by SURF_TILE, caches by proportions, and returns null when untextured/stretched/det=0', () => {
+test('(8) surfGeo scales UVs by SURF_TILE, caches by proportions, and returns null when untextured/stretched (also at det=0, #253)', () => {
   const E = makeSurfEnv();
   const C = { cache: {}, texs: [], stex: {}, geo: {}, det: 1 };
 
@@ -447,7 +449,8 @@ test('(8) surfGeo scales UVs by SURF_TILE, caches by proportions, and returns nu
   assert.strictEqual(E.surfGeo('box', 160, 40, 80, E.sf('rug', '#fca5a5'), C), null, 'rug (stretched) returns null');
 
   const C0 = { cache: {}, texs: [], stex: {}, geo: {}, det: 0 };
-  assert.strictEqual(E.surfGeo('box', 160, 40, 80, E.sf('wood', '#b08968'), C0), null, 'det=0 returns null');
+  assert.ok(E.surfGeo('box', 160, 40, 80, E.sf('wood', '#b08968'), C0), 'det=0 (large plan) keeps cm-scaled UVs (#253)');
+  assert.strictEqual(E.surfGeo('box', 160, 40, 80, E.sf('chrome', '#d6dbe1'), C0), null, 'det=0 chrome still null');
 });
 
 // ---------- (9) Source guards ----------
@@ -595,4 +598,15 @@ test('(15) deskPC catalogue row in app.js matches mcp/server.js CATALOG', () => 
   const sRow = serverCatalog.find(c => c.id === 'deskPC');
   assert.ok(sRow, 'deskPC missing from mcp/server.js CATALOG');
   assert.deepStrictEqual(sRow, BYID.deskPC);
+});
+
+// ---------- (16) #253: textures do not depend on the detail level ----------
+
+test('(16) build3D texture gates ignore det (#253), geometry gates still use it', () => {
+  const b = fnSrc('build3D');
+  assert.ok(b.includes('const det = nObj < 3000 ? 1 : 0'), 'det threshold still exists for geometry');
+  for (const gate of ['kind && det', 'det ? finishKind']) assert.ok(!b.includes(gate), `texture gate "${gate}" must not depend on det`);
+  assert.ok(b.includes('if (det) g.add(new THREE.LineSegments(new THREE.EdgesGeometry'), 'edge lines still gated by det');
+  for (const name of ['surfMat', 'surfGeo']) assert.ok(!fnSrc(name).includes('C.det'), name + ' must not read C.det');
+  assert.ok(!src.includes('kind && X.det'), 'zone finishes must not be gated by det');
 });

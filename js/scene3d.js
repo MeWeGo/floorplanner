@@ -237,7 +237,8 @@ function build3D(keepCam = false) {
   });
   if (!all) all = { x0: 0, y0: 0, x1: 1000, y1: 700 };
   const cx = (all.x0 + all.x1) / 2, cz = (all.y0 + all.y1) / 2, sz = Math.max(all.x1 - all.x0, all.y1 - all.y0, 400);
-  // detay seviyesi: çok yoğun planlarda parça kenarları/kasa/gölge detayı otomatik azaltılır
+  // detay seviyesi: çok yoğun planlarda parça kenarları/kasa/gölge detayı otomatik azaltılır.
+  // Dokular det'e bağlı değil (#253): önbellekte paylaşılırlar, kapatmak eşiği aşınca tüm modeli bir anda düz renge çeviriyordu
   let nObj = 0;
   P.floors.forEach(f => { if (!v3dShown(f)) return; nObj += f.walls.length * 5 + f.ops.length * 6 + f.furn.length * 8 + f.rooms.length; });
   const det = nObj < 3000 ? 1 : 0;
@@ -339,7 +340,7 @@ function build3D(keepCam = false) {
     if (custom) {
       const sc = f.slabColor || '#cbd5e1';
       let top = mat(sc);
-      if (sKind && det && sKind !== 'glass') {
+      if (sKind && sKind !== 'glass') { // dokular det'ten bağımsız (#253)
         const fm = floorMat(sKind, sc, lt, { floorTex, texs }); extraMats.push(fm);
         if (sKind === 'water') { slabWater = fm; top = mat(waterBed(sc)); } else top = fm;
       }
@@ -395,7 +396,7 @@ function build3D(keepCam = false) {
       const sp = slabP(s), t = sp.totalT, plateT = sp.st === 'solid' ? clamp(+s.t || 20, 5, 100) : sp.topT, sc = (cTop && cTop.col) || s.color || (lt ? '#c9c3b8' : '#3a4352'), kind = finishKind((cTop && cTop.fin) || s.floor);
       if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2, Math.min(clamp(+s.t || 20, 5, 100), 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
       let top = mat(sc), water = null;
-      if (kind && det) {
+      if (kind) {
         const fm = floorMat(kind, sc, lt, { floorTex, texs }); extraMats.push(fm);
         if (kind === 'water') { water = fm; top = mat(waterBed(sc)); } else top = fm;
       }
@@ -404,7 +405,7 @@ function build3D(keepCam = false) {
       for (const h of holes) shp.holes.push(new THREE.Path(h.map(q => new THREE.Vector2(q.x, q.y))));
       const slope = surfSloped(s); // eğimli döşeme: yükseklik noktalarından üçgen ağı (sabit kalınlık)
       let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: plateT, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
-      if (kind && det) txApplyUV(geo, txOf(s)); // doku yönü (#249)
+      if (kind) txApplyUV(geo, txOf(s)); // doku yönü (#249)
       const sideMat = mat(cBot ? compLayerCol(cBot) : shade(sc, -0.25));
       const m = new THREE.Mesh(geo, [top, sideMat]);
       m.position.y = elev + (+s.off || 0) + 0.2;
@@ -458,7 +459,7 @@ function build3D(keepCam = false) {
       const rCol = (cTop && cTop.col) || r.color || '#cbd5e1';
       let m;
       const kind = finishKind((cTop && cTop.fin) || r.floor);
-      if (kind && det) {
+      if (kind) {
         txApplyUV(geo, txOf(r)); // doku yönü (#249)
         const mm = floorMat(kind, rCol, lt, { floorTex, texs }); extraMats.push(mm);
         m = new THREE.Mesh(geo, mm);
@@ -503,7 +504,7 @@ function build3D(keepCam = false) {
       // ayrı boyanan / kaplanan yüzler: her duvar parçasının iki yanına ince bir "kaplama" yüzeyi (UV = cm, doku gerçek boyda)
       const wComp = hasComp(w);
       const skins = curt ? [] : [1, 2].map(i => {
-        const fc = wallFace(w, i), fk = det ? finishKind(fc.fin) : null; if (!w['c' + i] && !fk && !(wComp && fc.col)) return null;
+        const fc = wallFace(w, i), fk = finishKind(fc.fin); if (!w['c' + i] && !fk && !(wComp && fc.col)) return null;
         const col = fc.col || (lt ? '#faf8f5' : '#e2e8f0'); let m;
         if (fk) { m = floorMat(fk, col, lt, { floorTex, texs }); extraMats.push(m); } else m = mat(col);
         return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk), tx: fk ? wallTx(w, i) : null };
