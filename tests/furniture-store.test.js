@@ -343,13 +343,50 @@ test('STORE_ADMINS accepts a verified e-mail; the e-mail is never forwarded or s
   assert.ok(!/@/.test(db), 'no e-mail in the database: ' + db);
 });
 
-test('publish limits: 10 per day per account', { skip: sqlSkip }, async () => {
+const publishN = async (w, tok, n) => { const out = []; for (let i = 0; i < n; i++) out.push((await w.call('POST', '/store/items', { token: tok, body: { ...ITEM, name: 'Desk ' + i } })).status); return out; };
+
+test('publish limits: 50 per day per account by default (#254)', { skip: sqlSkip }, async () => {
   const w = loadWorker([KP.jwk]);
   const tok = await idToken(KP);
-  for (let i = 0; i < 10; i++) assert.strictEqual((await w.call('POST', '/store/items', { token: tok, body: { ...ITEM, name: 'Desk ' + i } })).status, 201);
-  assert.strictEqual((await w.call('POST', '/store/items', { token: tok, body: ITEM })).status, 429);
+  assert.ok((await publishN(w, tok, 50)).every(st => st === 201), '50 publishes in a day succeed');
+  const over = await w.call('POST', '/store/items', { token: tok, body: ITEM });
+  assert.strictEqual(over.status, 429);
+  assert.strictEqual(over.json.error, 'daily publish limit reached');
   const page = await w.call('GET', '/store/items');
-  assert.strictEqual(page.json.items[0].name, 'Desk 9', 'newest first');
+  assert.strictEqual(page.json.items[0].name, 'Desk 49', 'newest first');
+});
+
+test('STORE_PER_DAY sets the daily cap; 0 = no daily cap; a bad value keeps the default (#254)', { skip: sqlSkip }, async () => {
+  const tok = await idToken(KP);
+  const three = loadWorker([KP.jwk], { STORE_PER_DAY: ' 3 ' });
+  assert.deepStrictEqual(await publishN(three, tok, 4), [201, 201, 201, 429]);
+  const free = loadWorker([KP.jwk], { STORE_PER_DAY: '0' });
+  assert.ok((await publishN(free, tok, 60)).every(st => st === 201), 'no daily cap with 0');
+  for (const bad of ['-1', '2.5', 'lots']) {
+    const w = loadWorker([KP.jwk], { STORE_PER_DAY: bad });
+    const st = await publishN(w, tok, 51);
+    assert.strictEqual(st.lastIndexOf(201), 49, `STORE_PER_DAY=${bad} falls back to 50`);
+    assert.strictEqual(st[50], 429);
+  }
+});
+
+test('admins skip the daily cap but not the per-account total; others keep it (#254)', { skip: sqlSkip }, async () => {
+  const w = loadWorker([KP.jwk], { STORE_ADMINS: '9000', STORE_PER_DAY: '2' });
+  const boss = await idToken(KP, { sub: '9000', given_name: 'Boss' }), ada = await idToken(KP);
+  assert.ok((await publishN(w, boss, 5)).every(st => st === 201), 'admin publishes past the daily cap');
+  assert.deepStrictEqual(await publishN(w, ada, 3), [201, 201, 429], 'a normal account keeps the cap');
+  const cap = loadWorker([KP.jwk], { STORE_ADMINS: '9000', STORE_PER_DAY: '0' });
+  const st = await publishN(cap, boss, 201);
+  assert.strictEqual(st.lastIndexOf(201), 199);
+  const last = await cap.call('POST', '/store/items', { token: boss, body: ITEM });
+  assert.strictEqual(last.status, 429);
+  assert.strictEqual(last.json.error, 'item limit reached');
+});
+
+test('the app shows the store limits in the UI language (#254)', () => {
+  const fn = fnSrcOf(appSrc, 'storeApi');
+  assert.ok(fn.includes("'daily publish limit reached'") && fn.includes("'item limit reached'"), 'both limit errors are mapped');
+  assert.ok(fn.includes("L('Bugünkü yayın sınırına") && fn.includes("L('Hesabınızın öge sınırına"), 'bilingual messages through L()');
 });
 
 test('wrangler.toml binds FurnStore with a SQLite migration and the Google audience', () => {

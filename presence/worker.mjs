@@ -825,7 +825,7 @@ function storeFold(s) { return String(s == null ? '' : s).toLowerCase().replace(
 const STORE_SEED_SUB = 'floorplanner-examples';
 /** Reports needed to hide an item automatically: grows with how often it is used. */
 const storeHideAt = uses => Math.max(STORE.hideAt, Math.ceil((+uses || 0) * STORE.hideShare));
-const STORE = { page: 40, preset: 65536, name: 60, desc: 300, tags: 5, tag: 24, author: 40, perDay: 10, perUser: 200, hideAt: 5, hideShare: 0.05, usesPerDay: 30, cats: 12 };
+const STORE = { page: 40, preset: 65536, name: 60, desc: 300, tags: 5, tag: 24, author: 40, perDay: 50, perUser: 200, hideAt: 5, hideShare: 0.05, usesPerDay: 30, cats: 12 };
 
 /** Strip characters that could break out of an HTML attribute (the app interpolates values unescaped). */
 const storeStr = (v, max) => String(v == null ? '' : v).replace(/["<>`]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -906,9 +906,18 @@ const storeIsAdmin = (user, env) => { const list = storeAdmins(env); return list
  * Singleton SQLite Durable Object holding the published furniture. The worker verifies the
  * caller and forwards a fresh internal request with `x-fp-user` / `x-fp-admin` / `x-fp-ip`.
  */
+// daily publish cap per account (#254): env.STORE_PER_DAY (whole number, 0 = no daily cap) or STORE.perDay; a bad value keeps the default
+function storePerDay(env) {
+  const v = env && env.STORE_PER_DAY;
+  if (v === undefined || v === null || String(v).trim() === '') return STORE.perDay;
+  const n = Number(String(v).trim());
+  return Number.isInteger(n) && n >= 0 ? n : STORE.perDay;
+}
+
 export class FurnStore extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.perDay = storePerDay(env);
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, sub TEXT NOT NULL, name TEXT NOT NULL, descr TEXT, cat INTEGER, tags TEXT, preset TEXT NOT NULL,
       thumb TEXT NOT NULL, w REAL, d REAL, created INTEGER, updated INTEGER, uses INTEGER DEFAULT 0, reports INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, search TEXT)`);
@@ -994,8 +1003,9 @@ export class FurnStore extends DurableObject {
         if (!user) return this.json({ error: 'sign in' }, 401);
         const b = await request.json();
         if (this.banned(user)) return this.json({ error: 'banned' }, 403);
-        const day = this.row('SELECT COUNT(*) AS n FROM pubs WHERE sub = ? AND t > ?', user.sub, now - 86400000).n;
-        if (day >= STORE.perDay) return this.json({ error: 'daily publish limit reached' }, 429);
+        // admins skip the daily cap (seeding the store); 0 = no daily cap. The per-account total still applies.
+        const day = admin || !this.perDay ? 0 : this.row('SELECT COUNT(*) AS n FROM pubs WHERE sub = ? AND t > ?', user.sub, now - 86400000).n;
+        if (this.perDay && day >= this.perDay) return this.json({ error: 'daily publish limit reached' }, 429);
         const total = this.row('SELECT COUNT(*) AS n FROM items WHERE sub = ?', user.sub).n;
         if (total >= STORE.perUser) return this.json({ error: 'item limit reached' }, 429);
         const meta = storeMeta(b), preset = storePreset(b.preset);
