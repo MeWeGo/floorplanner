@@ -353,7 +353,13 @@ async function storeApi(path, { method = 'GET', body, auth = false } = {}) {
   try { res = await fetch(store.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); } catch (e) { throw new Error(L('Mağazaya ulaşılamadı (internet bağlantısı?)', 'Could not reach the store (internet connection?)')); }
   let j = null; try { j = await res.json(); } catch (e) { }
   if (res.status === 401 && headers.Authorization) storeSignOut();
-  if (!res.ok) throw Object.assign(new Error(sanitizePlan(String((j && j.error) || 'HTTP ' + res.status)).slice(0, 120)), { status: res.status });
+  if (!res.ok) {
+    const err = String((j && j.error) || 'HTTP ' + res.status);
+    const msg = err === 'daily publish limit reached' ? L('Bugünkü yayın sınırına ulaştınız; 24 saat içinde yeniden deneyin', 'You reached the daily publish limit; try again within 24 hours')
+      : err === 'item limit reached' ? L('Hesabınızın öge sınırına ulaştınız; yenisi için eski bir ögeyi silin', 'Your account reached its item limit; delete an old item to publish a new one')
+      : sanitizePlan(err).slice(0, 120);
+    throw Object.assign(new Error(msg), { status: res.status });
+  }
   return j || {};
 }
 // liste öğesi: küçük resim ayrıca temizlenir (sanitizePlan tırnakları siler, SVG'yi bozardı)
