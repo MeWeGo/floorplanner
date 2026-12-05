@@ -1419,6 +1419,17 @@ function deleteSel() {
   if (del.length < ids.length) lockToast(ids.length - del.length);
   if (!del.length) return;
   deleteIds(del); commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+  if (del.length === ids.length) delUndoToast(del.length); // kilit uyarısı varsa o görünür kalsın
+}
+// Silme sonrası "Silindi · Geri al" (dokunmatikte Ctrl+Z yok). Düğme yalnızca geçmiş o silmedeyken geri alır:
+// arada başka bir değişiklik yapıldıysa ya da başka sekmeye geçildiyse yanlış adımı geri almaz. Dizin değil anlık görüntü
+// karşılaştırılır: geçmiş 150'de dolunca hi her commit'te aynı kalır. Canlı odada geri alma kişiye özel yığındır.
+function delUndoToast(n) {
+  const snap = hist[hi], proj = P, live = typeof collab !== 'undefined' && collab.room;
+  toast(n > 1 ? L(`${n} öğe silindi`, `${n} items deleted`) : L('Silindi', 'Deleted'), { label: L('↶ Geri al', '↶ Undo'), fn: () => {
+    if (live || (P === proj && hist[hi] === snap)) undo(); // restore() 3B'yi de yeniden kurar
+    else toast(L('Plan o zamandan beri değişti: geçmişten geri alın (Ctrl+Z)', 'The plan changed since then: undo from history (Ctrl+Z)'));
+  } });
 }
 
 /* ---------- Duvar uzunluğunu sayıyla değiştirme (issue #36) ----------

@@ -1178,6 +1178,7 @@ function cvDown(e) {
         if (!del.length) return;
         deleteIds(del);
         commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+        if (del.length === ids.length) delUndoToast(del.length);
       }
       return;
     }
