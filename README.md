@@ -14,9 +14,9 @@ No install · No account · No backend · Works offline · English & Türkçe
 
 ## ✨ What it does
 
-- **Draw fast.** Drag a rectangle to get walls and a room in one go. Click inside any closed area and the room is detected for you, with its area. Type a number while drawing to get an exact length.
+- **Draw fast.** Drag a rectangle to get walls and a room in one go. Right-angle (`⊥`) and parallel (`∥`) guides snap segments exactly to nearby walls, even odd-angled ones. Click inside any closed area and the room is detected for you, with its area. Type a number while drawing to get an exact length, or select two walls to set the distance or angle between them numerically.
 - **Drop in doors, windows and furniture.** Doors and windows snap onto walls; garden gates in several styles (wood, pickets, wrought iron, slats, mesh, sliding driveway gate) and a plain fence gap are in **Structure & Outdoor**; they snap onto fences, stand on their own with a short fence, and open with a click. Furniture sticks to walls and turns to face the room. More than 60 items are included: living room, bedroom, kitchen, bath, office, outdoor, stairs and lighting.
-- **See it in 3D.** One click builds the model. Orbit around it, or press **👁** and **walk through it**: open doors, climb stairs, switch lamps on. There is also a live realistic view with sun, shadows and a night mode.
+- **See it in 3D.** One click builds the model. Orbit around it, toggle **✂️ Cutaway** to hide front outer walls blocking the camera, or press **👁** and **walk through it**: open doors, climb stairs, switch lamps on. There is also a live realistic view with sun, shadows, night mode, and an automatic **🔋 Battery saver** option for tablets and weak devices.
 - **Design with AI.** Tell an AI agent *"add a 12 m² bathroom with a shower"* and watch it edit the plan in the tab you already have open. Every AI edit can be undone. → [Design with AI](#-design-with-ai)
 - **Multiple floors, stairs, roofs, terrain.** Add basements and upper floors. Stairs open a stairwell by themselves, and roofs fit to the walls in one click. You can also lay out the site around the building: ground, slopes, parcel and paths.
 - **Make your own furniture.** The **🧩 Furniture studio** builds pieces from parts. Share them, or use other people's, in the **🌐 Community** store.
@@ -43,7 +43,14 @@ To install it as an app, use **Install app** in Chrome, Edge or Safari (or *Add 
 
 ## 🤖 Design with AI
 
-Works with any MCP client (Claude Code, Claude Desktop, OpenCode, Cursor …).
+Two ways to work with AI (click **🤖 AI** in the top bar or press `:` and type `ai`):
+
+**1. Plan from a photo with any AI chatbot (no install, no API key):**
+1. Press **📋 Copy AI prompt** and paste it into ChatGPT, Gemini, Claude, etc. along with a floor plan photo/PDF or description.
+2. Paste the AI's JSON reply into the box and click **Check** to validate geometry, openings, ids and coordinates.
+3. Click **Import as new tab** to open it cleanly in a new tab.
+
+**2. Live editing with an AI agent (MCP):** Works with any MCP client (Claude Code, Claude Desktop, OpenCode, Cursor …).
 
 1. Click **🤖 AI** in the top bar.
 2. Press **📋 Copy agent prompt** and paste it into your agent.
@@ -64,7 +71,7 @@ After that, the agent's changes show up live, and it can read your edits too. Wh
 | `F` | Furniture | `G` | Snap on / off |
 | `K` / `Y` | Slab / Floor void | `J` | CAD outline view |
 | `L` | Section line | `:` | Command line (find anything) |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo | `[` / `]` | Rotate 15° |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (after a delete the toast also offers ↶ Undo) | `[` / `]` | Rotate 15° |
 | `Ctrl+C` / `V` / `D` | Copy / Paste / Duplicate (`Ctrl+Shift+V`: paste in place) | `0` | Fit view |
 | `WASD` *(3D)* | Fly / walk | `Esc` | Cancel / leave |
 

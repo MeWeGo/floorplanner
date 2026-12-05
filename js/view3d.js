@@ -319,6 +319,7 @@ function show3D(on) {
   $('#zoomctl').style.display = on ? 'none' : ''; updateTools(); syncExportTitles();
   if (on) {
     init3D();
+    watchBattery3D(); applyLowPower3D();
     const focus = view3DFocus(), c = view2DCenter(), selKey = sel.slice().sort().join(',');
     const keep = keepCam3D(T3, c, focus, selKey);
     T3.selKey = selKey;
@@ -332,6 +333,7 @@ function show3D(on) {
     T3.center2d = c;
     T3.lastT = 0; T3.run = true; loop3D();
   } else if (T3) {
+    restoreCutaway3D();
     resetNavDpr3D();
     exitWalk(true); // yürüme modundan çıkılır: saklanan kamera yörünge kamerasıdır
     // 2B'ye dönerken bırakılan kamera: bir sonraki girişte aynen geri gelir
@@ -354,8 +356,9 @@ function is3DShortRightClick(down, up, maxDist = RCLICK_3D_MAX_DIST) {
 }
 function init3D() {
   if (T3) { resize3D(); return; }
+  const initLow = lowPower3D();
   const el = $('#v3d'), r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  r.setPixelRatio(baseDpr3D()); el.appendChild(r.domElement);
+  r.setPixelRatio(Math.min(initLow ? 1 : 2, window.devicePixelRatio || 1)); el.appendChild(r.domElement);
   // sahneyi değiştirebilecek her girdi bir sonraki kareyi çizdirir (boşta fare gezdirme gereksiz çizim yapmaz)
   for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'wheel', 'keydown', 'keyup', 'input', 'change']) window.addEventListener(ev, req3D, { capture: true, passive: true });
   window.addEventListener('pointermove', e => { if (e.buttons || (T3 && T3.walk && T3.walk.drag) || place3DOn() || fp3DOn() || ui.walkPick) req3D(); }, { capture: true, passive: true });
@@ -375,6 +378,7 @@ function init3D() {
     const rect = r.domElement.getBoundingClientRect();
     return camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
   };
+  const hit3m = rc => rc.intersectObjects(scene.children, true).filter(h => h.object.isMesh && isShown3D(h.object));
   const floorPlane = elev => new THREE.Plane(new THREE.Vector3(0, 1, 0), -elev);
   r.domElement.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !ui.view3d) return;
@@ -403,7 +407,7 @@ function init3D() {
         return;
       }
     }
-    const hits = rc.intersectObjects(scene.children, true).filter(h => h.object.isMesh);
+    const hits = hit3m(rc);
     if (!hits.length) return;
     // en yakın mesh kazanır: duvar/döşeme arkasındaki mobilya seçilmez (örtücüye saygı)
     let cur = hits[0].object;
@@ -565,7 +569,7 @@ function init3D() {
     let dh = null;
     if (zHit && now - zHit.t < 150 && Math.hypot(e.clientX - zHit.x, e.clientY - zHit.y) < 4) dh = zHit.d; // tekerlek patlaması: tek ışın
     else {
-      const h = rc.intersectObjects(scene.children, true).find(q => q.object.isMesh && q.object.visible && !q.object.userData.fpDecal && !(q.object.material && q.object.material.isShaderMaterial));
+      const h = rc.intersectObjects(scene.children, true).find(q => q.object.isMesh && isShown3D(q.object) && !q.object.userData.fpDecal && !(q.object.material && q.object.material.isShaderMaterial));
       dh = h ? h.distance : null;
     }
     const dT = cam.position.distanceTo(t), ref = dh !== null ? (e.deltaY > 0 ? Math.max(dh, dT) : dh) : dT; // uzaklaşırken en az merkeze uzaklık kadar
@@ -637,7 +641,7 @@ function init3D() {
     if (e.button === 2) {
       const rd = rDownPt; rDownPt = null;
       if (!can3DRightClick(rclick3dState()) || !is3DShortRightClick(rd, { x: e.clientX, y: e.clientY })) return;
-      const hits = ray3(e).intersectObjects(scene.children, true).filter(h => h.object.isMesh);
+      const hits = hit3m(ray3(e));
       const id = hits.length ? fp3DIdOf(hits[0].object) : null, fd = id && findAnyFloor(id);
       if (fd && pickable(fd.o.id)) {
         if (!rd.shift && !ui.multiSel && !sel.includes(fd.o.id)) {
@@ -659,7 +663,7 @@ function init3D() {
     const rect = r.domElement.getBoundingClientRect();
     const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const rc = camRay(mouse);
-    const hits = rc.intersectObjects(scene.children, true).filter(h => h.object.isMesh); // kenar çizgileri (LineSegments) tık çalmasın
+    const hits = hit3m(rc); // kenar çizgileri (LineSegments) tık çalmasın
     if (T3.walk) { walkClick(hits.length ? hits[0].object : null, e.altKey); return; }
     if (!hits.length) {
       if (!e.shiftKey && sel.length) { sel = []; render(); refreshSel3D(); renderProps(); }
@@ -724,7 +728,7 @@ function init3D() {
     }
     if (!hit3 && !e.shiftKey && sel.length) { sel = []; render(); refreshSel3D(); renderProps(); } // boşluğa tıkla -> seçimi bırak
   });
-  T3 = { r, scene, cam, ctl, pcam: cam, ocam, ortho: false, run: false }; resize3D(); window.addEventListener('resize', () => { if (T3 && ui.view3d) resize3D(); });
+  T3 = { r, scene, cam, ctl, pcam: cam, ocam, ortho: false, run: false, low: initLow }; resize3D(); window.addEventListener('resize', () => { if (T3 && ui.view3d) resize3D(); });
 }
 function resize3D() { req3D(); const el = $('#v3d'); T3.r.setSize(el.clientWidth, el.clientHeight); setCamAspect(T3.cam, el.clientWidth / (el.clientHeight || 1)); }
 /* ---------- Perspektif / paralel (ortografik) kamera (#74) ----------
@@ -971,6 +975,7 @@ function walkSpawnZ(i, p) {
 // at = { i, x, y }: kullanıcının seçtiği başlangıç noktası (👁 + tık); yoksa kameranın bulunduğu yer (set3DCam('eye'))
 function enterWalk(at) {
   if (!T3) return;
+  restoreCutaway3D();
   const c = T3.cam.position.clone(), t = T3.ctl.target.clone(), i = at ? at.i : walkFloorIdx(); // göz noktası: izdüşüm değişmeden önce
   if (T3.ortho) { T3.orthoAfterWalk = true; setProjection(false); } // yürüme hep perspektif (#74); çıkınca paralele döner
   const p = walkMove(at ? { x: at.x, y: at.y } : { x: c.x, y: c.z }, { x: 0, y: 0 }, walkSegsAt(i), WALK.r); // duvarın içinde başlamasın
@@ -1008,7 +1013,7 @@ function walkPickMove(e) {
   const rect = T3.r.domElement.getBoundingClientRect();
   T3.cam.updateMatrixWorld(); if (T3.sceneDirty) { T3.scene.updateMatrixWorld(true); T3.sceneDirty = false; }
   const rc = camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
-  const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && x.object.visible && !x.object.userData.ghost && !x.object.userData.fpDecal && !(x.object.material && x.object.material.isShaderMaterial));
+  const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && isShown3D(x.object) && !x.object.userData.ghost && !x.object.userData.fpDecal && !(x.object.material && x.object.material.isShaderMaterial));
   let spot = null;
   if (h) spot = { i: fp3DFloorAtY(h.point.y), x: h.point.x, y: h.point.z };
   else { const i = walkFloorIdx(), v = new THREE.Vector3(); if (rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -walkElev(i)), v)) spot = { i, x: v.x, y: v.z }; }
@@ -1037,6 +1042,7 @@ function exitWalk(restore) {
   if (restore && T3.walkSaved) { T3.cam.position.copy(T3.walkSaved.pos); T3.ctl.target.copy(T3.walkSaved.target); }
   T3.walkSaved = null; T3.ctl.update(); syncWalkUI(); collabSendPresence(true); // figür diğerlerinde kalkar
   if (T3.orthoAfterWalk) { T3.orthoAfterWalk = false; setProjection(true); fitOrtho(); }
+  if (ui.cut3d) { T3.cutDirty = true; req3D(); }
 }
 function walkToFloor(i) {
   const w = T3.walk; w.fi = i; w.z = w.gz = 0; w._gOk = false; T3.walkCache = null;
@@ -1126,9 +1132,226 @@ function syncWalkUI() {
     '🚶 Walk mode · WASD / arrows: walk · Shift: run · stairs / ramps: walk onto them to change floors · drag: look around · click a door: open / close · Esc: exit');
   h.style.display = '';
 }
+// Görünürlük: ata nesneler de görünür olmalı (Three.js Raycaster gizli nesneleri de keser)
+function isShown3D(o) { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; }
+/* ---------- Pil tasarrufu 3B (otomatik düşük güç kipi) ---------- */
+let _batLow3D = false, _batWatch3D = false;
+function lowPower3D() {
+  let mode = 'auto';
+  try { mode = localStorage.getItem('fp_lowpow') || 'auto'; } catch (_) { mode = 'auto'; }
+  if (mode === 'on') return true;
+  if (mode === 'off') return false;
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  if (nav) {
+    if (nav.connection && nav.connection.saveData) return true;
+    if (nav.deviceMemory && nav.deviceMemory <= 4) return true;
+    let coarse = false;
+    try { coarse = typeof matchMedia === 'function' && !!matchMedia('(pointer: coarse)')?.matches; } catch (_) {}
+    if (coarse && (nav.hardwareConcurrency || 8) <= 4) return true;
+  }
+  if (typeof _batLow3D !== 'undefined' && _batLow3D) return true;
+  return false;
+}
+function watchBattery3D() {
+  if (_batWatch3D || typeof navigator === 'undefined' || typeof navigator.getBattery !== 'function') return;
+  _batWatch3D = true;
+  try {
+    const p = navigator.getBattery();
+    if (!p || typeof p.then !== 'function') return;
+    p.then(bat => {
+      if (!bat) return;
+      const upd = () => {
+        _batLow3D = !bat.charging && bat.level < 0.2;
+        if (T3) applyLowPower3D();
+      };
+      upd();
+      if (typeof bat.addEventListener === 'function') {
+        bat.addEventListener('levelchange', upd);
+        bat.addEventListener('chargingchange', upd);
+      }
+    }).catch(() => {});
+  } catch (_) {}
+}
+function getLowPowPref() {
+  try {
+    const v = localStorage.getItem('fp_lowpow');
+    return v === 'on' || v === 'off' ? v : 'auto';
+  } catch (_) { return 'auto'; }
+}
+function syncLowPowUI() {
+  const el = $('#s3dLowPow'); if (!el) return;
+  const v = getLowPowPref();
+  if (el.value !== v) el.value = v;
+  el.classList.toggle('on', !!(T3 ? T3.low : lowPower3D()));
+}
+function applyLowPower3D() {
+  if (!T3) return;
+  T3.low = lowPower3D();
+  if (!ui.shot) {
+    applyDpr3D(baseDpr3D());
+    if (T3.low && T3.mirrors) for (const e of T3.mirrors) e.ov.visible = false;
+  }
+  syncLowPowUI();
+  req3D();
+}
+function setLowPower3D(mode) {
+  const v = mode === 'on' || mode === 'off' ? mode : 'auto';
+  try { localStorage.setItem('fp_lowpow', v); } catch (_) {}
+  if (T3) applyLowPower3D(); else syncLowPowUI();
+  const on = T3 ? T3.low : lowPower3D();
+  toast(v === 'auto'
+    ? (on ? L('🔋 Pil tasarrufu: Otomatik (açık)', '🔋 Battery saver: Auto (on)') : L('🔋 Pil tasarrufu: Otomatik (kapalı)', '🔋 Battery saver: Auto (off)'))
+    : (v === 'on' ? L('🔋 Pil tasarrufu açık', '🔋 Battery saver on') : L('🔋 Pil tasarrufu kapalı', '🔋 Battery saver off')));
+}
+/* ---------- Duvar kesiti (yörünge görünümünde kamera ile odalar arasındaki duvarları gizle) ---------- */
+try { ui.cut3d = localStorage.getItem('fp_cut3d') === '1'; } catch (_) { ui.cut3d = false; }
+const CUTAWAY_PROBE_DIST = 30;
+function wallClusterCentroids(walls) {
+  const n = walls.length, parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[b] = a; };
+  const buckets = new Map();
+  const addPt = (idx, p) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    const gx = Math.floor(p.x), gy = Math.floor(p.y);
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const arr = buckets.get((gx + ox) + ',' + (gy + oy));
+      if (arr) for (let k = 0; k < arr.length; k++) {
+        const e = arr[k];
+        if (e.i !== idx && Math.hypot(p.x - e.x, p.y - e.y) <= 1) union(idx, e.i);
+      }
+    }
+    const key = gx + ',' + gy;
+    let cur = buckets.get(key);
+    if (!cur) buckets.set(key, cur = []);
+    cur.push({ i: idx, x: p.x, y: p.y });
+  };
+  for (let i = 0; i < n; i++) {
+    const w = walls[i];
+    if (!w || !w.a || !w.b) continue;
+    addPt(i, w.a);
+    addPt(i, w.b);
+  }
+  const sums = new Map();
+  for (let i = 0; i < n; i++) {
+    const w = walls[i], wl = w ? wLen(w) : 0;
+    if (wl < 1e-3) continue;
+    const r = find(i);
+    let s = sums.get(r);
+    if (!s) sums.set(r, s = { x: 0, y: 0, w: 0 });
+    s.x += (w.a.x + w.b.x) / 2 * wl;
+    s.y += (w.a.y + w.b.y) / 2 * wl;
+    s.w += wl;
+  }
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const s = sums.get(find(i));
+    out[i] = s && s.w > 0 ? { x: s.x / s.w, y: s.y / s.w } : null;
+  }
+  return out;
+}
+function cutNormalSide(wall, polys, clusterCentroid) {
+  if (!wall || !wall.a || !wall.b) return null;
+  const dx = wall.b.x - wall.a.x, dz = wall.b.y - wall.a.y, L = Math.hypot(dx, dz);
+  if (L < 1e-3) return null;
+  const cx = (wall.a.x + wall.b.x) / 2, cz = (wall.a.y + wall.b.y) / 2;
+  let nx = -dz / L, nz = dx / L, inner = false;
+  let inPlus = false, inMinus = false;
+  if (polys && polys.length) {
+    const px = cx + nx * CUTAWAY_PROBE_DIST, pz = cz + nz * CUTAWAY_PROBE_DIST;
+    const mx = cx - nx * CUTAWAY_PROBE_DIST, mz = cz - nz * CUTAWAY_PROBE_DIST;
+    for (let i = 0; i < polys.length; i++) {
+      const pts = polys[i];
+      if (!pts || pts.length < 3) continue;
+      if (!inPlus && pointInPoly({ x: px, y: pz }, pts)) inPlus = true;
+      if (!inMinus && pointInPoly({ x: mx, y: mz }, pts)) inMinus = true;
+      if (inPlus && inMinus) break;
+    }
+  }
+  if (inPlus && inMinus) {
+    inner = true;
+    if (clusterCentroid && nx * (cx - clusterCentroid.x) + nz * (cz - clusterCentroid.y) < 0) {
+      nx = -nx; nz = -nz;
+    }
+  } else if (inPlus) {
+    nx = -nx; nz = -nz;
+  } else if (!inMinus) {
+    if (clusterCentroid && nx * (cx - clusterCentroid.x) + nz * (cz - clusterCentroid.y) < 0) {
+      nx = -nx; nz = -nz;
+    }
+  }
+  return { nx, nz, cx, cz, inner };
+}
+function cutawayHides(wall, camPos, target) {
+  if (!wall || wall.inner || !camPos || !target) return false;
+  const dx = target.x - camPos.x, dy = target.y - camPos.y, dz = target.z - camPos.z;
+  const hSq = dx * dx + dz * dz, lSq = hSq + dy * dy;
+  if (lSq < 1e-6) return false;
+  const h = Math.sqrt(hSq);
+  if (h < 1e-3 || Math.abs(dy) / Math.sqrt(lSq) > 0.975) return false; // üstten / plan bakışı
+  const vx = dx / h, vz = dz / h;
+  if (-(wall.nx * vx + wall.nz * vz) <= 0.35) return false;
+  const t = (wall.cx - camPos.x) * vx + (wall.cz - camPos.z) * vz;
+  return t > 0 && t < h;
+}
+const _cutCam = { x: NaN, y: NaN, z: NaN, tx: NaN, ty: NaN, tz: NaN };
+function restoreCutaway3D() {
+  if (!T3) return;
+  let chg = false;
+  if (T3.cutWalls) for (let i = 0; i < T3.cutWalls.length; i++) {
+    const w = T3.cutWalls[i];
+    if (!w.obj.visible) { w.obj.visible = true; chg = true; }
+  }
+  if (T3.cutExtras) for (let i = 0; i < T3.cutExtras.length; i++) {
+    const ex = T3.cutExtras[i];
+    if (!ex.obj.visible) { ex.obj.visible = true; chg = true; }
+  }
+  _cutCam.x = NaN;
+  T3.cutDirty = false;
+  if (chg) markScene3D();
+}
+function updateCutaway3D(force) {
+  if (!T3 || !T3.cutWalls) return;
+  if (!ui.cut3d || !ui.view3d || T3.walk || ui.shot || ui.modal === 'studio') {
+    restoreCutaway3D();
+    return;
+  }
+  const cp = T3.cam.position, tg = T3.ctl.target;
+  if (!force && !T3.cutDirty && cp.x === _cutCam.x && cp.y === _cutCam.y && cp.z === _cutCam.z && tg.x === _cutCam.tx && tg.y === _cutCam.ty && tg.z === _cutCam.tz) return;
+  _cutCam.x = cp.x; _cutCam.y = cp.y; _cutCam.z = cp.z;
+  _cutCam.tx = tg.x; _cutCam.ty = tg.y; _cutCam.tz = tg.z;
+  T3.cutDirty = false;
+  let chg = false;
+  for (let i = 0; i < T3.cutWalls.length; i++) {
+    const w = T3.cutWalls[i];
+    if (w.inner) continue;
+    const v = !cutawayHides(w, cp, tg);
+    if (w.obj.visible !== v) { w.obj.visible = v; chg = true; }
+  }
+  if (T3.cutExtras) for (let i = 0; i < T3.cutExtras.length; i++) {
+    const ex = T3.cutExtras[i];
+    let v = false;
+    for (let j = 0; j < ex.entries.length; j++) if (ex.entries[j].obj.visible) { v = true; break; }
+    if (ex.obj.visible !== v) { ex.obj.visible = v; chg = true; }
+  }
+  if (chg) markScene3D();
+}
+function syncCutUI() { const b = $('#b3dCut'); if (b) b.classList.toggle('on', !!ui.cut3d); }
+function setCut3D(on) {
+  ui.cut3d = !!on; syncCutUI();
+  try { localStorage.setItem('fp_cut3d', ui.cut3d ? '1' : '0'); } catch (_) {}
+  if (T3 && ui.view3d) {
+    if (!ui.cut3d) restoreCutaway3D();
+    else if (!T3.cutWalls || !T3.cutWalls.length) schedBuild3D(); // dizin yalnızca kesit açıkken kurulur
+    else updateCutaway3D(true);
+    req3D();
+  }
+  toast(ui.cut3d ? L('✂️ Duvar kesiti açık', '✂️ Cutaway walls on') : L('Duvar kesiti kapalı', 'Cutaway walls off'));
+}
 // Durağan sahne matrisi ve canlı gezinme çözünürlük ölçeği (#perf)
 function markScene3D() { if (T3) T3.sceneDirty = true; }
-const baseDpr3D = () => Math.min(2, window.devicePixelRatio || 1);
+const baseDpr3D = () => Math.min((T3 && T3.low) ? 1 : 2, window.devicePixelRatio || 1);
 function applyDpr3D(ratio) {
   if (!T3 || !T3.r) return;
   if (Math.abs(T3.r.getPixelRatio() - ratio) > 0.01) {
@@ -1161,7 +1384,8 @@ function loop3D() {
   if (T3.avatars && T3.avatars.size) collabAvatarsTick(dt); // canlı odada yürüyenlerin figürleri
   // Boşta çizim yok (#perf): girdi, yeniden kurma, boyut değişimi ya da tuş varken çizilir; güvenlik için saniyede bir.
   const due = T3.dirty || keys3D.size > 0 || now - (T3.drawT || 0) > 1000;
-  if (T3.walk) { walkStep(dt); collabWalkTick(); if (due) draw3D(now); return; } // OrbitControls.update() bakışı ezmesin
+  const canDraw = !T3.low || ui.shot || T3.rebuilt || now - (T3.drawT || 0) >= 33;
+  if (T3.walk) { walkStep(dt); collabWalkTick(); if (due) { if (canDraw) draw3D(now); else T3.dirty = true; } return; } // OrbitControls.update() bakışı ezmesin
   if (keys3D.size) {
     noteNav3D();
     const spd = (keys3D.has('shift') ? 1320 : 540) * dt; // eskiden 60 fps'de kare başına 22 / 9 cm
@@ -1177,10 +1401,12 @@ function loop3D() {
     if (keys3D.has('q')) mv.y -= spd;
     if (mv.lengthSq() > 0) { T3.cam.position.add(mv); T3.ctl.target.add(mv); }
   }
-  if (T3.ctl.update() || due) draw3D(now);
+  const moved = T3.ctl.update();
+  if (ui.cut3d && (moved || due || T3.cutDirty)) updateCutaway3D();
+  if (moved || due) { if (canDraw) draw3D(now); else T3.dirty = true; }
 }
 function draw3D(now) {
-  T3.dirty = false; T3.drawT = now;
+  T3.dirty = false; T3.rebuilt = false; T3.drawT = now;
   fixTick(now);
   if (T3.sceneDirty) { T3.scene.updateMatrixWorld(true); T3.sceneDirty = false; }
   if (T3.live) { liveSkyFollow(); T3.live.sky.updateMatrixWorld(); }
@@ -1189,7 +1415,7 @@ function draw3D(now) {
     applyDpr3D(target);
   }
   const shUp = !!(T3.r.shadowMap && T3.r.shadowMap.needsUpdate), t0 = performance.now();
-  mirrorsUpdate(T3.navActive ? MIRROR_Q_NAV : MIRROR_Q);
+  if (!T3.low || ui.shot) mirrorsUpdate(T3.navActive ? MIRROR_Q_NAV : MIRROR_Q);
   T3.r.render(T3.scene, T3.cam);
   if (ui.live3d && !ui.shot && T3.navActive && !shUp) {
     const dtMs = performance.now() - t0;

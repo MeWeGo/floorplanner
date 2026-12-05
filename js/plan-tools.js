@@ -740,6 +740,58 @@ function axisSnapPts(f) {
   }
   return out;
 }
+function snapRay(from, ca, sa, l, refs, tol, g, gt, rf) { // rf: yuvarlama çarpanı (10 = 0,1 cm; 100 = 0,01 cm)
+  let L = gt === 'none' ? l : Math.max(g, rnd(l, g)), guides = [], bt = null, bdt = tol;
+  // açı ışını üzerinde bir referansın dikey/yatay hizasına denk gelen uzunluk varsa ona kilitlen
+  for (const o of refs) {
+    if (Math.abs(ca) > 0.01) { const t = (o.x - from.x) / ca; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'x' }; } }
+    if (Math.abs(sa) > 0.01) { const t = (o.y - from.y) / sa; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'y' }; } }
+  }
+  if (bt) { L = bt.t; guides = [{ from: bt.o, axis: bt.axis }]; }
+  const q = { x: from.x + ca * L, y: from.y + sa * L };
+  if (Math.abs(ca) < 1e-6) q.x = from.x; if (Math.abs(sa) < 1e-6) q.y = from.y;
+  if (bt) q[bt.axis] = bt.o[bt.axis];
+  else { q.x = Math.round(q.x * rf) / rf; q.y = Math.round(q.y * rf) / rf; }
+  return { x: q.x, y: q.y, hit: null, guides };
+}
+// Açı kilidi kapalıyken çizim yönünü yakındaki düz duvarlara dik / paralel hizala (kaba ızgara duvarı eğmesin)
+function snapWallGuide(f, from, rx, ry, ignore) {
+  const cos3 = Math.cos(3 * Math.PI / 180);
+  const near = snapWallGuide._near || (snapWallGuide._near = []);
+  near.length = 0;
+  let best = null, maxIdx = -1;
+  const pick = (id, ux, uy, kind, touch, err, d) => {
+    // önce duvara değen, sonra daha küçük sapma; eşit sapmada dik paralelden, sonra yakın uzaktan önce
+    if (!best || (touch !== best.touch ? touch : Math.abs(err - best.err) > 1e-7 ? err < best.err : kind !== best.kind ? kind === 'perp' : d < best.d))
+      best = { id, ux, uy, kind, touch, err, d };
+  };
+  const testWall = (w, ux, uy, touch, d) => {
+    const dn = rx * -uy + ry * ux;
+    if (Math.abs(dn) >= cos3) { const sg = dn >= 0 ? 1 : -1; pick(w.id, sg * -uy, sg * ux, 'perp', touch, 1 - Math.abs(dn), d); }
+    const dp = rx * ux + ry * uy;
+    if (Math.abs(dp) >= cos3) { const sg = dp >= 0 ? 1 : -1; pick(w.id, sg * ux, sg * uy, 'par', touch, 1 - Math.abs(dp), d); }
+  };
+  for (const w of f.walls || []) {
+    if (w.hidden || (ignore && ignore.has(w.id)) || (w.bulge && Math.abs(+w.bulge) >= 0.5)) continue;
+    const wx = w.b.x - w.a.x, wy = w.b.y - w.a.y, wl = Math.hypot(wx, wy);
+    if (wl < 1) continue;
+    const ux = wx / wl, uy = wy / wl;
+    if (dist(w.a, from) <= 1 || dist(w.b, from) <= 1) { testWall(w, ux, uy, true, 0); continue; }
+    const t = Math.max(0, Math.min(1, ((from.x - w.a.x) * wx + (from.y - w.a.y) * wy) / (wl * wl)));
+    const d = Math.hypot(from.x - (w.a.x + wx * t), from.y - (w.a.y + wy * t));
+    if (d > 800) continue;
+    if (near.length < 12) {
+      near.push({ w, ux, uy, d });
+      if (maxIdx < 0 || d > near[maxIdx].d) maxIdx = near.length - 1;
+    } else if (d < near[maxIdx].d) {
+      near[maxIdx] = { w, ux, uy, d };
+      maxIdx = 0;
+      for (let i = 1; i < near.length; i++) if (near[i].d > near[maxIdx].d) maxIdx = i;
+    }
+  }
+  if (!(best && best.touch)) for (let i = 0; i < near.length; i++) { const n = near[i]; testWall(n.w, n.ux, n.uy, false, n.d); }
+  return best;
+}
 function snapPt(p, from, e, ignore) {
   if (!ui.snap || (e && e.shiftKey)) return { x: p.x, y: p.y, hit: null };
   const r = 14 / view.z, tol = 10 / view.z, f = F(); let best = null, bd = r;
@@ -762,20 +814,26 @@ function snapPt(p, from, e, ignore) {
     const dx = p.x - from.x, dy = p.y - from.y, l = Math.hypot(dx, dy);
     if (l < 1) return { x: from.x, y: from.y, hit: null };
     const step = gt === 'triangle' ? Math.PI / 6 : Math.PI / 12;
-    const a = Math.round(Math.atan2(dy, dx) / step) * step, ca = Math.cos(a), sa = Math.sin(a);
-    let L = gt === 'none' ? l : Math.max(g, rnd(l, g)), guides = [];
-    // açı ışını üzerinde bir referansın dikey/yatay hizasına denk gelen uzunluk varsa ona kilitlen
-    let bt = null, bdt = tol;
-    for (const o of refs) {
-      if (Math.abs(ca) > 0.01) { const t = (o.x - from.x) / ca; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'x' }; } }
-      if (Math.abs(sa) > 0.01) { const t = (o.y - from.y) / sa; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'y' }; } }
+    // açı kilidinde de: eğik (adımın katı olmayan) bir duvara dik / paralel yön 15° adımının önüne geçer;
+    // dik plandaki yönler zaten adımın katı, orada kılavuz işareti çıkmaz (gürültü olmasın)
+    const m = snapWallGuide(f, from, dx / l, dy / l, ignore);
+    if (m) {
+      const k = Math.atan2(m.uy, m.ux) / step;
+      if (Math.abs(k - Math.round(k)) > 1e-3) { const res = snapRay(from, m.ux, m.uy, l, refs, tol, g, gt, 100); res.guide2 = { kind: m.kind, ref: m.id, at: from }; return res; }
     }
-    if (bt) { L = bt.t; guides = [{ from: bt.o, axis: bt.axis }]; }
-    let q = { x: from.x + ca * L, y: from.y + sa * L };
-    if (Math.abs(ca) < 1e-6) q.x = from.x; if (Math.abs(sa) < 1e-6) q.y = from.y;
-    if (bt) q[bt.axis] = bt.o[bt.axis];
-    else { q.x = Math.round(q.x * 10) / 10; q.y = Math.round(q.y * 10) / 10; }
-    return { ...q, hit: null, guides };
+    const a = Math.round(Math.atan2(dy, dx) / step) * step;
+    return snapRay(from, Math.cos(a), Math.sin(a), l, refs, tol, g, gt, 10);
+  }
+  if (from) {
+    const dx = p.x - from.x, dy = p.y - from.y, l = Math.hypot(dx, dy);
+    if (l >= 1) {
+      const m = snapWallGuide(f, from, dx / l, dy / l, ignore);
+      if (m) {
+        const res = snapRay(from, m.ux, m.uy, l, refs, tol, g, gt, 100);
+        res.guide2 = { kind: m.kind, ref: m.id, at: from };
+        return res;
+      }
+    }
   }
   // serbest / ızgara: x ve y ayrı ayrı en yakın referans hizasına kilitlenir (ikisi birden = iki köşenin kesişimi)
   const q = snapToGrid(p), guides = [];
@@ -1419,6 +1477,17 @@ function deleteSel() {
   if (del.length < ids.length) lockToast(ids.length - del.length);
   if (!del.length) return;
   deleteIds(del); commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+  if (del.length === ids.length) delUndoToast(del.length); // kilit uyarısı varsa o görünür kalsın
+}
+// Silme sonrası "Silindi · Geri al" (dokunmatikte Ctrl+Z yok). Düğme yalnızca geçmiş o silmedeyken geri alır:
+// arada başka bir değişiklik yapıldıysa ya da başka sekmeye geçildiyse yanlış adımı geri almaz. Dizin değil anlık görüntü
+// karşılaştırılır: geçmiş 150'de dolunca hi her commit'te aynı kalır. Canlı odada geri alma kişiye özel yığındır.
+function delUndoToast(n) {
+  const snap = hist[hi], proj = P, live = typeof collab !== 'undefined' && collab.room;
+  toast(n > 1 ? L(`${n} öğe silindi`, `${n} items deleted`) : L('Silindi', 'Deleted'), { label: L('↶ Geri al', '↶ Undo'), fn: () => {
+    if (live || (P === proj && hist[hi] === snap)) undo(); // restore() 3B'yi de yeniden kurar
+    else toast(L('Plan o zamandan beri değişti: geçmişten geri alın (Ctrl+Z)', 'The plan changed since then: undo from history (Ctrl+Z)'));
+  } });
 }
 
 /* ---------- Duvar uzunluğunu sayıyla değiştirme (issue #36) ----------
@@ -1440,6 +1509,107 @@ function applyWallLength(w, len, ek = wallFree(w), conn = ui.connWalls, f = F())
       op.d = clamp(op.d, Math.min(op.w / 2, L1 / 2), Math.max(L1 - op.w / 2, L1 / 2));
     }
   }
+  return true;
+}
+/* İki duvar arası mesafe ve açı: paralel düz duvar çiftlerinde eksen / net aralık, kesişenlerde aradaki açı.
+   İkinci duvar taşınır / döner; bitişik duvar uçları (1 cm içinde) ve kapı/pencereler birlikte güncellenir. */
+function wallPairGeom(w1, w2) {
+  if (!w1 || !w2 || w1 === w2 || wallArc(w1) || wallArc(w2)) return null;
+  const L1 = Math.hypot(w1.b.x - w1.a.x, w1.b.y - w1.a.y), L2 = Math.hypot(w2.b.x - w2.a.x, w2.b.y - w2.a.y);
+  if (L1 < 0.01 || L2 < 0.01) return null;
+  const u1 = { x: (w1.b.x - w1.a.x) / L1, y: (w1.b.y - w1.a.y) / L1 };
+  const u2 = { x: (w2.b.x - w2.a.x) / L2, y: (w2.b.y - w2.a.y) / L2 };
+  const parallel = Math.atan2(Math.abs(u1.x * u2.y - u1.y * u2.x), Math.abs(u1.x * u2.x + u1.y * u2.y)) * 180 / Math.PI < 0.5;
+  let k1 = null, pivotKey = null, bestD = 1;
+  for (const a of ['a', 'b']) for (const b of ['a', 'b']) { const d = dist(w1[a], w2[b]); if (d < bestD) { bestD = d; k1 = a; pivotKey = b; } }
+  const shared = pivotKey != null;
+  if (!shared) pivotKey = segProj(w2.a, w1.a, w1.b).d <= segProj(w2.b, w1.a, w1.b).d ? 'a' : 'b';
+  const fk = pivotKey === 'a' ? 'b' : 'a';
+  const d2 = { x: (w2[fk].x - w2[pivotKey].x) / L2, y: (w2[fk].y - w2[pivotKey].y) / L2 };
+  let d1;
+  if (shared) {
+    const ok1 = k1 === 'a' ? 'b' : 'a';
+    d1 = { x: (w1[ok1].x - w1[k1].x) / L1, y: (w1[ok1].y - w1[k1].y) / L1 };
+  } else {
+    d1 = (u1.x * d2.x + u1.y * d2.y) >= 0 ? u1 : { x: -u1.x, y: -u1.y };
+  }
+  const angle = Math.atan2(Math.abs(d1.x * d2.y - d1.y * d2.x), d1.x * d2.x + d1.y * d2.y) * 180 / Math.PI;
+  return { L1, L2, u1, d1, d2, parallel, shared, pivotKey, fk, angle };
+}
+function wallPairInfo(w1, w2) {
+  const g = wallPairGeom(w1, w2);
+  if (!g) return null;
+  const n1x = -g.u1.y, n1y = g.u1.x;
+  const mx = (w2.a.x + w2.b.x) / 2, my = (w2.a.y + w2.b.y) / 2;
+  const centre = Math.abs((mx - w1.a.x) * n1x + (my - w1.a.y) * n1y);
+  const clear = centre - ((+w1.t || 0) + (+w2.t || 0)) / 2;
+  return { parallel: g.parallel, centre, clear, angle: g.angle, pivotKey: g.pivotKey, shared: g.shared };
+}
+// Taşınacak uçlara değen kilitli bir duvar var mı? (varsa köşe açılmasın diye düzenleme reddedilir)
+function wallPairLinkLocked(f, w1, w2, olds) {
+  if ((typeof ui !== 'undefined' && ui.connWalls === false) || !f || !Array.isArray(f.walls)) return false;
+  return f.walls.some(o => o !== w1 && o !== w2 && isLocked(o) && ['a', 'b'].some(k => olds.some(q => dist(o[k], q) < 1)));
+}
+function moveWallPairLinks(f, w1, w2, moves) {
+  const conn = typeof ui === 'undefined' || ui.connWalls !== false;
+  const moved = [];
+  if (conn && f && Array.isArray(f.walls)) {
+    for (const o of f.walls) {
+      if (o === w1 || o === w2 || isLocked(o)) continue;
+      for (const k of ['a', 'b']) {
+        const m = moves.find(q => dist(o[k], q.old) < 1);
+        if (m) moved.push({ w: o, k, L0: wLen(o), np: m.np });
+      }
+    }
+  }
+  for (const m of moved) {
+    m.w[m.k] = { x: m.np.x, y: m.np.y };
+    const L1 = wLen(m.w);
+    for (const op of f.ops || []) if (op.wall === m.w.id) {
+      if (m.k === 'a') op.d += L1 - m.L0;
+      op.d = clamp(op.d, Math.min(op.w / 2, L1 / 2), Math.max(L1 - op.w / 2, L1 / 2));
+    }
+  }
+}
+function applyWallPairDistance(w1, w2, val, clear, f = F()) {
+  if (val === '' || val == null || typeof val === 'boolean') return false;
+  val = +val;
+  if (!Number.isFinite(val) || val < 0) return false;
+  if (isLocked(w1) || isLocked(w2)) return false;
+  const g = wallPairGeom(w1, w2);
+  if (!g || !g.parallel) return false;
+  const target = clear ? val + ((+w1.t || 0) + (+w2.t || 0)) / 2 : val;
+  const n1x = -g.u1.y, n1y = g.u1.x;
+  const mx = (w2.a.x + w2.b.x) / 2, my = (w2.a.y + w2.b.y) / 2;
+  const curSigned = (mx - w1.a.x) * n1x + (my - w1.a.y) * n1y;
+  const side = curSigned >= 0 ? 1 : -1;
+  const delta = side * target - curSigned;
+  const dx = n1x * delta, dy = n1y * delta, r2 = q => Math.round(q * 100) / 100;
+  const oldA = { x: w2.a.x, y: w2.a.y }, oldB = { x: w2.b.x, y: w2.b.y };
+  if (wallPairLinkLocked(f, w1, w2, [oldA, oldB])) return false;
+  const na = { x: r2(w2.a.x + dx), y: r2(w2.a.y + dy) };
+  const nb = { x: r2(w2.b.x + dx), y: r2(w2.b.y + dy) };
+  w2.a = na; w2.b = nb;
+  moveWallPairLinks(f, w1, w2, [{ old: oldA, np: na }, { old: oldB, np: nb }]);
+  return true;
+}
+function applyWallPairAngle(w1, w2, deg, f = F()) {
+  if (deg === '' || deg == null || typeof deg === 'boolean') return false;
+  deg = +deg;
+  if (!Number.isFinite(deg) || deg < 0 || deg > 180) return false;
+  if (isLocked(w1) || isLocked(w2)) return false;
+  const g = wallPairGeom(w1, w2);
+  if (!g || (!g.shared && deg > 90)) return false; // kesişen (ortak ucu olmayan) doğrular arasında açı 0–90°
+  const pv = w2[g.pivotKey], oldFree = { x: w2[g.fk].x, y: w2[g.fk].y };
+  if (wallPairLinkLocked(f, w1, w2, [oldFree])) return false;
+  const cross = g.d1.x * g.d2.y - g.d1.y * g.d2.x;
+  const side = Math.abs(cross) < 1e-6 ? 1 : (cross > 0 ? 1 : -1);
+  const rad = side * deg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad), r2 = q => Math.round(q * 100) / 100;
+  const nx = g.d1.x * c - g.d1.y * s, ny = g.d1.x * s + g.d1.y * c;
+  const np = { x: r2(pv.x + nx * g.L2), y: r2(pv.y + ny * g.L2) };
+  w2[g.fk] = np;
+  if (Array.isArray(w2.angles) && w2.angles.length) { const i = clamp(w2.posIdx ?? 0, 0, w2.angles.length - 1); w2.posIdx = i; w2.angles[i] = wallDeg(w2); } // menteşeli: tıklayınca eski açıya dönmesin
+  moveWallPairLinks(f, w1, w2, [{ old: oldFree, np }]);
   return true;
 }
 // Tuvaldeki duvar ölçü yazısına tıklayınca yerinde sayı kutusu
@@ -2090,6 +2260,32 @@ function drawPreview() {
     s += `<circle cx="${a.x}" cy="${a.y}" r="${4 / z}" fill="${ac}" pointer-events="none"/>`;
   }
   if (tool === 'calib' && ui.calib && cur) s += `<line x1="${ui.calib.x}" y1="${ui.calib.y}" x2="${cur.x}" y2="${cur.y}" stroke="#e11d48" stroke-width="${2 / z}"/>`;
+  // yalnızca çizim / sürükleme sürerken (iptal sonrası eski işaret kalmasın)
+  if (cur && cur.guide2 && (ui.drag || ui.draw || ui.secStart || ui.dimStart || ui.calib || ui.mAxis || (ui.polyPts && ui.polyPts.length) || (ui.dr && ui.dr.pts && ui.dr.pts.length))) {
+    // dik / paralel çizim kılavuzları: pal().guide rengiyle köşe işareti veya "∥" etiketi
+    const g2 = cur.guide2, at = g2.at, rw = at && F().walls.find(w => w.id === g2.ref), gc = C.guide || C.accent;
+    if (rw) {
+      const nl = dist(at, cur), wl = dist(rw.a, rw.b);
+      if (nl > 1 && wl > 1) {
+        const ux = (cur.x - at.x) / nl, uy = (cur.y - at.y) / nl;
+        if (g2.kind === 'perp') {
+          let vx = (rw.b.x - rw.a.x) / wl, vy = (rw.b.y - rw.a.y) / wl;
+          if ((rw.a.x + rw.b.x) / 2 - at.x !== 0 || (rw.a.y + rw.b.y) / 2 - at.y !== 0) {
+            if (((rw.a.x + rw.b.x) / 2 - at.x) * vx + ((rw.a.y + rw.b.y) / 2 - at.y) * vy < 0) { vx = -vx; vy = -vy; }
+          }
+          const sz = 12 / z, p1x = at.x + ux * sz, p1y = at.y + uy * sz, p2x = p1x + vx * sz, p2y = p1y + vy * sz, p3x = at.x + vx * sz, p3y = at.y + vy * sz;
+          s += `<polyline points="${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+        } else if (g2.kind === 'par') {
+          let nx = -uy, ny = ux;
+          if (ny < 0 || (Math.abs(ny) < 1e-6 && nx < 0)) { nx = -nx; ny = -ny; }
+          const off = (tool === 'wall' ? P.wallT / 2 : 0) + 14 / z;
+          const lx = (at.x + cur.x) / 2 + nx * off, ly = (at.y + cur.y) / 2 + ny * off;
+          s += `<line x1="${rw.a.x}" y1="${rw.a.y}" x2="${rw.b.x}" y2="${rw.b.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
+          s += `<text x="${lx}" y="${ly}" font-size="${13 / z}" font-weight="700" fill="${gc}" stroke="${C.halo}" stroke-width="${3 / z}" paint-order="stroke" text-anchor="middle" dominant-baseline="central" pointer-events="none">∥</text>`;
+        }
+      }
+    }
+  }
   if ((tool === 'pen' || tool === 'shape') && ui.pen) {
     const pts = ui.pen.pts.concat(ui.raw ? [{ x: ui.raw.x, y: ui.raw.y }] : []);
     if (pts.length > 1) s += `<polyline points="${pts.map(p => p.x + ',' + p.y).join(' ')}" fill="none" stroke="${ac}" stroke-opacity=".7" stroke-width="${Math.max(2 / z, 4)}" stroke-linecap="round" stroke-linejoin="round"/>`;

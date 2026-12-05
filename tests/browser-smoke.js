@@ -281,6 +281,50 @@ check('the AI modal opens and offers the agent prompt', async page => {
   await page.evaluate(`(() => { closeModal(); return true; })()`);
 });
 
+check('AI modal chatbot prompt, dry-run check and new-tab import work', async page => {
+  const info = await page.evaluate(`(async () => {
+    addRectWalls(0, 0, 100, 100); commit();
+    const prevTabs = tabs.length;
+    document.getElementById('bAi').click();
+    const ta = document.getElementById('aiPlanInput');
+    const chk = document.getElementById('aiPlanCheck');
+    const imp = document.getElementById('aiPlanImport');
+    const res = document.getElementById('aiPlanResult');
+    if (!ta || !chk || !imp || !res || !document.getElementById('aiPlanCopy')) return { err: 'missing chatbot UI elements' };
+    const initDisabled = imp.disabled;
+
+    ta.value = '{"floors":[{"walls":[{"id":"w1","a":{"x":0,"y":0},"b":{"x":0,"y":0},"t":20,"h":270}]}]}';
+    ta.dispatchEvent(new Event('input'));
+    chk.click();
+    const errDisabled = imp.disabled;
+    const errItems = res.querySelectorAll('.ai-check-err').length;
+
+    const worked = aiPlanPrompt().match(/\`\`\`json[\\s\\S]*?\`\`\`/)[0];
+    const workedRes = checkPlanJson(worked);
+    ta.value = 'Here is your plan:\\n' + worked;
+    ta.dispatchEvent(new Event('input'));
+    chk.click();
+    const okEnabled = !imp.disabled;
+    imp.click();
+    const afterOpen = document.getElementById('modalbg').style.display;
+    const afterTabs = tabs.length;
+    const f = F();
+    const snap = { walls: f.walls.length, ops: f.ops.length, rooms: f.rooms.length, furn: f.furn.length, furnH: f.furn[0] && f.furn[0].h, roomCol: f.rooms[0] && f.rooms[0].color };
+    const answer = async () => { for (let i = 0; i < 60 && !document.querySelector('#ask'); i++) await new Promise(r => setTimeout(r, 10)); if (!document.querySelector('#ask')) return false; document.querySelector('#ask [data-ask="ok"]').click(); await new Promise(r => setTimeout(r, 0)); return true; };
+    if (tabs.length > prevTabs) { const closing = closeTab(tabIdx); await answer(); await closing; }
+    return { initDisabled, errDisabled, errItems, workedErrs: workedRes.errors.length, workedWarns: workedRes.warnings.length, okEnabled, afterOpen, prevTabs, afterTabs, closedTabs: tabs.length, snap };
+  })()`);
+  if (info.err) throw new Error(info.err);
+  if (!info.initDisabled || !info.errDisabled || info.errItems < 1) throw new Error('bad plan did not keep import disabled: ' + JSON.stringify(info));
+  if (info.workedErrs !== 0 || info.workedWarns !== 0) throw new Error('worked example failed checkPlanJson against real BYID: ' + JSON.stringify(info));
+  if (!info.okEnabled) throw new Error('valid plan did not enable import');
+  if (info.afterOpen !== 'none') throw new Error('modal did not close after import');
+  if (info.afterTabs !== info.prevTabs + 1 || info.closedTabs !== info.prevTabs) throw new Error('expected new tab then clean closeTab: ' + JSON.stringify(info));
+  if (info.snap.walls !== 4 || info.snap.ops !== 2 || info.snap.rooms !== 1 || info.snap.furn !== 1 || !(info.snap.furnH > 0) || !info.snap.roomCol) {
+    throw new Error('imported plan not hydrated cleanly: ' + JSON.stringify(info.snap));
+  }
+});
+
 check('help modal opens with the shortcut table', async page => {
   const info = await page.evaluate(`(() => {
     document.getElementById('bHelp').click();

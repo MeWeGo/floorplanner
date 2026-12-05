@@ -593,7 +593,7 @@ const view = { x: 0, y: 0, z: 0.5 };
    planları, parsel sınırları ve çok binalı yerleşimler bütünüyle görülebilir. */
 const MIN_ZOOM = 0.002, MAX_ZOOM = 40; // 40 px/cm: 1 mm = 4 px (detay çizimi); sınırda kısa bir uyarı çıkar
 let tool = 'select', sel = [], placing = null;
-const ui = { snap: true, angle: true, dims: true, outline: false, cur: null, raw: null, draw: null, typed: '', drag: null, space: false, cat: 0, q: '', view3d: false, viewElev: false, dimStart: null, polyPts: null, calib: null, clip: null, boxSel: 'all', connWalls: true, oneSidedResize: false, shape: { kind: 'tri', n: 6, mode: 'object' }, shot: false };
+const ui = { snap: true, angle: true, dims: true, outline: false, cur: null, raw: null, draw: null, typed: '', drag: null, space: false, cat: 0, q: '', view3d: false, viewElev: false, cut3d: false, dimStart: null, polyPts: null, calib: null, clip: null, boxSel: 'all', connWalls: true, oneSidedResize: false, shape: { kind: 'tri', n: 6, mode: 'object' }, shot: false };
 const layersVis = { site: true, terrain: true, bg: true, rooms: true, walls: true, furn: true, furnLabel: true, furnIcon: true, lightArea: false, dims: true, sketch: true, underlay: true }; // furnLabel / furnIcon (#84): yalnızca görünüm, veriye dokunmaz
 // Kat izdüşümü (issue #26): hangi kat altlık olarak gösterilir ('prev' = bir alt kat) ve opaklığı — görünüm ayarı, projeye kaydedilmez
 const underlay = { floor: 'prev', op: 0.2 };
@@ -2620,6 +2620,232 @@ function normalizeProject(P) {
     for (const v of f.voids) { if (!VOID_TYPES[v.type]) v.type = 'stair'; if (v.type === 'roof') delete v.dep; if (v.dep != null) { const d = clamp(Math.round(+v.dep || 0), 0, VOID_DEP_MAX); if (d) v.dep = d; else delete v.dep; } if (v.type === 'roof') delete v.gc; else if (v.gc != null) { const g = clamp(Math.round(+v.gc || 0), 0, VOID_DEP_MAX); if (g) v.gc = g; else delete v.gc; } } // çukur derinliği
     for (const o of f.furn) { cleanParts(o); cleanRoof(o); if (o.k === 'roof' && typeof cleanComp === 'function') cleanComp(o, 'roof'); cleanLight(o); if (typeof cleanColStyle === 'function') cleanColStyle(o); if (typeof cleanBeam === 'function') cleanBeam(o); if (typeof cleanProf === 'function') cleanProf(o); if (typeof o.fr !== 'string') delete o.fr; if (o.mount !== undefined && o.mount !== 'ceil') delete o.mount; } }); // parçalı mobilya: alanı olmayan eski öğelere dokunulmaz
   return P;
+}
+/* ---------- AI JSON plan doğrulaması (kuru çalıştırma; saf işlev, DOM'a ve globallere dokunmaz) ---------- */
+function extractPlanJson(text) {
+  if (typeof text !== 'string') return '';
+  let s = text.trim();
+  const fences = [...s.matchAll(/(?:^|\n)[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)```/gi)];
+  const cand = fences.filter(m => m[1].includes('{'));
+  const hit = cand.length
+    ? cand.reduce((best, m) => (m[1].length > best[1].length || (m[1].length === best[1].length && /```json/i.test(m[0]) && !/```json/i.test(best[0])) ? m : best))
+    : null;
+  if (hit) s = hit[1];
+  else s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  return a >= 0 && b >= a ? s.slice(a, b + 1) : '';
+}
+function jsonSyntaxLoc(src, err) {
+  const msg = String((err && err.message) || err || '');
+  const lm = /\bline\s+(\d+)\s+column\s+(\d+)/i.exec(msg);
+  if (lm) return { line: +lm[1], col: +lm[2], msg };
+  const pm = /\bposition\s+(\d+)/i.exec(msg);
+  if (pm) {
+    const pos = Math.min(+pm[1], src.length), lines = src.slice(0, pos).split('\n');
+    return { line: lines.length, col: lines[lines.length - 1].length + 1, msg };
+  }
+  return { line: 0, col: 0, msg };
+}
+function checkPlanJson(text) {
+  const errors = [], warnings = [];
+  const err = (path, msg) => errors.push({ path, msg });
+  const warn = (path, msg) => warnings.push({ path, msg });
+  const isNum = v => typeof v === 'number' && Number.isFinite(v);
+  const COORD_WARN = 100000, COORD_ERR = 1000000, NEAR_CM = 2;
+  const OP_TYPES = new Set(['door', 'double', 'slide', 'arch', 'window']);
+
+  if (typeof text !== 'string' || !text.trim()) {
+    err('', L('Yapıştırılan metin boş.', 'Pasted text is empty.'));
+    return { plan: null, errors, warnings };
+  }
+  const rawJson = extractPlanJson(text);
+  if (!rawJson) {
+    err('', L('Metinde bir JSON nesnesi ({…}) bulunamadı.', 'No JSON object ({…}) found in the pasted text.'));
+    return { plan: null, errors, warnings };
+  }
+  let raw;
+  try { raw = JSON.parse(rawJson); } catch (e) {
+    const loc = jsonSyntaxLoc(rawJson, e);
+    err('', loc.line
+      ? L(`JSON sözdizimi hatası (satır ${loc.line}, sütun ${loc.col}): ${loc.msg}`, `JSON syntax error (line ${loc.line}, column ${loc.col}): ${loc.msg}`)
+      : L(`JSON sözdizimi hatası: ${loc.msg}`, `JSON syntax error: ${loc.msg}`));
+    return { plan: null, errors, warnings };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    err('', L('Kök JSON değeri bir nesne olmalıdır.', 'Root JSON value must be an object.'));
+    return { plan: null, errors, warnings };
+  }
+
+  let plan;
+  if (Array.isArray(raw.floors)) {
+    plan = raw;
+    if (!plan.floors.length) err('floors', L('En az bir kat gereklidir.', 'At least one floor is required.'));
+  } else if (Array.isArray(raw.walls)) {
+    plan = {
+      v: 2,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : L('Yapay Zekâ Planı', 'AI Plan'),
+      wallT: isNum(raw.wallT) && raw.wallT > 0 ? raw.wallT : 20,
+      wallH: isNum(raw.wallH) && raw.wallH > 0 ? raw.wallH : 270,
+      floors: [raw],
+    };
+  } else {
+    err('', L('JSON nesnesi "floors" veya "walls" dizisi içermelidir.', 'JSON object must contain a "floors" or "walls" array.'));
+    return { plan: null, errors, warnings };
+  }
+
+  if (plan.wallT !== undefined && (!isNum(plan.wallT) || !(plan.wallT > 0))) err('wallT', L('Varsayılan duvar kalınlığı (wallT) sıfırdan büyük bir sayı olmalıdır.', 'Default wall thickness (wallT) must be a positive number.'));
+  if (plan.wallH !== undefined && (!isNum(plan.wallH) || !(plan.wallH > 0))) err('wallH', L('Varsayılan duvar yüksekliği (wallH) sıfırdan büyük bir sayı olmalıdır.', 'Default wall height (wallH) must be a positive number.'));
+
+  const seenIds = new Set();
+  const checkId = (o, path) => {
+    if (o.id == null) return;
+    if (typeof o.id !== 'string' || !o.id.trim()) { err(path + '.id', L('Kimlik (id) boş olmayan bir metin olmalıdır.', 'Id must be a non-empty string.')); return; }
+    if (seenIds.has(o.id)) err(path + '.id', L(`Yinelenen kimlik "${o.id}".`, `Duplicate id "${o.id}".`));
+    else seenIds.add(o.id);
+  };
+  const checkCoord = (v, path) => {
+    if (!isNum(v)) { err(path, L('Koordinat sonlu bir sayı olmalıdır.', 'Coordinate must be a finite number.')); return false; }
+    if (Math.abs(v) > COORD_ERR) { err(path, L(`Koordinat (${v}) ±${COORD_ERR} cm sınırını aşıyor.`, `Coordinate (${v}) exceeds ±${COORD_ERR} cm.`)); return false; }
+    if (Math.abs(v) > COORD_WARN) warn(path, L(`Koordinat (${v}) ±${COORD_WARN} cm sınırının dışında.`, `Coordinate (${v}) is beyond ±${COORD_WARN} cm.`));
+    return true;
+  };
+  const checkPt = (pt, path) => {
+    if (!pt || typeof pt !== 'object' || Array.isArray(pt)) { err(path, L('Nokta {x, y} nesnesi olmalıdır.', 'Point must be an {x, y} object.')); return false; }
+    const okX = checkCoord(pt.x, path + '.x'), okY = checkCoord(pt.y, path + '.y');
+    return okX && okY;
+  };
+
+  plan.floors.forEach((f, fi) => {
+    const fp = `floors[${fi}]`;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) { err(fp, L('Kat bir nesne olmalıdır.', 'Floor must be an object.')); return; }
+    checkId(f, fp);
+
+    const wallMap = new Map();
+    const wallEnds = [];
+    if (f.walls != null && !Array.isArray(f.walls)) {
+      err(`${fp}.walls`, L('"walls" bir dizi olmalıdır.', '"walls" must be an array.'));
+    } else if (Array.isArray(f.walls)) {
+      f.walls.forEach((w, wi) => {
+        const wp = `${fp}.walls[${wi}]`;
+        if (!w || typeof w !== 'object' || Array.isArray(w)) { err(wp, L('Duvar bir nesne olmalıdır.', 'Wall must be an object.')); return; }
+        checkId(w, wp);
+        const okA = checkPt(w.a, `${wp}.a`), okB = checkPt(w.b, `${wp}.b`);
+        if (!isNum(w.t) || !(w.t > 0)) err(`${wp}.t`, L('Duvar kalınlığı (t) sıfırdan büyük bir sayı olmalıdır.', 'Wall thickness (t) must be a positive number.'));
+        else if (w.t > 1000) err(`${wp}.t`, L(`Duvar kalınlığı (${w.t}) 1000 cm sınırını aşıyor.`, `Wall thickness (${w.t}) exceeds 1000 cm.`));
+        if (!isNum(w.h) || !(w.h > 0)) err(`${wp}.h`, L('Duvar yüksekliği (h) sıfırdan büyük bir sayı olmalıdır.', 'Wall height (h) must be a positive number.'));
+        else if (w.h > 10000) err(`${wp}.h`, L(`Duvar yüksekliği (${w.h}) 10000 cm sınırını aşıyor.`, `Wall height (${w.h}) exceeds 10000 cm.`));
+        if (okA && okB) {
+          const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+          if (len < 1e-6) err(wp, L('Duvar uzunluğu sıfır olamaz.', 'Wall has zero length.'));
+          else wallEnds.push({ wi, a: w.a, b: w.b });
+          if (typeof w.id === 'string' && w.id.trim() && !wallMap.has(w.id)) wallMap.set(w.id, { w, len });
+        }
+      });
+    }
+
+    // Birbirine neredeyse değen ama tam birleşmeyen duvar uçları (< 2 cm; uzamsal karma)
+    const endBuckets = new Map();
+    for (const w2 of wallEnds) {
+      for (const e2 of ['a', 'b']) {
+        const p2 = w2[e2], cx = Math.floor(p2.x / NEAR_CM), cy = Math.floor(p2.y / NEAR_CM);
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const list = endBuckets.get((cx + dx) + ',' + (cy + dy));
+            if (!list) continue;
+            for (const hit of list) {
+              const d = Math.hypot(hit.pt.x - p2.x, hit.pt.y - p2.y);
+              if (d > 1e-6 && d < NEAR_CM) {
+                warn(`${fp}.walls[${w2.wi}].${e2}`, L(
+                  `Duvar ucu walls[${hit.wi}].${hit.end} noktasıyla tam birleşmiyor (${d.toFixed(2)} cm fark).`,
+                  `Wall endpoint nearly meets walls[${hit.wi}].${hit.end} (${d.toFixed(2)} cm gap).`
+                ));
+              }
+            }
+          }
+        }
+      }
+      for (const e2 of ['a', 'b']) {
+        const pt = w2[e2], key = Math.floor(pt.x / NEAR_CM) + ',' + Math.floor(pt.y / NEAR_CM);
+        let list = endBuckets.get(key);
+        if (!list) { list = []; endBuckets.set(key, list); }
+        list.push({ wi: w2.wi, end: e2, pt });
+      }
+    }
+
+    if (f.ops != null && !Array.isArray(f.ops)) {
+      err(`${fp}.ops`, L('"ops" bir dizi olmalıdır.', '"ops" must be an array.'));
+    } else if (Array.isArray(f.ops)) {
+      f.ops.forEach((op, oi) => {
+        const opPath = `${fp}.ops[${oi}]`;
+        if (!op || typeof op !== 'object' || Array.isArray(op)) { err(opPath, L('Açıklık bir nesne olmalıdır.', 'Opening must be an object.')); return; }
+        checkId(op, opPath);
+        if (typeof op.type !== 'string' || !OP_TYPES.has(op.type)) {
+          err(`${opPath}.type`, L(`Bilinmeyen açıklık türü "${op.type ?? ''}" (door|double|slide|arch|window olmalı).`, `Unknown opening type "${op.type ?? ''}" (expected door|double|slide|arch|window).`));
+        }
+        if (!isNum(op.w) || !(op.w > 0)) err(`${opPath}.w`, L('Açıklık genişliği (w) sıfırdan büyük bir sayı olmalıdır.', 'Opening width (w) must be a positive number.'));
+        if (op.h !== undefined && (!isNum(op.h) || !(op.h > 0))) err(`${opPath}.h`, L('Açıklık yüksekliği (h) sıfırdan büyük bir sayı olmalıdır.', 'Opening height (h) must be a positive number.'));
+        if (op.sill !== undefined && (!isNum(op.sill) || op.sill < 0)) err(`${opPath}.sill`, L('Parapet yüksekliği (sill) negatif olmayan bir sayı olmalıdır.', 'Sill height (sill) must be a non-negative number.'));
+        const okD = isNum(op.d);
+        if (!okD) err(`${opPath}.d`, L('Açıklık konumu (d) sonlu bir sayı olmalıdır.', 'Opening offset (d) must be a finite number.'));
+        const host = typeof op.wall === 'string' ? wallMap.get(op.wall) : null;
+        if (!host) {
+          err(`${opPath}.wall`, L(`Açıklık aynı kattaki bir duvar kimliğine ("${op.wall ?? ''}") bağlanmalıdır.`, `Opening references unknown wall id "${op.wall ?? ''}" on this floor.`));
+        } else {
+          if (okD && (op.d < 0 || op.d > host.len)) {
+            err(`${opPath}.d`, L(`Açıklık konumu d (${op.d}) duvar uzunluğu (0..${Math.round(host.len * 10) / 10} cm) dışında.`, `Opening offset d (${op.d}) is outside wall length (0..${Math.round(host.len * 10) / 10} cm).`));
+          }
+          if (isNum(op.w) && op.w > host.len) {
+            warn(`${opPath}.w`, L(`Açıklık genişliği (${op.w} cm) duvar uzunluğundan (${Math.round(host.len * 10) / 10} cm) büyük.`, `Opening width (${op.w} cm) is wider than its wall (${Math.round(host.len * 10) / 10} cm).`));
+          }
+        }
+      });
+    }
+
+    if (f.rooms != null && !Array.isArray(f.rooms)) {
+      err(`${fp}.rooms`, L('"rooms" bir dizi olmalıdır.', '"rooms" must be an array.'));
+    } else if (Array.isArray(f.rooms)) {
+      f.rooms.forEach((r, ri) => {
+        const rp = `${fp}.rooms[${ri}]`;
+        if (!r || typeof r !== 'object' || Array.isArray(r)) { err(rp, L('Oda bir nesne olmalıdır.', 'Room must be an object.')); return; }
+        checkId(r, rp);
+        if (!Array.isArray(r.pts) || r.pts.length < 3) {
+          err(`${rp}.pts`, L('Oda en az 3 köşe noktası (pts) içermelidir.', 'Room must have at least 3 points (pts).'));
+        } else {
+          r.pts.forEach((pt, pi) => checkPt(pt, `${rp}.pts[${pi}]`));
+        }
+      });
+    }
+
+    if (f.furn != null && !Array.isArray(f.furn)) {
+      err(`${fp}.furn`, L('"furn" bir dizi olmalıdır.', '"furn" must be an array.'));
+    } else if (Array.isArray(f.furn)) {
+      f.furn.forEach((o, ki) => {
+        const fup = `${fp}.furn[${ki}]`;
+        if (!o || typeof o !== 'object' || Array.isArray(o)) { err(fup, L('Mobilya bir nesne olmalıdır.', 'Furniture item must be an object.')); return; }
+        checkId(o, fup);
+        checkCoord(o.x, `${fup}.x`);
+        checkCoord(o.y, `${fup}.y`);
+        if (o.rot !== undefined && !isNum(o.rot)) err(`${fup}.rot`, L('Döndürme açısı (rot) sonlu bir sayı olmalıdır.', 'Rotation (rot) must be a finite number.'));
+        if (o.w !== undefined) {
+          if (!isNum(o.w) || !(o.w > 0)) err(`${fup}.w`, L('Genişlik (w) sıfırdan büyük bir sayı olmalıdır.', 'Width (w) must be a positive number.'));
+          else if (o.w > 10000) err(`${fup}.w`, L(`Genişlik (${o.w}) 10000 cm sınırını aşıyor.`, `Width (${o.w}) exceeds 10000 cm.`));
+        }
+        if (o.d !== undefined) {
+          if (!isNum(o.d) || !(o.d > 0)) err(`${fup}.d`, L('Derinlik (d) sıfırdan büyük bir sayı olmalıdır.', 'Depth (d) must be a positive number.'));
+          else if (o.d > 10000) err(`${fup}.d`, L(`Derinlik (${o.d}) 10000 cm sınırını aşıyor.`, `Depth (${o.d}) exceeds 10000 cm.`));
+        }
+        if (o.h !== undefined) {
+          if (!isNum(o.h) || !(o.h > 0)) err(`${fup}.h`, L('Yükseklik (h) sıfırdan büyük bir sayı olmalıdır.', 'Height (h) must be a positive number.'));
+          else if (o.h > 10000) err(`${fup}.h`, L(`Yükseklik (${o.h}) 10000 cm sınırını aşıyor.`, `Height (${o.h}) exceeds 10000 cm.`));
+        }
+        if (typeof o.type !== 'string' || !o.type || !(typeof BYID === 'object' && BYID && Object.prototype.hasOwnProperty.call(BYID, o.type))) {
+          warn(`${fup}.type`, L(`Bilinmeyen mobilya türü "${o.type ?? ''}" — genel kutu olarak yerleştirilecek.`, `Unknown furniture type "${o.type ?? ''}" — will become a generic box.`));
+        }
+      });
+    }
+  });
+
+  return { plan, errors, warnings };
 }
 function loadProject(obj, msg) {
   if (typeof collab !== 'undefined' && !collab.applying && collab.room) collabLeave(true);

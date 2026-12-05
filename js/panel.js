@@ -59,6 +59,14 @@ function renderProps() {
   let h = `<h3>${(isEN() ? KIND_EN : KIND_TR)[k]}${n > 1 ? ` <span class="muted">(${n})</span>` : ''}</h3>`;
   if (k === 'wall') {
     if (n === 1) h += fld(L('Uzunluk (cm)', 'Length (cm)'), 'wall', 'len', wLen(o), { step: 1, min: 1 });
+    if (n === 2 && (os[0].floor || F()) === (os[1].floor || F())) { // aynı kattaki iki duvar (3B'de kat dışı seçim olabilir)
+      const wp = wallPairInfo(o, os[1].o);
+      if (wp) {
+        if (wp.parallel) h += fld(L('Eksen mesafesi (cm)', 'Centre distance (cm)'), 'pair', 'dist', wp.centre, { min: 0, step: 1 })
+          + fld(L('Net aralık (cm)', 'Clear distance (cm)'), 'pair', 'clear', wp.clear, { min: 0, step: 1 });
+        else h += fld(L('Aradaki açı (°)', 'Angle between (°)'), 'pair', 'ang', Math.round(wp.angle * 10) / 10, { min: 0, max: wp.shared ? 180 : 90, step: 1 });
+      }
+    }
     h += fld(L('Kalınlık (cm)', 'Thickness (cm)'), 'wall', 't', o.t, { min: 3, max: 100 }) + fld(L('Yükseklik (cm)', 'Height (cm)'), 'wall', 'h', o.h, { min: 50, max: FLOOR_H_MAX }) + fld(L('Taban kotu (cm)', 'Base offset (cm)'), 'wall', 'elev', wallElev(o), { min: -WALL_ELEV_MAX, max: WALL_ELEV_MAX, step: 5 });
     if (os.some(x => wallTopOn(x.o))) h += `<div class="row"><span class="muted">⌂ ${L('Üstü eğimli yüzeyi izliyor', 'Top follows a sloped surface')} (${Math.round(Math.min(...wallTopPts(o, 0, wLen(o)).map(q => q[1])))}–${Math.round(o.h)} cm)</span></div>`;
     if (F().walls.length > 1 && os.every(x => x.o.h === o.h)) h += `<div class="row"><button class="btn sm" data-act="wallhfloor" title="${L('Bu yüksekliği kattaki tüm duvarlara ve katın varsayılanına uygula', 'Apply this height to every wall on the floor and make it the floor default')}">⬆ ${L('Kattaki tüm duvarlara uygula', 'Apply to all walls on floor')}</button></div>`;
@@ -353,7 +361,7 @@ function renderProps() {
    bozulmadan "⚙ Diğer ayarlar" açılır bölümüne gider. Bölümün açık / kapalı hâli türe göre hatırlanır
    (localStorage['fp_props_adv']). Hiçbir alan kaldırılmaz, davranış değişmez: yalnızca yer değiştirir. */
 const PROPS_BASIC = {
-  wall: ['len', 't', 'h', 'wt', 'color'],
+  wall: ['len', 'dist', 'clear', 'ang', 't', 'h', 'wt', 'color'],
   op: ['type', 'w', 'h', 'sill'],
   furn: ['label', 'w', 'd', 'h', 'rot', 'color', 'colStyle', 'smat', 'prof', 'pmat', 'ry', 'roofType', 'pitch', 'stairType', 'stepN', 'rampType', 'lon', 'lm'],
   room: ['name', 'floor', 'color'],
@@ -721,8 +729,26 @@ function applyProp(t, final) {
   if (final && typeof collabSoftLockWarn === 'function' && sel.length) collabSoftLockWarn(sel);
   const render = final ? window.render : scheduleRender; // canlı giriş: karede bir çizim
   const k = t.dataset.k, p = t.dataset.p; let v = t.type === 'checkbox' ? t.checked : t.value;
-  if (t.type === 'number' || t.type === 'range') { v = parseFloat(v); if (isNaN(v)) return; }
-  if (t.dataset.len) { v = parseLen(v, 'ft'); if (v == null || !Number.isFinite(v)) return; v = Math.round(v * 100) / 100; } // #194: fit-inç → cm
+  if (k === 'pair' && !final) return;
+  if (t.type === 'number' || t.type === 'range') { v = parseFloat(v); if (isNaN(v)) { if (final && k === 'pair') { toast(L('Geçersiz değer', 'Invalid value')); renderProps(); } return; } }
+  if (t.dataset.len) { v = parseLen(v, 'ft'); if (v == null || !Number.isFinite(v)) { if (final && k === 'pair') { toast(L('Geçersiz değer', 'Invalid value')); renderProps(); } return; } v = Math.round(v * 100) / 100; } // #194: fit-inç → cm
+  if (k === 'pair') {
+    const ws = selObjs().filter(x => x.kind === 'wall');
+    if (ws.length !== 2) return;
+    const w1 = ws[0].o, w2 = ws[1].o, f = ws[0].floor || F();
+    if (f !== (ws[1].floor || F())) { toast(L('İki duvar aynı katta olmalı', 'Both walls must be on the same floor')); renderProps(); return; }
+    if (isLocked(w1) || isLocked(w2)) { lockToast((isLocked(w1) ? 1 : 0) + (isLocked(w2) ? 1 : 0)); renderProps(); return; }
+    const olds = p === 'ang' ? [] : [w2.a, w2.b], g0 = wallPairGeom(w1, w2);
+    if (g0 && wallPairLinkLocked(f, w1, w2, p === 'ang' ? [w2[g0.fk]] : olds)) { toast(L('Bağlı kilitli bir duvar var: köşe açılmasın diye değiştirilmedi', 'A locked wall is connected: left unchanged so the corner stays closed')); renderProps(); return; }
+    const ok = p === 'ang' ? applyWallPairAngle(w1, w2, v, f) : applyWallPairDistance(w1, w2, v, p === 'clear', f);
+    if (!ok) {
+      toast(p === 'ang' ? L('Geçersiz açı: 0–180° (ortak köşesi olmayan duvarlarda 0–90°)', 'Invalid angle: 0–180° (0–90° for walls without a shared corner)') : L('Geçersiz mesafe: 0 veya büyük olmalı', 'Invalid distance: must be 0 or greater'));
+      renderProps();
+      return;
+    }
+    commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+    return;
+  }
   if (k === 'grplink') { if (final && v) linkGroupTo(v); return; }
   if (k === 'comp') { // katmanlı yapı (#236)
     const x = selObjs().find(q => hasComp(q.o) || q.kind === 'wall' || q.kind === 'slab' || q.kind === 'room' || (q.kind === 'furn' && q.o.k === 'roof')); if (!x) return;
