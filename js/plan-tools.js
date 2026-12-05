@@ -1453,6 +1453,107 @@ function applyWallLength(w, len, ek = wallFree(w), conn = ui.connWalls, f = F())
   }
   return true;
 }
+/* İki duvar arası mesafe ve açı: paralel düz duvar çiftlerinde eksen / net aralık, kesişenlerde aradaki açı.
+   İkinci duvar taşınır / döner; bitişik duvar uçları (1 cm içinde) ve kapı/pencereler birlikte güncellenir. */
+function wallPairGeom(w1, w2) {
+  if (!w1 || !w2 || w1 === w2 || wallArc(w1) || wallArc(w2)) return null;
+  const L1 = Math.hypot(w1.b.x - w1.a.x, w1.b.y - w1.a.y), L2 = Math.hypot(w2.b.x - w2.a.x, w2.b.y - w2.a.y);
+  if (L1 < 0.01 || L2 < 0.01) return null;
+  const u1 = { x: (w1.b.x - w1.a.x) / L1, y: (w1.b.y - w1.a.y) / L1 };
+  const u2 = { x: (w2.b.x - w2.a.x) / L2, y: (w2.b.y - w2.a.y) / L2 };
+  const parallel = Math.atan2(Math.abs(u1.x * u2.y - u1.y * u2.x), Math.abs(u1.x * u2.x + u1.y * u2.y)) * 180 / Math.PI < 0.5;
+  let k1 = null, pivotKey = null, bestD = 1;
+  for (const a of ['a', 'b']) for (const b of ['a', 'b']) { const d = dist(w1[a], w2[b]); if (d < bestD) { bestD = d; k1 = a; pivotKey = b; } }
+  const shared = pivotKey != null;
+  if (!shared) pivotKey = segProj(w2.a, w1.a, w1.b).d <= segProj(w2.b, w1.a, w1.b).d ? 'a' : 'b';
+  const fk = pivotKey === 'a' ? 'b' : 'a';
+  const d2 = { x: (w2[fk].x - w2[pivotKey].x) / L2, y: (w2[fk].y - w2[pivotKey].y) / L2 };
+  let d1;
+  if (shared) {
+    const ok1 = k1 === 'a' ? 'b' : 'a';
+    d1 = { x: (w1[ok1].x - w1[k1].x) / L1, y: (w1[ok1].y - w1[k1].y) / L1 };
+  } else {
+    d1 = (u1.x * d2.x + u1.y * d2.y) >= 0 ? u1 : { x: -u1.x, y: -u1.y };
+  }
+  const angle = Math.atan2(Math.abs(d1.x * d2.y - d1.y * d2.x), d1.x * d2.x + d1.y * d2.y) * 180 / Math.PI;
+  return { L1, L2, u1, d1, d2, parallel, shared, pivotKey, fk, angle };
+}
+function wallPairInfo(w1, w2) {
+  const g = wallPairGeom(w1, w2);
+  if (!g) return null;
+  const n1x = -g.u1.y, n1y = g.u1.x;
+  const mx = (w2.a.x + w2.b.x) / 2, my = (w2.a.y + w2.b.y) / 2;
+  const centre = Math.abs((mx - w1.a.x) * n1x + (my - w1.a.y) * n1y);
+  const clear = centre - ((+w1.t || 0) + (+w2.t || 0)) / 2;
+  return { parallel: g.parallel, centre, clear, angle: g.angle, pivotKey: g.pivotKey, shared: g.shared };
+}
+// Taşınacak uçlara değen kilitli bir duvar var mı? (varsa köşe açılmasın diye düzenleme reddedilir)
+function wallPairLinkLocked(f, w1, w2, olds) {
+  if ((typeof ui !== 'undefined' && ui.connWalls === false) || !f || !Array.isArray(f.walls)) return false;
+  return f.walls.some(o => o !== w1 && o !== w2 && isLocked(o) && ['a', 'b'].some(k => olds.some(q => dist(o[k], q) < 1)));
+}
+function moveWallPairLinks(f, w1, w2, moves) {
+  const conn = typeof ui === 'undefined' || ui.connWalls !== false;
+  const moved = [];
+  if (conn && f && Array.isArray(f.walls)) {
+    for (const o of f.walls) {
+      if (o === w1 || o === w2 || isLocked(o)) continue;
+      for (const k of ['a', 'b']) {
+        const m = moves.find(q => dist(o[k], q.old) < 1);
+        if (m) moved.push({ w: o, k, L0: wLen(o), np: m.np });
+      }
+    }
+  }
+  for (const m of moved) {
+    m.w[m.k] = { x: m.np.x, y: m.np.y };
+    const L1 = wLen(m.w);
+    for (const op of f.ops || []) if (op.wall === m.w.id) {
+      if (m.k === 'a') op.d += L1 - m.L0;
+      op.d = clamp(op.d, Math.min(op.w / 2, L1 / 2), Math.max(L1 - op.w / 2, L1 / 2));
+    }
+  }
+}
+function applyWallPairDistance(w1, w2, val, clear, f = F()) {
+  if (val === '' || val == null || typeof val === 'boolean') return false;
+  val = +val;
+  if (!Number.isFinite(val) || val < 0) return false;
+  if (isLocked(w1) || isLocked(w2)) return false;
+  const g = wallPairGeom(w1, w2);
+  if (!g || !g.parallel) return false;
+  const target = clear ? val + ((+w1.t || 0) + (+w2.t || 0)) / 2 : val;
+  const n1x = -g.u1.y, n1y = g.u1.x;
+  const mx = (w2.a.x + w2.b.x) / 2, my = (w2.a.y + w2.b.y) / 2;
+  const curSigned = (mx - w1.a.x) * n1x + (my - w1.a.y) * n1y;
+  const side = curSigned >= 0 ? 1 : -1;
+  const delta = side * target - curSigned;
+  const dx = n1x * delta, dy = n1y * delta, r2 = q => Math.round(q * 100) / 100;
+  const oldA = { x: w2.a.x, y: w2.a.y }, oldB = { x: w2.b.x, y: w2.b.y };
+  if (wallPairLinkLocked(f, w1, w2, [oldA, oldB])) return false;
+  const na = { x: r2(w2.a.x + dx), y: r2(w2.a.y + dy) };
+  const nb = { x: r2(w2.b.x + dx), y: r2(w2.b.y + dy) };
+  w2.a = na; w2.b = nb;
+  moveWallPairLinks(f, w1, w2, [{ old: oldA, np: na }, { old: oldB, np: nb }]);
+  return true;
+}
+function applyWallPairAngle(w1, w2, deg, f = F()) {
+  if (deg === '' || deg == null || typeof deg === 'boolean') return false;
+  deg = +deg;
+  if (!Number.isFinite(deg) || deg < 0 || deg > 180) return false;
+  if (isLocked(w1) || isLocked(w2)) return false;
+  const g = wallPairGeom(w1, w2);
+  if (!g || (!g.shared && deg > 90)) return false; // kesişen (ortak ucu olmayan) doğrular arasında açı 0–90°
+  const pv = w2[g.pivotKey], oldFree = { x: w2[g.fk].x, y: w2[g.fk].y };
+  if (wallPairLinkLocked(f, w1, w2, [oldFree])) return false;
+  const cross = g.d1.x * g.d2.y - g.d1.y * g.d2.x;
+  const side = Math.abs(cross) < 1e-6 ? 1 : (cross > 0 ? 1 : -1);
+  const rad = side * deg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad), r2 = q => Math.round(q * 100) / 100;
+  const nx = g.d1.x * c - g.d1.y * s, ny = g.d1.x * s + g.d1.y * c;
+  const np = { x: r2(pv.x + nx * g.L2), y: r2(pv.y + ny * g.L2) };
+  w2[g.fk] = np;
+  if (Array.isArray(w2.angles) && w2.angles.length) { const i = clamp(w2.posIdx ?? 0, 0, w2.angles.length - 1); w2.posIdx = i; w2.angles[i] = wallDeg(w2); } // menteşeli: tıklayınca eski açıya dönmesin
+  moveWallPairLinks(f, w1, w2, [{ old: oldFree, np }]);
+  return true;
+}
 // Tuvaldeki duvar ölçü yazısına tıklayınca yerinde sayı kutusu
 function openWallDimInput(id, x, y) {
   closeWallDimInput();

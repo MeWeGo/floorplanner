@@ -14,7 +14,7 @@ No install · No account · No backend · Works offline · English & Türkçe
 
 ## ✨ What it does
 
-- **Draw fast.** Drag a rectangle to get walls and a room in one go. Click inside any closed area and the room is detected for you, with its area. Type a number while drawing to get an exact length.
+- **Draw fast.** Drag a rectangle to get walls and a room in one go. Click inside any closed area and the room is detected for you, with its area. Type a number while drawing to get an exact length, or select two walls to set the distance or angle between them numerically.
 - **Drop in doors, windows and furniture.** Doors and windows snap onto walls; garden gates in several styles (wood, pickets, wrought iron, slats, mesh, sliding driveway gate) and a plain fence gap are in **Structure & Outdoor**; they snap onto fences, stand on their own with a short fence, and open with a click. Furniture sticks to walls and turns to face the room. More than 60 items are included: living room, bedroom, kitchen, bath, office, outdoor, stairs and lighting.
 - **See it in 3D.** One click builds the model. Orbit around it, or press **👁** and **walk through it**: open doors, climb stairs, switch lamps on. There is also a live realistic view with sun, shadows and a night mode.
 - **Design with AI.** Tell an AI agent *"add a 12 m² bathroom with a shower"* and watch it edit the plan in the tab you already have open. Every AI edit can be undone. → [Design with AI](#-design-with-ai)
