@@ -793,6 +793,7 @@ function build3D(keepCam = false) {
   markShadows(); // sahne yeniden kuruldu: durağan gölgeler bir kez çizilir (#128)
   refreshSel3D(); applySecClip(); applyLive3D(); place3DSync(); fp3DPreview(); collabAvatars3D(); mirrors3D(S);
   if (ui.cut3d) { T3.cutDirty = true; updateCutaway3D(true); }
+  T3.builtFor = P; T3.builtRev = terrRev; // enter3DBusy: bu plan ve içerik için kurulu mu
   markScene3D();
 }
 
@@ -948,9 +949,13 @@ function moveFurn3D(o) {
   for (const h of h3) h.update();
   markScene3D(); markShadows();
 }
-function schedBuild3D() {
+function schedBuild3D(busy = false) {
   if (!T3 || !ui.view3d) return;
-  clearTimeout(b3t); b3t = setTimeout(() => { if (T3 && ui.view3d) build3D(true); }, 90);
+  clearTimeout(b3t); b3t = setTimeout(() => {
+    if (!T3 || !ui.view3d) return;
+    if (busy) withBusy(L('3B model hazırlanıyor…', 'Preparing the 3D model…'), () => { if (T3 && ui.view3d) build3D(true); });
+    else build3D(true);
+  }, 90);
 }
 
 /* ---------- 3B yerleştirme (kütüphaneden mobilya / kapı / pencere, 2B'ye dönmeden) ----------

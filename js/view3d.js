@@ -343,6 +343,20 @@ function show3D(on) {
   }
   if (on && ui.view3d) tourCheck(); // #197
 }
+let enter3DWait = null;
+// 3B'ye kullanıcı girişi: sıcak ve bu plan için kurulmuşsa hemen, değilse "hazırlanıyor" perdesiyle (çift tık iki kez kurmaz)
+function enter3DBusy() {
+  if (ui.view3d) return Promise.resolve();
+  if (enter3DWait) return enter3DWait; // çift tık: aynı bekleyen giriş
+  // sıcak + bu plan + bu içerik sürümü için kurulmuşsa yeniden kurma ucuz (GPU önbelleği): perdesiz
+  if (T3 && T3.warm && T3.builtFor === P && T3.builtRev === terrRev) { show3D(true); return Promise.resolve(); }
+  return (enter3DWait = withBusy(L('3B model hazırlanıyor…', 'Preparing the 3D model…'), () => { if (!ui.view3d) show3D(true); }).finally(() => { enter3DWait = null; }));
+}
+// Kullanıcı eylemi 3B gerektiriyorsa: önce (gerekirse perdeyle) 3B'ye gir, sonra eylemi çalıştır
+function with3D(fn) {
+  if (ui.view3d) return fn();
+  return enter3DBusy().then(() => { if (ui.view3d) return fn(); });
+}
 const RCLICK_3D_MAX_DIST = 5;
 function can3DRightClick(st) {
   return !!(st && st.view3d && !st.walk && !st.walkPick && !st.place3d && !st.fp3d);

@@ -487,7 +487,9 @@ async function projectsModal() {
   $('#mSync').onclick = syncModal;
   $('#modal').querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
     const it = list[+b.dataset.open];
-    if (it) { newTabSlot(); loadProject(freshIdIfTaken(JSON.parse(JSON.stringify(it.project))), isEN() ? `Opened “${it.name}”` : `“${it.name}” açıldı`); closeModal(); }
+    if (it) withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
+      newTabSlot(); loadProject(freshIdIfTaken(JSON.parse(JSON.stringify(it.project))), isEN() ? `Opened “${it.name}”` : `“${it.name}” açıldı`); closeModal();
+    }).catch(er => toast(L('Proje açılamadı: ', 'Could not open project: ') + er.message));
   });
   $('#modal').querySelectorAll('[data-dl]').forEach(b => b.onclick = () => {
     const it = list[+b.dataset.dl];

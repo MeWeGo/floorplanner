@@ -465,8 +465,8 @@ const OBJ_ACTIONS = [
     run: c => {
       const sco = c.o; if (!sco) return;
       ui.secCut = ui.secCut === sco.id ? null : sco.id;
-      if (ui.secCut && !ui.view3d) show3D(true); else applySecClip();
-      if (ui.secCut && ui.view3d) lookAtSection(sco);
+      if (ui.secCut && !ui.view3d) with3D(() => { lookAtSection(sco); renderProps(); });
+      else { applySecClip(); if (ui.secCut && ui.view3d) lookAtSection(sco); }
       renderProps();
     }
   },

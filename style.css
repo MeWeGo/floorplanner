@@ -1425,6 +1425,68 @@ footer input#iGridCustom {
 
 /* uygulama içi soru penceresi (#196): her katmanın (pencere, mobilya stüdyosu) üstünde */
 #askbg { position: fixed; inset: 0; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(5, 8, 12, 0.55); }
+
+/* ---------- Busy overlay ---------- */
+#busy {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 12, 0.35);
+  pointer-events: auto;
+  will-change: opacity;
+}
+[data-theme=light] #busy {
+  background: rgba(21, 25, 33, 0.18);
+}
+#busy.on {
+  display: flex;
+  animation: busyFade 0.16s ease-out 0.15s both;
+}
+.busy-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+  font-size: 13px;
+  font-weight: 600;
+}
+.busy-spin {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: busySpin 0.8s linear infinite;
+  will-change: transform;
+}
+@keyframes busyFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes busyShow { from { opacity: 0; } to { opacity: 1; } }
+@keyframes busySpin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #busy.on { animation: busyShow 0s linear 0.15s both; } /* solma yok, gecikme kalır */
+  .busy-spin {
+    animation: none;
+    border: none;
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+  }
+}
 #ask { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-top: 3px solid var(--accent); border-radius: 6px; width: min(440px, calc(100vw - 32px)); padding: 16px 18px; box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45); }
 #ask h3 { margin: 0 0 8px; font-size: 15px; }
 #ask p { margin: 0 0 10px; color: var(--muted); white-space: pre-line; line-height: 1.45; }

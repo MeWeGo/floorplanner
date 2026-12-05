@@ -181,7 +181,7 @@ $('#bPng').onclick = e => (ui.view3d ? export3DRender(e && e.shiftKey) : exportP
 $('#bSvg').onclick = () => download(fname('svg'), new Blob([exportSvg().svg], { type: 'image/svg+xml' }));
 $('#b2d').onclick = () => { ui.outline = false; show3D(false); syncViewSwitch(); render(); };
 if ($('#bCad')) $('#bCad').onclick = () => setOutline(true);
-$('#b3d').onclick = () => show3D(true);
+$('#b3d').onclick = () => enter3DBusy();
 elevBindDom();
 $('#s3dFloor').onchange = () => { const v = $('#s3dFloor').value; if (v !== 'custom') v3dOnly(v); sync3DFloors(); if (T3 && T3.walk) walkToFloor(v3dShown(P.floors[T3.walk.fi] || {}) ? T3.walk.fi : walkFloorIdx()); if (T3 && ui.view3d) build3D(true); };
 if ($('#b3dFloors')) $('#b3dFloors').onclick = () => v3dListToggle();
@@ -264,18 +264,20 @@ function openPlanFile(file) {
   if (dxf) { // baytlar okunur: eski DXF'ler UTF-8 değil, $DWGCODEPAGE kod sayfasındadır (dxfDecode)
     toast(L('DXF okunuyor…', 'Reading DXF…'));
     const rb = new FileReader();
-    rb.onload = () => setTimeout(() => { try { importDxfText(dxfDecode(new Uint8Array(rb.result)), file.name); } catch (er) { toast(L('DXF açılamadı: ', 'Could not open DXF: ') + dxfErr(er)); } }, 30);
+    rb.onload = () => withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
+      try { importDxfText(dxfDecode(new Uint8Array(rb.result)), file.name); } catch (er) { toast(L('DXF açılamadı: ', 'Could not open DXF: ') + dxfErr(er)); }
+    });
     rb.onerror = () => toast(L('Dosya okunamadı: ', 'Could not read the file: ') + file.name);
     rb.readAsArrayBuffer(file); return;
   }
   const r = new FileReader();
-  r.onload = () => setTimeout(() => { // toast'un görünmesi için bir kare bekle
+  r.onload = () => withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
     try {
       if (ifc) { importIfcText(r.result, file.name); return; }
       const o = JSON.parse(r.result); if (!o.floors) throw new Error(L('geçersiz dosya', 'invalid file'));
       openPlanInNewTab(o, L('Dosya açıldı', 'File opened'));
     } catch (er) { toast(L('Dosya açılamadı: ', 'Could not open file: ') + er.message); }
-  }, 30);
+  });
   r.onerror = () => toast(L('Dosya okunamadı: ', 'Could not read the file: ') + file.name);
   r.readAsText(file);
 }
