@@ -1289,7 +1289,7 @@ function setWallType(w, v) {
     if (was ? w.t === old.t : w.t > 15) w.t = spec.t;
   }
   else if (was) { if (w.h < 150) w.h = curFloorH(); if (w.t < 10) w.t = v === 'curtain' ? 10 : P.wallT; }
-  if (v !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; }
+  if (v !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; delete w.trY; }
   if (v !== 'solid') { delete w.comp; delete w.vf; }
   if (isLowWall(w)) delete w.top;
   if (v !== 'railing') delete w.rs;
@@ -1493,7 +1493,7 @@ function splitWallTx(w, nw, s) {
 function splitArcAt(w, s, f) {
   const A = wallArc(w), t = clamp(s / (wLen(w) || 1), 0, 1), m = arcAt(A, A.len * t), dm = A.len * t, sg = Math.sign(A.s);
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'trY', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = Array.isArray(w[k]) ? w[k].slice() : w[k];
   splitWallTx(w, nw, dm);
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
   if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
@@ -1504,7 +1504,7 @@ function splitArcAt(w, s, f) {
 function splitWallAt(w, s, f = F()) {
   if (isCurved(w)) return splitArcAt(w, s, f);
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'trY', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = Array.isArray(w[k]) ? w[k].slice() : w[k];
   splitWallTx(w, nw, s);
   if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
   if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
