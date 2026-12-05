@@ -12,7 +12,7 @@
 
    Conventions (mirrors app.js — keep in sync!):
    - All units are CENTIMETRES; the Y axis points DOWN (screen convention).
-   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), tr?:cm, trN?:n (curtain horizontal transoms), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
+   - Wall { id, a:{x,y}, b:{x,y}, t, h, wt:'solid'|'curtain'|'railing'|'fence', mul?:cm, mulN?:n (curtain mullions), tr?:cm, trN?:n, trY?:[cm,…] (curtain horizontal transoms: spacing, count or custom heights), rs?:'bars'|'glass'|'cable'|'solid' (railing style), fs?:'picket'|'stone'|'brick'|'iron'|'slats'|'mesh'|'hedge' (garden fence style), color?:'#hex' }.
    - Openings are parametric on a wall: d = distance from the wall's "a" end
      to the opening CENTRE (cm). Deleting a wall deletes its openings.
    - Furniture comes from the catalogue (see CATALOG below).
@@ -3482,11 +3482,13 @@ function cleanMullions(w, a = w) {
   // railing style (mirror railStyle in app.js): absent = bars
   if (w.wt !== 'railing') delete w.rs;
   else if (a.rs != null) { if (!RAIL_STYLES.includes(a.rs)) throw new Error('rs must be one of ' + RAIL_STYLES.join(', ')); if (a.rs === 'bars') delete w.rs; else w.rs = a.rs; }
-  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; return; }
+  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; delete w.trY; return; }
   if (a.mulN != null) { const n = Math.round(+a.mulN); if (!(n >= 0 && n <= 200)) throw new Error('mulN must be an integer 0..200'); w.mulN = n; delete w.mul; }
   else if (a.mul != null) { const m = Math.round(+a.mul); if (!(m >= 20 && m <= 1000)) throw new Error('mul must be 20..1000 cm'); delete w.mulN; if (m === 120) delete w.mul; else w.mul = m; }
-  if (a.trN != null) { const n = Math.round(+a.trN); if (!(n >= 0 && n <= 100)) throw new Error('trN must be an integer 0..100'); delete w.tr; if (n === 0) delete w.trN; else w.trN = n; }
-  else if (a.tr != null) { const m = Math.round(+a.tr); if (!(m === 0 || (m >= 20 && m <= 1000))) throw new Error('tr must be 0 or 20..1000 cm'); delete w.trN; if (m === 0) delete w.tr; else w.tr = m; }
+  if (a.trY === null) delete w.trY;
+  else if (a.trY != null) { if (!Array.isArray(a.trY) || a.trY.length > 100 || a.trY.some(y => !Number.isFinite(+y) || +y < 1 || +y > 2000)) throw new Error('trY must be a list of up to 100 transom heights, 1..2000 cm from the wall base'); delete w.tr; delete w.trN; const ys = [...new Set(a.trY.map(y => Math.round(+y * 10) / 10))].sort((p, q) => p - q); if (ys.length) w.trY = ys; else delete w.trY; return; }
+  if (a.trN != null) { const n = Math.round(+a.trN); if (!(n >= 0 && n <= 100)) throw new Error('trN must be an integer 0..100'); delete w.trY; if (!(n >= 0 && n <= 100)) throw new Error('trN must be an integer 0..100'); delete w.tr; if (n === 0) delete w.trN; else w.trN = n; }
+  else if (a.tr != null) { const m = Math.round(+a.tr); if (!(m === 0 || (m >= 20 && m <= 1000))) throw new Error('tr must be 0 or 20..1000 cm'); delete w.trN; delete w.trY; if (m === 0) delete w.tr; else w.tr = m; }
 }
 /* COMP-LAYERS:BEGIN — katmanlı duvar, döşeme ve çatı yapısı (#236); app.js ve mcp/server.js aynı bloğu paylaşır */
 const COMP_MAX = 12;
@@ -4718,6 +4720,7 @@ tool('add_wall',
     comp: { description: 'Compound layers (#236): a preset id (' + Object.keys(COMP_PRESETS).join(', ') + ') or an ordered list of { role, t (cm), col?, fin?, name? } from exterior/face 1 to interior/face 2. Roles: ' + Object.keys(COMP_ROLES).join(', ') + '. The wall thickness becomes the layer sum. Solid walls only.' },
     vf: { type: 'object', description: 'Ventilated facade cladding (#239) on solid walls: { "1": cfg, "2": cfg } (face 1 = the side the wall normal (−dy, dx) points to, face 2 = the other side) or null to remove. cfg = { mat: ' + Object.keys(VF_MATS).join(' | ') + ' | tex:<id> (default ceramic), pw, ph (panel cm), gap (joint), pt (panel thickness), col (#hex) } and optional overrides ins (insulation cm, default 10), prof (profile depth), air (cavity), sp (T-profile spacing), anc (anchor length); anything omitted is derived automatically (air = profile + 1, anchor = insulation + air, sp = panel width + joint).' },
     trN: { type: 'integer', description: 'Curtain walls only: number of intermediate horizontal transoms (0..100; 0 = none; overrides tr).' },
+    trY: { type: 'array', items: { type: 'number' }, description: 'Curtain walls only: custom transom heights in cm from the wall base, e.g. [90, 230] (overrides tr / trN; [] or null in update_object removes them; heights above the wall top are not drawn).' },
     rs: { type: 'string', enum: ['bars', 'glass', 'cable', 'solid'], description: 'Railings only: style - "bars" (vertical balusters, default), "glass" (glass panel), "cable" (horizontal bars / cable) or "solid" (parapet).' },
     fs: { type: 'string', enum: ['picket', 'stone', 'brick', 'iron', 'slats', 'mesh', 'hedge'], description: 'Garden fences only: style - "picket" (wood pickets, default), "stone" (stone garden wall, 150 / 35), "brick" (brick wall with piers, 160 / 25), "iron" (stone base + wrought-iron pickets, 170 / 30), "slats" (horizontal privacy slats, 180 / 8), "mesh" (wire mesh / panel, 150 / 5) or "hedge" (140 / 60). Height / thickness default to the style when omitted.' },
     color: { type: 'string', description: 'Optional wall paint colour (#hex). Omit for the default wall colour.' },

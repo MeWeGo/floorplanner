@@ -331,13 +331,13 @@ function archPrims(spec) {
         } else {
           const transoms = curtain && typeof curtainTransoms === 'function' ? (() => {
             const out = [], dA = t0 * L, dB = t1 * L;
-            for (const y of curtainTransoms(w, H)) {
+            curtainTransoms(w, H).forEach((y, ti) => {
               for (const [r0, r1] of curtainTransomRuns(w, L, y, ops)) {
                 const a = Math.max(r0, dA), b = Math.min(r1, dB); if (b - a < 1) continue;
                 const q0 = pr(at(a / L)), q1 = pr(at(b / L)), [s0, s1] = inCrop(Math.min(q0.s, q1.s), Math.max(q0.s, q1.s));
-                if (s1 - s0 > 0.5) out.push({ s0, s1, z: WE + y });
+                if (s1 - s0 > 0.5) out.push({ s0, s1, z: WE + y, i: ti });
               }
-            }
+            });
             return out.length ? out : null;
           })() : null;
           face(corners, WE, WE + H, { ...baseMeta, holes, curtain, mulN, mulF: w.arc && curtain ? mulPos(w, 1) : null, transoms, top });
@@ -797,6 +797,16 @@ function archApplyDrag(spec, drag, ds, dz, snapStep = 0) {
     o.h = orig.h; if (orig.elev != null) o.elev = orig.elev; else delete o.elev;
     if (drag.conn) for (const c of drag.conn) c.w[c.k] = { x: c.orig.x, y: c.orig.y };
     if (drag.ops) for (const op of drag.ops) { op.o.d = op.d; }
+    for (const k of ['tr', 'trN', 'trY']) { if (orig[k] != null) o[k] = Array.isArray(orig[k]) ? orig[k].slice() : orig[k]; else delete o[k]; }
+    if (typeof handle === 'string' && handle.startsWith('tr:')) {
+      // bir yatay profili taşı: eşit aralıklı profiller o anki kotlarıyla serbest listeye (trY) döner, komşularını geçemez
+      const H = +orig.h || 270, ys = curtainTransoms(orig, H).slice(), i = +handle.slice(3);
+      if (!(i >= 0 && i < ys.length)) return '';
+      const lo = i ? ys[i - 1] + 5 : 10, hi = i < ys.length - 1 ? ys[i + 1] - 5 : H - 10;
+      ys[i] = Math.round(clamp(sn(ys[i] + dz), Math.min(lo, ys[i]), Math.max(hi, ys[i])) * 10) / 10;
+      delete o.tr; delete o.trN; o.trY = cleanTrY(ys) || ys;
+      return `${L('Yatay profil', 'Transom')} ${i + 1}: ${fmtLen(ys[i])} · ${L('alt', 'below')} ${fmtLen(ys[i] - (i ? ys[i - 1] : 0))} · ${L('üst', 'above')} ${fmtLen((i < ys.length - 1 ? ys[i + 1] : H) - ys[i])}`;
+    }
     if (handle === 'wTop') {
       o.h = clamp(sn(orig.h + dz), 50, 800);
       delete o.top;
@@ -924,6 +934,10 @@ function archHandleSvg(meta, selIds, zScale) {
         out += hnd(sm, z1, 'wTop', 'ns-resize') + hnd(sm, z0, 'wBot', 'ns-resize');
         const wf = ms.find(p => p.t === 'face');
         if (wf && Math.abs(wf.uProj || 0) > 0.2) out += hnd(s0, zm, 'wL', 'ew-resize') + hnd(s1, zm, 'wR', 'ew-resize');
+        // cam cephe yatay profilleri: her profilin en uzun görünen parçasının ortasında bir tutamaç (yukarı / aşağı sürüklenir)
+        const best = new Map();
+        for (const p of ms) if (p.t === 'face' && p.transoms) for (const r of p.transoms) { const b = best.get(r.i); if (!b || r.s1 - r.s0 > b.s1 - b.s0) best.set(r.i, r); }
+        for (const [ti, r] of best) out += hnd((r.s0 + r.s1) / 2 + (Math.abs(r.s1 - r.s0) > 6 * hs ? 3 * hs : 0), r.z, 'tr:' + ti, 'ns-resize');
       } else if (kind === 'furn') {
         if (ms[0].t === 'furn') out += hnd(sm, z1, 'fTop', 'ns-resize');
       } else if (kind === 'slab') {
@@ -1113,7 +1127,10 @@ function archRenderProps() {
       h += fld(L('Dikme aralığı (cm)', 'Mullion spacing (cm)'), 'wall', 'mul', fixed ? Math.round(wLen(o) / bays) : (+o.mul || MUL_DEF), { min: 20, max: 1000, step: 10 })
         + fld(L('Ara dikme adedi', 'Intermediate mullions'), 'wall', 'mulN', bays - 1, { min: 0, max: 200, step: 1 })
         + fld(L('Yatay profil aralığı (cm)', 'Transom spacing (cm)'), 'wall', 'tr', rows > 1 ? (trFixed ? Math.round(trH / rows) : (+o.tr || Math.round(trH / rows))) : 0, { min: 0, max: 1000, step: 10 })
-        + fld(L('Ara yatay profil adedi', 'Intermediate transoms'), 'wall', 'trN', rows - 1, { min: 0, max: 100, step: 1 });
+        + fld(L('Ara yatay profil adedi', 'Intermediate transoms'), 'wall', 'trN', rows - 1, { min: 0, max: 100, step: 1 })
+        + fld(L('Yatay profil kotları', 'Transom heights') + (isImp() ? ' (ft-in)' : ' (cm)'), 'wall', 'trY', curtainTransoms(o, trH).map(y => isImp() ? fmtFtIn(y, 8) : Math.round(y * 10) / 10).join(isImp() ? '; ' : ', '), { type: 'text' })
+        + `<p class="muted" style="margin:0 0 6px">${L('Yatay profilleri görünüşte yukarı / aşağı sürükleyin', 'Drag transoms up / down in the view')}</p>`
+        + (Array.isArray(o.trY) && o.trY.length ? `<div class="row"><button class="btn sm" data-act="treven">↕ ${L('Eşit dağıt', 'Space evenly')}</button></div>` : '');
     }
     h += fld(L('🎨 Duvar boyası', '🎨 Wall paint'), 'wall', 'color', o.color || '#f5f1e8', { type: 'color' });
     h += `<div class="row swatches">${PAINTS.map(([c, tr, en]) => `<button class="btn sm swatch${o.color === c ? ' on' : ''}" data-act="paint" data-c="${c}" title="${L(tr, en)}" style="background:${c}"></button>`).join('')}<button class="btn sm" data-act="paint" data-c="">${L('↺ Varsayılan', '↺ Default')}</button></div>`;

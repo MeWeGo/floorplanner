@@ -93,7 +93,11 @@ function renderProps() {
       const trH = +o.h || curFloorH(), rows = curtainRows(o, trH), trFixed = o.trN != null;
       h += fld(L('Yatay profil aralığı (cm)', 'Transom spacing (cm)'), 'wall', 'tr', rows > 1 ? (trFixed ? Math.round(trH / rows) : (+o.tr || Math.round(trH / rows))) : 0, { min: 0, max: 1000, step: 10 });
       h += fld(L('Ara yatay profil adedi', 'Intermediate transoms'), 'wall', 'trN', rows - 1, { min: 0, max: 100, step: 1 });
-      h += `<p class="muted" style="margin:0 0 6px">${rows > 1 ? L(`${rows} yatay cam sıra · 0 = yatay profil yok`, `${rows} horizontal glass row(s) · 0 = no transoms`) : L('0 = ara yatay profil yok', '0 = no intermediate transoms')}</p>`;
+      // serbest kotlar: her profil istenen yüksekliğe yazılır (görünüş editöründe sürüklenir); aralık / adet girilince yeniden eşit dağılır
+      h += fld(L('Yatay profil kotları', 'Transom heights') + (isImp() ? ' (ft-in)' : ' (cm)'), 'wall', 'trY', curtainTransoms(o, trH).map(y => isImp() ? fmtFtIn(y, 8) : Math.round(y * 10) / 10).join(isImp() ? '; ' : ', '), { type: 'text' });
+      const trFree = Array.isArray(o.trY) && o.trY.length;
+      h += `<p class="muted" style="margin:0 0 6px">${rows > 1 ? L(`${rows} yatay cam sıra${trFree ? ' · serbest kotlar' : ''} · 0 = yatay profil yok`, `${rows} horizontal glass row(s)${trFree ? ' · custom heights' : ''} · 0 = no transoms`) : L('0 = ara yatay profil yok', '0 = no intermediate transoms')} · ${L('kotlar tabandan, görünüşte sürüklenebilir', 'heights from the base, drag them in an elevation')}</p>`;
+      if (trFree) h += `<div class="row"><button class="btn sm" data-act="treven">↕ ${L('Eşit dağıt', 'Space evenly')}</button></div>`;
     }
     h += fld(L('🎨 Duvar boyası', '🎨 Wall paint'), 'wall', 'color', o.color || '#f5f1e8', { type: 'color' });
     h += `<div class="row swatches">${PAINTS.map(([c, tr, en]) => `<button class="btn sm swatch${o.color === c ? ' on' : ''}" data-act="paint" data-c="${c}" title="${L(tr, en)}" style="background:${c}"></button>`).join('')}<button class="btn sm" data-act="paint" data-c="" title="${L('Varsayılan renk', 'Default colour')}">${L('↺ Varsayılan', '↺ Default')}</button></div>`;
@@ -379,7 +383,7 @@ const PROPS_ADV_GROUPS = {
   rmat: 'look', belMat: 'look', belCol: 'look', belcolreset: 'look', fs: 'look', rs: 'look', colStyle: 'look', smat: 'look', prof: 'look', pmat: 'look', pt: 'struct', fsp: 'struct', psp: 'struct', roofframe: 'struct', roofframeclr: 'struct',
   w: 'look', dash: 'look', fill: 'look', fillCol: 'look', op: 'look',
   wt: 'struct', t: 'struct', len: 'struct', h: 'struct', wallhfloor: 'struct', walldetach: 'struct',
-  mul: 'struct', mulN: 'struct', tr: 'struct', trN: 'struct',
+  mul: 'struct', mulN: 'struct', tr: 'struct', trN: 'struct', trY: 'struct',
   stairType: 'struct', stepN: 'struct', railing: 'struct', stairwmode: 'struct',
   stairalign: 'struct', stairfit: 'struct', stairup: 'struct', stairvoid: 'struct',
   roofType: 'struct', pitch: 'struct', ridge: 'struct', ridgeDir: 'struct', hip: 'struct', over: 'struct', th: 'struct',
@@ -852,8 +856,9 @@ function applyProp(t, final) {
     else if (k === 'slab' && ['st', 'topT', 'ribH', 'ribW', 'ribS', 'ribS2', 'ribAng'].includes(p)) { o[p] = v; cleanSlabStruct(o); }
     else if (k === 'wall' && p === 'mul') { if (!final) continue; const m = clamp(Math.round(v), 20, 1000); delete o.mulN; if (m === MUL_DEF) delete o.mul; else o.mul = m; }
     else if (k === 'wall' && p === 'mulN') { if (!final) continue; o.mulN = clamp(Math.round(v), 0, 200); }
-    else if (k === 'wall' && p === 'tr') { if (!final) continue; delete o.trN; const m = Math.round(v); if (m <= 0) delete o.tr; else o.tr = clamp(m, 20, 1000); }
-    else if (k === 'wall' && p === 'trN') { if (!final) continue; delete o.tr; const n = clamp(Math.round(v), 0, 100); if (n === 0) delete o.trN; else o.trN = n; }
+    else if (k === 'wall' && p === 'trY') { if (!final) continue; const ys = parseTrY(v, isImp()); if (ys == null) { toast(L('Kotları virgül ya da noktalı virgülle yazın: 90, 230', 'Type the heights separated by commas or semicolons: 90, 230')); continue; } delete o.tr; delete o.trN; const c = cleanTrY(ys); if (c) o.trY = c; else delete o.trY; }
+    else if (k === 'wall' && p === 'tr') { if (!final) continue; delete o.trN; delete o.trY; const m = Math.round(v); if (m <= 0) delete o.tr; else o.tr = clamp(m, 20, 1000); }
+    else if (k === 'wall' && p === 'trN') { if (!final) continue; delete o.tr; delete o.trY; const n = clamp(Math.round(v), 0, 100); if (n === 0) delete o.trN; else o.trN = n; }
     else if (k === 'wall' && p === 'wt') { const was = o.wt; setWallType(o, v); if (v === 'fence' && was !== 'fence' && ui.fenceFs) setFenceStyle(o, ui.fenceFs); } // yeni çit son seçilen stili alır
     else if (k === 'wall' && p === 'acc') { if (final) setAccWall(F(), o, !!v); }
     else if (k === 'wall' && p === 'accFill') { if (o.acc) { if (v === 'fan') o.acc.fill = 'fan'; else delete o.acc.fill; } }
@@ -905,7 +910,7 @@ function applyProp(t, final) {
   if (final && k === 'op' && ['w', 'h', 'sill'].includes(p)) os.forEach(x => rememberOpSize(x.o));
   if (final && k === 'draft' && ['w', 'dash', 'color'].includes(p)) draftUi()[p] = v; // sonraki çizim aynı stille başlar
   if (k === 'zone') { for (const { o } of os) if (o.zt) cleanZone(o); if (p === 'zt') ui.zoneT = v; if (final && (p === 'zt' || p === 'color')) { commit(); return renderProps(); } } // arsa / dış zemin (#150): varsayılanlar düşer, son tür hatırlanır
-  if (final) { commit(); if (['type', 'mat', 'floor', 'txa', 'txx', 'txy', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'tr', 'trN', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip', 'colStyle', 'smat', 'prof', 'pmat', 'mount', 'elev'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp' || x.o.type === 'beam') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'slab' && ['st', 'topT', 'ribH', 'ribW', 'ribS', 'ribS2', 'ribAng'].includes(p)) || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
+  if (final) { commit(); if (['type', 'mat', 'floor', 'txa', 'txx', 'txy', 'len', 'deg', 'pivot', 'wt', 'acc', 'bel', 'belMat', 'belCol', 'mul', 'mulN', 'tr', 'trN', 'trY', 'stepN', 'stairType', 'railing', 'rampType', 'roofType', 'ridgeDir', 'pitch', 'th', 'hip', 'colStyle', 'smat', 'prof', 'pmat', 'mount', 'elev'].includes(p) || (k === 'furn' && (p === 'rx' || p === 'ry')) || (k === 'furn' && os.some(x => x.o.k === 'stairs' || x.o.k === 'ramp' || x.o.type === 'beam') && ['h', 'w', 'd'].includes(p)) || ((k === 'wall' || k === 'slab') && p === 'color') || (k === 'slab' && ['st', 'topT', 'ribH', 'ribW', 'ribS', 'ribS2', 'ribAng'].includes(p)) || (k === 'draft' && ['closed', 'fill', 'r'].includes(p))) renderProps(); }
 }
 $('#props').addEventListener('input', e => { if (e.target.dataset.p && e.target.type !== 'checkbox') applyProp(e.target, false); });
 $('#props').addEventListener('change', e => { if (e.target.dataset.p) { applyProp(e.target, true); if (e.target.dataset.k === 'layer') renderProps(); } });
@@ -1050,6 +1055,11 @@ function onPropsClick(e) {
   if (a === 'terrainpad') return terrainPad();
   if (a === 'groundreset') { if (P.ground) { delete P.ground.color; delete P.ground.scale; cleanGround(P); } commit(); if (ui.view3d && T3) schedBuild3D(); return refresh(); }
   if (a === 'slabreset') { f.slabColor = null; commit(); if (ui.view3d && T3) schedBuild3D(); return refresh(); }
+  if (a === 'treven') { // serbest yatay profilleri aynı adette eşit aralığa döndürür
+    const ws = os.filter(x => x.kind === 'wall' && Array.isArray(x.o.trY)); if (!ws.length) return;
+    for (const { o } of ws) { const n = curtainTransoms(o).length; delete o.trY; if (n > 0) o.trN = n; else delete o.trN; }
+    commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return;
+  }
   if (a === 'wallfaceswap' || a === 'wallfacereset') {
     const ws = os.filter(x => x.kind === 'wall'); if (!ws.length) return;
     for (const { o } of ws) { if (a === 'wallfaceswap') wallFaceSwap(o); else for (const k of WALL_FACE_KEYS) delete o[k]; }

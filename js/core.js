@@ -887,11 +887,27 @@ function curtainBays(w) {
 // yoksa tr (aralık cm) varsa round(H / tr), ikisi de yoksa 1 (ara yatay profil yok — eski projeler değişmez)
 function curtainRows(w, H = +w.h || 270) {
   if (!w) return 1;
+  if (Array.isArray(w.trY) && w.trY.length) return curtainTransoms(w, H).length + 1;
   if (w.trN != null && +w.trN >= 0) return Math.max(1, Math.min(101, Math.round(+w.trN) + 1));
   if (w.tr != null && +w.tr > 0) return Math.max(1, Math.min(101, Math.round(H / +w.tr)));
   return 1;
 }
+// serbest yatay profil kotları: trY (cm, duvar tabanından, artan) varsa tr / trN'nin önüne geçer; duvar boyunun üstünde kalanlar çizilmez
+const TR_Y_MAX = 100;
+function cleanTrY(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [...new Set(v.map(x => Math.round(+x * 10) / 10).filter(y => Number.isFinite(y) && y >= 1 && y <= 2000))].sort((a, b) => a - b).slice(0, TR_Y_MAX);
+  return out.length ? out : null;
+}
+// panelde yazılan kot listesi → cm dizisi ("90, 230" · "90; 230" · imperial: 3' ; 7' 6"); boş = profil yok, hatalı = null
+function parseTrY(s, imp) {
+  const t = String(s == null ? '' : s).trim(); if (!t) return [];
+  const parts = t.split(imp ? /[;,]/ : /;|,\s+|\s+/).map(x => x.trim()).filter(Boolean), out = [];
+  for (const x of parts) { const v = parseLen(x, imp ? 'ft' : 'cm'); if (v == null || !Number.isFinite(v)) return null; out.push(v); }
+  return out;
+}
 function curtainTransoms(w, H = +w.h || 270) {
+  if (w && Array.isArray(w.trY) && w.trY.length) return w.trY.filter(y => y > 0 && y < H);
   const nR = curtainRows(w, H), out = [];
   for (let i = 1; i < nR; i++) out.push(H * i / nR);
   return out;
@@ -933,7 +949,8 @@ function curtainTransomRuns(w, L, y, ops = [], rail = 5) {
 }
 function cleanCurtain(w) {
   if (!w) return;
-  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; return; }
+  if (w.wt !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; delete w.trY; return; }
+  if (w.trY != null) { const c = cleanTrY(w.trY); if (c) { w.trY = c; delete w.tr; delete w.trN; return; } delete w.trY; }
   if (w.trN != null) {
     const n = Number.isFinite(+w.trN) ? clamp(Math.round(+w.trN), 0, 100) : -1;
     delete w.tr;
