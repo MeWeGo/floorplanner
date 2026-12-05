@@ -336,30 +336,210 @@ function helpModal() {
       : L('Kopyalanamadı — metni seçip elle kopyalayın', 'Copy failed — select the text and copy it manually');
   };
 }
-/* ---------- AI: live editing (agent drives the plan through mcp/bridge.js) ---------- */
+/* ---------- AI: photo/chat import prompt + dry-run check + live editing (mcp/bridge.js) ---------- */
+function aiPlanPrompt() {
+  const cat = CATALOG.map(c => `${c.id} (${c.en || c.name})`).join(', ');
+  const example = {
+    v: 2,
+    name: 'Studio',
+    wallT: 20,
+    wallH: 270,
+    floors: [{
+      name: 'Ground Floor',
+      walls: [
+        { id: 'w1', a: { x: 0, y: 0 }, b: { x: 400, y: 0 }, t: 20, h: 270 },
+        { id: 'w2', a: { x: 400, y: 0 }, b: { x: 400, y: 300 }, t: 20, h: 270 },
+        { id: 'w3', a: { x: 400, y: 300 }, b: { x: 0, y: 300 }, t: 20, h: 270 },
+        { id: 'w4', a: { x: 0, y: 300 }, b: { x: 0, y: 0 }, t: 20, h: 270 },
+      ],
+      ops: [
+        { id: 'd1', wall: 'w3', d: 200, w: 90, h: 210, sill: 0, type: 'door', side: 1, flip: 0 },
+        { id: 'win1', wall: 'w1', d: 200, w: 120, h: 120, sill: 90, type: 'window', side: 1, flip: 0 },
+      ],
+      rooms: [
+        { id: 'r1', name: 'Living Room', pts: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }] },
+      ],
+      furn: [
+        { id: 'f1', type: 'sofa3', x: 200, y: 70, rot: 0, w: 210, d: 90 },
+      ],
+    }],
+  };
+  return [
+    'Convert the floor plan in my attached photo/PDF (or my description below) into a Floor Planner JSON.',
+    'Reply ONLY with one JSON object inside a fenced json code block — no prose outside the code block.',
+    '',
+    'Coordinate system & rules:',
+    '- All coordinates and dimensions are in centimetres (cm).',
+    '- Origin (0, 0) is top-left; X increases right, Y increases down.',
+    '- Shared wall corners must meet at exact identical {x, y} coordinates.',
+    '- Every id (walls, ops, rooms, furn) must be a short unique string.',
+    '',
+    'JSON schema (use only these fields):',
+    '- Root: { v: 2, name, wallT, wallH, floors: [Floor, ...] }',
+    '- Floor: { name, walls: [...], ops: [...], rooms: [...], furn: [...] }',
+    '- Wall: { id, a: { x, y }, b: { x, y }, t, h }  (t = thickness, h = height; both > 0)',
+    '- Opening (op): { id, wall, d, w, h, sill, type, side, flip }',
+    '  - wall = id of a wall on the same floor',
+    '  - d = distance in cm from wall end a to the opening centre (0 <= d <= wall length)',
+    '  - type in: door | double | slide | arch | window',
+    '  - side: 1 or -1 (door swing side), flip: 0 or 1 (hinge flip)',
+    '- Room: { id, name, pts: [{ x, y }, ...] }  (at least 3 points)',
+    '- Furniture: { id, type, x, y, rot, w, d }  (rot in degrees clockwise; type from the list below)',
+    '',
+    'Allowed furniture type ids: ' + cat,
+    '',
+    'Worked example (400 x 300 cm room with a door and a window):',
+    '```json',
+    JSON.stringify(example, null, 2),
+    '```',
+    '',
+    `Label rooms and the project name in ${L('Turkish', 'English')}.`,
+  ].join('\n');
+}
+// Yapay zekâdan gelen asgari JSON planını 2B ve 3B çizim için eksik alanlarla tamamlar
+function hydrateAiPlan(plan) {
+  if (!plan || !Array.isArray(plan.floors)) return plan;
+  plan.v = plan.v || 2;
+  plan.wallT = +plan.wallT > 0 ? +plan.wallT : 20;
+  plan.wallH = +plan.wallH > 0 ? +plan.wallH : 270;
+  plan.floors.forEach((f, idx) => {
+    if (!f.id) f.id = uid();
+    if (!f.name) f.name = L('Kat ', 'Floor ') + (idx + 1);
+    for (const k in KINDS) f[k] = Array.isArray(f[k]) ? f[k] : [];
+    const fh = +f.wallH > 0 ? +f.wallH : plan.wallH;
+    for (const w of f.walls) {
+      if (!w.id) w.id = uid();
+      if (!(w.t > 0)) w.t = plan.wallT;
+      if (!(w.h > 0)) w.h = fh;
+    }
+    const wallById = new Map(f.walls.map(w => [w.id, w]));
+    for (const op of f.ops) {
+      if (!op.id) op.id = uid();
+      const host = wallById.get(op.wall);
+      if (host) {
+        const L0 = wallLen(host), ow = +op.w || 0;
+        op.d = L0 >= ow ? clamp(+op.d || 0, ow / 2, L0 - ow / 2) : L0 / 2;
+      }
+      op.side = op.side === -1 ? -1 : 1;
+      op.flip = op.flip ? 1 : 0;
+      if (op.sill == null) op.sill = op.type === 'window' ? 90 : 0;
+      if (op.h == null) op.h = op.type === 'window' ? 120 : 210;
+      if (op.open == null) op.open = 0;
+    }
+    f.rooms.forEach((r, ri) => {
+      if (!r.id) r.id = uid();
+      if (!r.name) r.name = L('Oda ', 'Room ') + (ri + 1);
+      if (!r.color) r.color = ROOMCOL[ri % ROOMCOL.length];
+      if (!r.floor) r.floor = 'none';
+    });
+    f.furn = f.furn.map(o => {
+      const def = typeof BYID !== 'undefined' && typeof o.type === 'string' && Object.prototype.hasOwnProperty.call(BYID, o.type) ? BYID[o.type] : null;
+      if (def) {
+        const base = mkFurn(def, o.x, o.y, o.rot || 0);
+        Object.assign(base, o, { k: base.k, id: o.id || base.id });
+        if (base.mount === 'ceil') base.elev = ceilElev(base, fh);
+        return base;
+      }
+      if (!o.id) o.id = uid();
+      if (!o.name) o.name = o.type || L('Kutu', 'Box');
+      if (o.icon == null) o.icon = '';
+      if (!o.k) o.k = 'rect';
+      if (!(o.w > 0)) o.w = 60;
+      if (!(o.d > 0)) o.d = 60;
+      if (!(o.h > 0)) o.h = 80;
+      if (!o.color) o.color = '#cbd5e1';
+      if (o.rot == null) o.rot = 0;
+      if (o.label == null) o.label = '';
+      return o;
+    });
+  });
+  return plan;
+}
+function renderAiCheckResult(box, res) {
+  if (!box || !res) return;
+  const ec = res.errors.length, wc = res.warnings.length;
+  const sumCls = ec ? 'err' : wc ? 'warn' : 'ok';
+  const sumTxt = !ec && !wc
+    ? L('✓ 0 hata, 0 uyarı — içe aktarmaya hazır.', '✓ 0 errors, 0 warnings — ready to import.')
+    : L(`${ec} hata, ${wc} uyarı`, `${ec} error(s), ${wc} warning(s)`);
+  const row = (cls, it) => `<li class="${cls}"><code class="ai-check-path">${esc(it.path || '(root)')}</code>${esc(it.msg)}</li>`;
+  const MAX_ROWS = 50;
+  const all = res.errors.map(it => ['ai-check-err', it]).concat(res.warnings.map(it => ['ai-check-warn', it]));
+  let rows = all.slice(0, MAX_ROWS).map(([cls, it]) => row(cls, it)).join('');
+  const more = all.length - MAX_ROWS;
+  if (more > 0) rows += `<li class="ai-check-more muted">${esc(L(`+${more} daha`, `+${more} more`))}</li>`;
+  box.innerHTML = `<p class="ai-check-sum ${sumCls}">${esc(sumTxt)}</p>${rows ? `<ul class="ai-check-list">${rows}</ul>` : ''}`;
+}
 function aiModal() {
   openModal(`<h2>${L('🤖 AI ile düzenle', '🤖 Edit with AI')} <button class="btn sm" data-close>✕</button></h2>
-  <p class="muted" id="aiLiveState" style="margin:0 0 10px"></p>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px">
-    <button class="btn" id="aiLivePrompt">${L('📋 Ajan istemini kopyala', '📋 Copy agent prompt')}</button>
-    <button class="btn" id="aiLiveRetry">${L('🔌 Bağlanmayı dene', '🔌 Try to connect')}</button>
-    <span class="muted" id="aiLiveState2"></span>
-  </div>
-  <pre id="aiLivePromptText" style="display:none;margin:0 0 12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;font:11.5px/1.55 var(--font-mono);white-space:pre-wrap;max-height:160px;overflow:auto">${esc(aiSetupPrompt())}</pre>
-  <p class="muted" style="margin:0 0 8px">${L(
-    'İstemi yapay zekâ aracınıza yapıştırın; köprüyü kendisi başlatır ve bu sayfa ona otomatik bağlanır. Sonra soldaki AI düğmesinden istek yazabilir veya doğrudan sohbette söyleyebilirsiniz — değişiklikler bu planda anında görünür ve otomatik kaydedilir.',
-    'Paste the prompt into your AI agent; it starts the bridge and this page connects automatically. After that, type requests in the AI panel (bottom-left) or just tell the agent in chat — changes appear in this plan immediately and are saved automatically.'
-  )}</p>
-  <p class="muted" style="margin:0 0 8px">${L(
-    'İstekler bir kuyruğa girer. Köprü FP_WAKE=1 ile başlatıldıysa ajanınız kendiliğinden uyanır; AI düğmesindeki turuncu sayaç kalıcıysa ajanınıza “uygulamadaki istekleri kontrol et” deyin.',
-    'Requests go into a queue. If the bridge was started with FP_WAKE=1 your agent is woken automatically; if the orange counter stays, tell your agent “check the app requests”.'
-  )}</p>
-  <p class="muted" style="margin:0">${L(
-    'Canlı bağlantı Node.js ve proje klasörünü gerektirir (ajan tarafında). Planınız bu sekmede kalır; köprü yalnızca JSON alışverişi yapar.',
-    'Live editing needs Node.js and the project folder on the agent side. Your plan stays in this tab; the bridge only exchanges JSON.'
-  )}</p>`, 'ai');
+  <section class="ai-sec">
+    <h3>${L('📷 Herhangi bir yapay zekâ sohbetiyle fotoğraftan plan', '📷 Plan from a photo with any AI chatbot')}</h3>
+    <p class="muted" style="margin:0 0 8px">${L(
+      'ChatGPT, Gemini, Claude gibi bir sohbete kat planı fotoğrafı veya PDF ekleyip istemi yapıştırın; gelen JSON yanıtını aşağıya yapıştırıp denetleyin (API anahtarı veya bağlantı gerekmez).',
+      'Attach a floor plan photo or PDF in any AI chat (ChatGPT, Gemini, Claude…), paste the prompt, then paste the JSON reply below to check and import (no API key or network needed).'
+    )}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 8px">
+      <button type="button" class="btn" id="aiPlanCopy">${L('📋 Yapay zekâ istemini kopyala', '📋 Copy AI prompt')}</button>
+      <span class="muted" id="aiPlanCopyState"></span>
+    </div>
+    <pre id="aiPlanPromptText" style="display:none;margin:0 0 8px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;font:11.5px/1.55 var(--font-mono);white-space:pre-wrap;max-height:140px;overflow:auto">${esc(aiPlanPrompt())}</pre>
+    <textarea id="aiPlanInput" class="ai-plan-ta" rows="6" spellcheck="false" aria-label="${esc(L('Yapay zekâ yanıtını buraya yapıştırın', 'Paste the AI answer here'))}" placeholder="${esc(L('Yapay zekâ yanıtını buraya yapıştırın', 'Paste the AI answer here'))}"></textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button type="button" class="btn" id="aiPlanCheck">${L('Denetle', 'Check')}</button>
+      <button type="button" class="btn primary" id="aiPlanImport" disabled>${L('Yeni sekme olarak içe aktar', 'Import as new tab')}</button>
+    </div>
+    <div id="aiPlanResult" class="ai-check-res" aria-live="polite"></div>
+  </section>
+  <section class="ai-sec">
+    <h3>${L('🔌 Yapay zekâ ajanıyla canlı düzenleme (MCP)', '🔌 Live editing with an AI agent (MCP)')}</h3>
+    <p class="muted" id="aiLiveState" style="margin:0 0 10px"></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px">
+      <button class="btn" id="aiLivePrompt">${L('📋 Ajan istemini kopyala', '📋 Copy agent prompt')}</button>
+      <button class="btn" id="aiLiveRetry">${L('🔌 Bağlanmayı dene', '🔌 Try to connect')}</button>
+      <span class="muted" id="aiLiveState2"></span>
+    </div>
+    <pre id="aiLivePromptText" style="display:none;margin:0 0 12px;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;font:11.5px/1.55 var(--font-mono);white-space:pre-wrap;max-height:160px;overflow:auto">${esc(aiSetupPrompt())}</pre>
+    <p class="muted" style="margin:0 0 8px">${L(
+      'İstemi yapay zekâ aracınıza yapıştırın; köprüyü kendisi başlatır ve bu sayfa ona otomatik bağlanır. Sonra soldaki AI düğmesinden istek yazabilir veya doğrudan sohbette söyleyebilirsiniz — değişiklikler bu planda anında görünür ve otomatik kaydedilir.',
+      'Paste the prompt into your AI agent; it starts the bridge and this page connects automatically. After that, type requests in the AI panel (bottom-left) or just tell the agent in chat — changes appear in this plan immediately and are saved automatically.'
+    )}</p>
+    <p class="muted" style="margin:0 0 8px">${L(
+      'İstekler bir kuyruğa girer. Köprü FP_WAKE=1 ile başlatıldıysa ajanınız kendiliğinden uyanır; AI düğmesindeki turuncu sayaç kalıcıysa ajanınıza “uygulamadaki istekleri kontrol et” deyin.',
+      'Requests go into a queue. If the bridge was started with FP_WAKE=1 your agent is woken automatically; if the orange counter stays, tell your agent “check the app requests”.'
+    )}</p>
+    <p class="muted" style="margin:0">${L(
+      'Canlı bağlantı Node.js ve proje klasörünü gerektirir (ajan tarafında). Planınız bu sekmede kalır; köprü yalnızca JSON alışverişi yapar.',
+      'Live editing needs Node.js and the project folder on the agent side. Your plan stays in this tab; the bridge only exchanges JSON.'
+    )}</p>
+  </section>`, 'ai');
 
   const setState = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  let lastChecked = null;
+
+  $('#aiPlanCopy').onclick = async () => {
+    const ok = await copyText(aiPlanPrompt());
+    const pre = $('#aiPlanPromptText');
+    if (pre) pre.style.display = ok ? 'none' : 'block';
+    if (ok) toast(L('Yapay zekâ istemi kopyalandı', 'AI prompt copied'));
+    setState('aiPlanCopyState', ok
+      ? L('Kopyalandı ✓', 'Copied ✓')
+      : L('Kopyalanamadı — metni seçip elle kopyalayın', 'Copy failed — select the text below'));
+  };
+  $('#aiPlanInput').oninput = () => {
+    lastChecked = null;
+    $('#aiPlanImport').disabled = true;
+  };
+  $('#aiPlanCheck').onclick = () => {
+    const res = checkPlanJson($('#aiPlanInput').value);
+    lastChecked = res;
+    $('#aiPlanImport').disabled = !(res.plan && res.errors.length === 0);
+    renderAiCheckResult($('#aiPlanResult'), res);
+  };
+  $('#aiPlanImport').onclick = () => {
+    if (!lastChecked || !lastChecked.plan || lastChecked.errors.length) return;
+    const clean = hydrateAiPlan(sanitizePlan(lastChecked.plan));
+    openPlanInNewTab(clean, L('Yapay zekâ planı içe aktarıldı', 'AI plan imported'));
+  };
 
   $('#aiLivePrompt').onclick = async () => {
     const ok = await copyText(aiSetupPrompt());

@@ -904,6 +904,7 @@ function cmdList() {
     act('revit', '⬇', 'Revit için dışa aktar', 'Export for Revit', '', () => exportBim('revit'), true, 'revit bim pyrevit autodesk export dışa aktar family aile'),
     act('bimhelp', 'ℹ', 'IFC mi Revit mi? (dışa aktarma bilgisi)', 'IFC or Revit? (export info)', '', () => exportBim('ifc', true), true, 'ifc revit bim hangisi which format bilgi info help yardım'),
     act('open', '📂', 'Dosya aç (JSON / IFC / DXF)', 'Open file (JSON / IFC / DXF)', '', () => $('#fileOpen').click(), true, 'import ifc revit archicad bim dxf dwg autocad cad içe aktar'),
+    act('ai', '🤖', 'Yapay zekâ ile plan (fotoğraf / ajan)', 'Plan with AI (photo / agent)', '', () => aiModal(), true, 'ai yapay zeka chatgpt gemini claude foto photo plan import'),
     act('new', '＋', 'Yeni proje', 'New project', '', templatesModal, true, 'template şablon'),
     act('texture', '🎨', 'Doku oluştur / yükle', 'Create / upload texture', '', () => openTexDialog(), true, 'texture pattern tile parquet brick image ai doku desen karo parke tuğla görsel'),
     act('terrain', '⛰', 'Araziyi düzenle (kot noktaları)', 'Edit terrain (height points)', '', () => { ui.tpSel = null; setTool('terrain'); renderProps(); }, false, 'terrain site contour slope hill topography height arazi eğim kot eşyükselti tepe yamaç topografya'),

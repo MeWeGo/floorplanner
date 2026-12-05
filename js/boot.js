@@ -233,6 +233,12 @@ $('#sGridType').onchange = e => {
 $('#fileOpen').onchange = e => { openPlanFile(e.target.files[0]); e.target.value = ''; };
 /* Plan dosyası aç: .json (kendi biçimimiz) ya da .ifc (Revit / ArchiCAD / BIM dışa aktarımı, IFC-IMPORT bloğu).
    Her ikisi de yeni sekmeye açılır (newTabSlot), mevcut iş korunur. Dosyayı tuvale sürükleyip bırakmak da aynı yoldan geçer. */
+function openPlanInNewTab(o, msg) {
+  freshIdIfTaken(o);
+  newTabSlot();
+  loadProject(o, msg);
+  closeModal();
+}
 function openPlanFile(file) {
   if (!file) return;
   const ifc = /\.ifc$/i.test(file.name), dxf = /\.dxf$/i.test(file.name);
@@ -251,7 +257,7 @@ function openPlanFile(file) {
     try {
       if (ifc) { importIfcText(r.result, file.name); return; }
       const o = JSON.parse(r.result); if (!o.floors) throw new Error(L('geçersiz dosya', 'invalid file'));
-      freshIdIfTaken(o); newTabSlot(); loadProject(o, L('Dosya açıldı', 'File opened')); closeModal();
+      openPlanInNewTab(o, L('Dosya açıldı', 'File opened'));
     } catch (er) { toast(L('Dosya açılamadı: ', 'Could not open file: ') + er.message); }
   }, 30);
   r.onerror = () => toast(L('Dosya okunamadı: ', 'Could not read the file: ') + file.name);

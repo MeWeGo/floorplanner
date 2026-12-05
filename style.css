@@ -2215,3 +2215,65 @@ body.intro-enter #stage { animation: enterStage 0.8s cubic-bezier(0.2, 0.8, 0.2,
 @media (prefers-reduced-motion: reduce) {
   #intro { display: none; }
 }
+
+/* ---------- AI modal: chatbot photo-to-plan & dry-run check ---------- */
+.ai-sec + .ai-sec {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ai-sec h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+}
+.ai-plan-ta {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font: 12px/1.45 var(--font-mono);
+  color: var(--text);
+  margin: 0 0 8px;
+}
+.ai-plan-ta:focus {
+  border-color: var(--accent);
+  outline: none;
+  background: var(--bg);
+}
+.ai-check-res { margin-top: 8px; }
+.ai-check-sum { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+.ai-check-sum.ok { color: var(--ok); }
+.ai-check-sum.err { color: var(--danger); }
+.ai-check-sum.warn { color: var(--muted); }
+.ai-check-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-check-list li {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
+.ai-check-err {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+}
+.ai-check-warn { color: var(--muted); }
+.ai-check-path {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  margin-right: 6px;
+  opacity: 0.9;
+}

@@ -43,7 +43,14 @@ To install it as an app, use **Install app** in Chrome, Edge or Safari (or *Add 
 
 ## 🤖 Design with AI
 
-Works with any MCP client (Claude Code, Claude Desktop, OpenCode, Cursor …).
+Two ways to work with AI (click **🤖 AI** in the top bar or press `:` and type `ai`):
+
+**1. Plan from a photo with any AI chatbot (no install, no API key):**
+1. Press **📋 Copy AI prompt** and paste it into ChatGPT, Gemini, Claude, etc. along with a floor plan photo/PDF or description.
+2. Paste the AI's JSON reply into the box and click **Check** to validate geometry, openings, ids and coordinates.
+3. Click **Import as new tab** to open it cleanly in a new tab.
+
+**2. Live editing with an AI agent (MCP):** Works with any MCP client (Claude Code, Claude Desktop, OpenCode, Cursor …).
 
 1. Click **🤖 AI** in the top bar.
 2. Press **📋 Copy agent prompt** and paste it into your agent.
