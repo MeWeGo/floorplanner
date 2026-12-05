@@ -213,7 +213,7 @@ test('(6) build3D sets userData.roomId and uses roomSlabT with ExtrudeGeometry',
   );
   assert.match(
     b3d,
-    /ExtrudeGeometry\s*\(\s*shp\s*,\s*\{[^}]*depth:\s*st/,
+    /ExtrudeGeometry\s*\(\s*shp\s*,\s*\{[^}]*depth:[^,}]*\bst\b/,
     'build3D must create ExtrudeGeometry with depth: st for non-glass room slab'
   );
 });

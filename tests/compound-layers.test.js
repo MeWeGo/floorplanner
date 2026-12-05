@@ -160,3 +160,20 @@ test('(9) MCP: comp on walls / slabs / roofs through add_* and update_object', a
   const off = await c.tool('update_object', { id: wid, props: { comp: null } });
   assert.ok(!('comp' in JSON.parse(off.text.slice(off.text.indexOf('{')))));
 });
+
+test('(10) 3D layer bands: every layer is its own box / plate at its true share of the thickness', () => {
+  const compBands = new Function('compTotalT', 'compLayerCol', `${fnSrc('compBands')}; return compBands;`)(C.compTotalT, C.compLayerCol);
+  // a 20 cm wall drawn with a 25 cm build-up: shares kept, first layer on the face-1 (+z) side like wallCompSvg
+  const b = compBands([{ role: 'plaster', t: 2.5 }, { role: 'brick', t: 20 }, { role: 'insul', t: 2.5, col: '#112233' }], 20);
+  assert.strictEqual(b.length, 3);
+  assert.ok(Math.abs(b.reduce((s, x) => s + x.t, 0) - 20) < 1e-9);
+  assert.ok(Math.abs(b[0].t - 2) < 1e-9 && Math.abs(b[1].t - 16) < 1e-9);
+  assert.ok(Math.abs(b[0].z - 9) < 1e-9 && Math.abs(b[1].z) < 1e-9 && Math.abs(b[2].z + 9) < 1e-9);
+  assert.deepStrictEqual(b.map(x => x.top), [0, 2, 18]);
+  assert.strictEqual(b[0].col, C.compLayerCol({ role: 'plaster' })); assert.strictEqual(b[2].col, '#112233');
+  // bands meet without gaps or overlaps
+  for (let i = 1; i < b.length; i++) assert.ok(Math.abs((b[i - 1].z - b[i - 1].t / 2) - (b[i].z + b[i].t / 2)) < 1e-9);
+  const sc = read('js/scene3d.js'), b3d = fnSrcOf(sc, 'build3D');
+  assert.ok(/wBands\s*\)\s*\{\s*for \(const b of wBands\) box\(/.test(b3d), 'straight wall pieces build one box per layer');
+  assert.ok(/compPlates\(m, shp, sBands\)/.test(b3d) && /compPlates\(sm, shp, rBands\)/.test(b3d), 'free slabs and room slabs stack their layers');
+});
