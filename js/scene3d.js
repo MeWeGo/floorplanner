@@ -220,6 +220,12 @@ function slabRibsGeo3D(s, holes, sp) {
   geo.computeVertexNormals();
   return geo;
 }
+// katmanlı yapı (#236): katman listesi → T kalınlığına oranlı bantlar. t = bant kalınlığı, z = bant ortası (+T/2 = ilk katmanın yüzü,
+// 2B wallCompSvg ile aynı: comp[0] duvar normali / 1. yüz tarafında), top = üstten derinlik (döşemelerde ilk katman en üstte)
+function compBands(comp, T) {
+  const tot = compTotalT(comp) || 1; let acc = 0;
+  return comp.map(l => { const t = T * (+l.t || 0) / tot, b = { t, z: T / 2 - acc - t / 2, top: acc, col: compLayerCol(l) }; acc += t; return b; }).filter(b => b.t > 0.05);
+}
 function build3D(keepCam = false) {
   req3D();
   sync3DFloors();
@@ -288,6 +294,8 @@ function build3D(keepCam = false) {
     if (edges && !op) { const l = new THREE.LineSegments(unitEdges, lineMat); l.scale.copy(m.scale); l.position.copy(m.position); l.rotation.y = ry; parent.add(l); }
     return m;
   };
+  // ilk bandı taşıyan döşeme ağının altına kalan katman plakaları (çocuk ağ: seçim / sürükleme üst ağdan gelir)
+  const compPlates = (m, shp, bands) => { for (let i = 1; i < bands.length; i++) { const b = bands[i], lg = new THREE.ExtrudeGeometry(shp, { depth: b.t, bevelEnabled: false }); lg.rotateX(Math.PI / 2); const lm = new THREE.Mesh(lg, mat(b.col)); lm.position.y = -b.top; lm.castShadow = lm.receiveShadow = true; m.add(lm); } };
   const cyl = (parent, r, hh, color, x, y, z, seg = 20, op, rz) => {
     const m = new THREE.Mesh(surfGeo('cyl', 2 * r, hh, 2 * (rz || r), color, sctx) || unitCyl, mat(color, op)); m.scale.set(r, hh, rz || r); m.position.set(x, y, z);
     m.receiveShadow = true; m.castShadow = !op && r * r * hh > 1200; parent.add(m); return m;
@@ -404,11 +412,13 @@ function build3D(keepCam = false) {
       const shp = new THREE.Shape(s.pts.map(p => new THREE.Vector2(p.x, p.y)));
       for (const h of holes) shp.holes.push(new THREE.Path(h.map(q => new THREE.Vector2(q.x, q.y))));
       const slope = surfSloped(s); // eğimli döşeme: yükseklik noktalarından üçgen ağı (sabit kalınlık)
-      let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: plateT, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
+      const sBands = hasComp(s) && !slope && sp.st === 'solid' ? compBands(s.comp, plateT) : null; // katmanlı döşeme (#236): katmanlar yan yüzde görünür
+      let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: sBands ? sBands[0].t : plateT, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
       if (kind) txApplyUV(geo, txOf(s)); // doku yönü (#249)
       const sideMat = mat(cBot ? compLayerCol(cBot) : shade(sc, -0.25));
-      const m = new THREE.Mesh(geo, [top, sideMat]);
+      const m = new THREE.Mesh(geo, [top, sBands ? mat(sBands[0].col) : sideMat]);
       m.position.y = elev + (+s.off || 0) + 0.2;
+      if (sBands) compPlates(m, shp, sBands);
       m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id;
       if (!slope && sp.st !== 'solid') {
         const rGeo = slabRibsGeo3D(s, holes, sp);
@@ -475,8 +485,10 @@ function build3D(keepCam = false) {
       // döşeme kalınlığı (#63): kaplamanın 0.3 cm altında, aşağı doğru dolu plaka; yanları kat döşemesi renginde (balkon / teras alnı)
       const st = roomSlabT(r);
       if (st > 0) {
-        let sg; if (slope) sg = surfGeo3D(r, st, rHoles); else { sg = new THREE.ExtrudeGeometry(shp, { depth: st, bevelEnabled: false }); sg.rotateX(Math.PI / 2); }
-        const sm = new THREE.Mesh(sg, mat(cBot ? compLayerCol(cBot) : (f.slabColor ? shade(f.slabColor, -0.25) : slabCol)));
+        const rBands = hasComp(r) && !slope ? compBands(r.comp, st) : null; // katmanlı oda döşemesi (#236)
+        let sg; if (slope) sg = surfGeo3D(r, st, rHoles); else { sg = new THREE.ExtrudeGeometry(shp, { depth: rBands ? rBands[0].t : st, bevelEnabled: false }); sg.rotateX(Math.PI / 2); }
+        const sm = new THREE.Mesh(sg, mat(rBands ? rBands[0].col : cBot ? compLayerCol(cBot) : (f.slabColor ? shade(f.slabColor, -0.25) : slabCol)));
+        if (rBands) compPlates(sm, shp, rBands);
         sm.position.y = m.position.y - 0.3; sm.receiveShadow = true; sm.castShadow = true; sm.userData.roomId = r.id; S.add(sm);
       }
     });
@@ -503,6 +515,8 @@ function build3D(keepCam = false) {
       } // alt & üst kuşak
       // ayrı boyanan / kaplanan yüzler: her duvar parçasının iki yanına ince bir "kaplama" yüzeyi (UV = cm, doku gerçek boyda)
       const wComp = hasComp(w);
+      // katmanlı duvar (#236): her katman kendi kalınlığında ayrı kutu → uçta, üstte ve açıklık kenarlarında katmanlar görünür
+      const wBands = wComp && !curt ? compBands(w.comp, w.t) : null;
       const skins = curt ? [] : [1, 2].map(i => {
         const fc = wallFace(w, i), fk = finishKind(fc.fin); if (!w['c' + i] && !fk && !(wComp && fc.col)) return null;
         const col = fc.col || (lt ? '#faf8f5' : '#e2e8f0'); let m;
@@ -530,13 +544,21 @@ function build3D(keepCam = false) {
           const shpM = bev ? new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), ...tpM.slice().reverse().map(([d, hh]) => V2(d - L / 2, Math.max(hh, y0)))]) : shp;
           let geo;
           if (bev) geo = slopedWallPrismGeo(tpP, tpM, y0, y0, L, w.t);
+          else if (wBands) {
+            for (const b of wBands) {
+              const lg = new THREE.ExtrudeGeometry(shp, { depth: b.t, bevelEnabled: false }); lg.translate(0, 0, b.z - b.t / 2);
+              const lm = new THREE.Mesh(lg, mat(b.col)); lm.castShadow = lm.receiveShadow = true; g.add(lm);
+              if (det) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(lg), lineMat));
+            }
+            skin(shp); return;
+          }
           else { geo = new THREE.ExtrudeGeometry(shp, { depth: w.t, bevelEnabled: false }); geo.translate(0, 0, -w.t / 2); }
           const m = new THREE.Mesh(geo, mat(wCol)); m.castShadow = m.receiveShadow = true; g.add(m); if (bev) skin(shp, shpM); else skin(shp);
           if (det) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), lineMat));
           return;
         }
         if (curt) { y0 = Math.max(y0, rail); y1 = Math.min(y1, H - rail); if (e - s < 1 || y1 - y0 < 1) return; box(g, e - s, y1 - y0, w.t * 0.3, 0x9fd3ee, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0, 0, lt ? 0.38 : 0.30, false); }
-        else { if (e - s < 0.5 || y1 - y0 < 0.5) return; box(g, e - s, y1 - y0, w.t, wCol, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0); if (skins.length) skin(new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), V2(e - L / 2, y1), V2(s - L / 2, y1)])); }
+        else { if (e - s < 0.5 || y1 - y0 < 0.5) return; if (wBands) { for (const b of wBands) box(g, e - s, y1 - y0, b.t, b.col, (s + e) / 2 - L / 2, (y0 + y1) / 2, b.z); } else box(g, e - s, y1 - y0, w.t, wCol, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0); if (skins.length) skin(new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), V2(e - L / 2, y1), V2(s - L / 2, y1)])); }
       };
       const ops = f.ops.filter(o => o.wall === w.id).sort((a, c) => a.d - c.d); let pos = 0;
       ops.forEach(o => {
