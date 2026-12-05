@@ -1001,8 +1001,7 @@ $('#modal').addEventListener('drop', e => {
   txLoadFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
 });
 function openRenderStudio(preview) {
-  if (!ui.view3d) show3D(true);
-  if (!ui.view3d) return;
+  if (!ui.view3d) { with3D(() => openRenderStudio(preview)); return; } // ilk giriş perdeyle
   if (ui.cut3d && T3) { restoreCutaway3D(); req3D(); }
   openModal(studioHtml(preview), 'studio');
 }

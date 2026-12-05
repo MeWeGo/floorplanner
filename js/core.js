@@ -2918,12 +2918,21 @@ function activateTab(i) {
   if (tool === 'place') setTool('select');
   refresh(); updateUndo(); renderTabs(); autosave(); buildLib(); wallSigReset(); // #201
   if (ui.viewElev) archRedraw(true);
-  if (ui.view3d && T3) schedBuild3D();
+  if (ui.view3d && T3) schedBuild3D(true);
 }
 function switchTab(i) {
   if (i === tabIdx || !tabs[i]) return;
   if (typeof collab !== 'undefined' && !collab.applying && collab.room) collabLeave(true);
   syncTab(); activateTab(i);
+}
+function switchTabBusy(i) {
+  if (i === tabIdx || !tabs[i]) return Promise.resolve();
+  const id = tabs[i].id; // sırada beklerken sekme kapanırsa dizin kayar: kimlikle çöz
+  return withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
+    const j = tabs.findIndex(t => t.id === id); if (j < 0) return;
+    switchTab(j);
+    if (ui.view3d && T3) { clearTimeout(b3t); build3D(true); } // 3B aynı perdede kurulur (ikinci perde / boşluk olmasın)
+  });
 }
 async function savedCopyMatches(p) {
   try { const it = await dbGet('projects', p.name); return !!it && JSON.stringify(it.project) === JSON.stringify(p); } catch (e) { return false; }
@@ -2976,16 +2985,15 @@ $('#ptabs').addEventListener('click', e => {
   const gc = e.target.closest('[data-tabgrp]'); if (gc) { toggleTabGroup(gc.dataset.tabgrp); return; }
   const c = e.target.closest('[data-tabclose]'); if (c) { e.stopPropagation(); closeTab(+c.dataset.tabclose); return; }
   if (e.target.closest('[data-tabnew]')) { templatesModal(); return; }
-  const t = e.target.closest('[data-tab]'); if (t) switchTab(+t.dataset.tab);
+  const t = e.target.closest('[data-tab]'); if (t) switchTabBusy(+t.dataset.tab);
 });
 $('#ptabs').addEventListener('contextmenu', e => { // sağ tık: grubu değiştir
   const t = e.target.closest('[data-tab]'); if (!t) return;
-  e.preventDefault(); if (+t.dataset.tab !== tabIdx) switchTab(+t.dataset.tab); groupPrompt();
+  e.preventDefault(); switchTabBusy(+t.dataset.tab).then(groupPrompt);
 });
 $('#ptabs').addEventListener('dblclick', e => {
   const t = e.target.closest('[data-tab]'); if (!t || e.target.closest('[data-tabclose]')) return;
-  if (+t.dataset.tab !== tabIdx) switchTab(+t.dataset.tab);
-  askText(L('Proje adı', 'Project name'), P.name).then(nm => { if (nm && nm.trim()) { P.name = nm.trim(); $('#pname').value = P.name; commit(); renderTabs(); } });
+  switchTabBusy(+t.dataset.tab).then(() => askText(L('Proje adı', 'Project name'), P.name).then(nm => { if (nm && nm.trim()) { P.name = nm.trim(); $('#pname').value = P.name; commit(); renderTabs(); } }));
 });
 let toastT;
 // act = { label, fn }: isteğe bağlı tek düğme (tıklanabilir bildirim daha uzun kalır)
@@ -2993,5 +3001,28 @@ function toast(m, act) {
   const t = $('#toast'); t.textContent = m; t.classList.toggle('act', !!act);
   if (act) { const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = act.label; b.onclick = () => { t.classList.remove('show'); act.fn(); }; t.append(' ', b); }
   t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), act ? act.ms || 6000 : 2600);
+}
+let busyDepth = 0, busyQ = Promise.resolve(), busyRunning = false;
+// Ağır eşzamanlı işten önce #busy perdesini boyar, bitince gizler. Çağrılar sırayla çalışır (art arda iki sekme tıklaması
+// tersine dönmez); çalışan bir işin içinden gelen çağrı beklemeden çalışır (kilitlenme olmasın). Arka plandaki sekmede
+// requestAnimationFrame gelmez: o zaman yalnızca zamanlayıcı beklenir.
+function withBusy(label, fn) {
+  if (busyRunning) return Promise.resolve().then(fn);
+  let el = document.getElementById('busy');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'busy'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+    const card = document.createElement('div'); card.className = 'busy-card';
+    const spin = document.createElement('span'); spin.className = 'busy-spin'; spin.setAttribute('aria-hidden', 'true');
+    const lbl = document.createElement('span'); lbl.className = 'busy-lbl';
+    card.appendChild(spin); card.appendChild(lbl); el.appendChild(card); document.body.appendChild(el); el._lbl = lbl;
+  }
+  const lbl = el._lbl || (el.querySelector && el.querySelector('.busy-lbl')); el._lbl = lbl;
+  if (lbl) lbl.textContent = label || '';
+  busyDepth++; el.classList.add('on');
+  const painted = () => new Promise(r => { const go = () => setTimeout(r, 0); if (document.hidden) go(); else requestAnimationFrame(go); });
+  const p = busyQ.then(painted).then(() => { busyRunning = true; try { return fn(); } finally { busyRunning = false; } });
+  busyQ = p.catch(() => {});
+  const done = () => { if (--busyDepth <= 0) { busyDepth = 0; el.classList.remove('on'); } };
+  return p.then(v => { done(); return v; }, e => { done(); throw e; });
 }
 

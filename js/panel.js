@@ -1047,8 +1047,8 @@ function onPropsClick(e) {
   if (sco && a === 'secdraw') return showElev(true, 'sec:' + sco.id);
   if (sco && a === 'sec3d') {
     ui.secCut = ui.secCut === sco.id ? null : sco.id;
-    if (ui.secCut && !ui.view3d) show3D(true); else applySecClip();
-    if (ui.secCut && ui.view3d) lookAtSection(sco);
+    if (ui.secCut && !ui.view3d) { with3D(() => { lookAtSection(sco); renderProps(); }); return; }
+    applySecClip(); if (ui.secCut && ui.view3d) lookAtSection(sco);
     renderProps(); return;
   }
   if (a === 'mirror') return setTool('mirror');
