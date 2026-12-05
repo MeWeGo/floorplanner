@@ -593,7 +593,7 @@ const view = { x: 0, y: 0, z: 0.5 };
    planları, parsel sınırları ve çok binalı yerleşimler bütünüyle görülebilir. */
 const MIN_ZOOM = 0.002, MAX_ZOOM = 40; // 40 px/cm: 1 mm = 4 px (detay çizimi); sınırda kısa bir uyarı çıkar
 let tool = 'select', sel = [], placing = null;
-const ui = { snap: true, angle: true, dims: true, outline: false, cur: null, raw: null, draw: null, typed: '', drag: null, space: false, cat: 0, q: '', view3d: false, viewElev: false, dimStart: null, polyPts: null, calib: null, clip: null, boxSel: 'all', connWalls: true, oneSidedResize: false, shape: { kind: 'tri', n: 6, mode: 'object' }, shot: false };
+const ui = { snap: true, angle: true, dims: true, outline: false, cur: null, raw: null, draw: null, typed: '', drag: null, space: false, cat: 0, q: '', view3d: false, viewElev: false, cut3d: false, dimStart: null, polyPts: null, calib: null, clip: null, boxSel: 'all', connWalls: true, oneSidedResize: false, shape: { kind: 'tri', n: 6, mode: 'object' }, shot: false };
 const layersVis = { site: true, terrain: true, bg: true, rooms: true, walls: true, furn: true, furnLabel: true, furnIcon: true, lightArea: false, dims: true, sketch: true, underlay: true }; // furnLabel / furnIcon (#84): yalnızca görünüm, veriye dokunmaz
 // Kat izdüşümü (issue #26): hangi kat altlık olarak gösterilir ('prev' = bir alt kat) ve opaklığı — görünüm ayarı, projeye kaydedilmez
 const underlay = { floor: 'prev', op: 0.2 };

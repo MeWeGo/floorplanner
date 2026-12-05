@@ -920,6 +920,7 @@ function cmdList() {
     act('studio', '🎨', 'Render stüdyosu', 'Render studio', '', () => openRenderStudio(), true, '3d image'),
     act('floors3d', '☰', '3B: katları ayrı ayrı göster / gizle', '3D: show / hide individual floors', '', () => { if (!ui.view3d) show3D(true); if (ui.view3d) v3dListToggle(true); }, true, 'kat floor storey gizle hide roof çatı'),
     act('live3d', '🌤', 'Canlı gerçekçi 3B görünüm (aç / kapat)', 'Live realistic 3D view (on / off)', '', () => { if (!ui.view3d) show3D(true); if (ui.view3d) setLive3D(!ui.live3d); }, true, 'render sky gökyüzü walk yürü realistic gerçekçi cad'),
+    act('cutaway', '✂️', 'Duvar kesiti (3B yörünge görünümü)', 'Cutaway walls (3D orbit view)', '', () => { if (!ui.view3d) show3D(true); if (ui.view3d) setCut3D(!ui.cut3d); }, true, 'cutaway kesit gizle hide front wall duvar'),
     act('snap', '🧲', 'Yakalama aç/kapa', 'Toggle snap', 'G', () => $('#cSnap').click(), true, 'osnap'),
     act('theme', '🌓', 'Tema değiştir', 'Toggle theme', '', () => $('#bTheme').click(), true, 'dark light koyu açık'),
     act('lang', '🌐', 'Dil değiştir', 'Switch language', '', () => $('#bLang').click(), true, 'turkish english türkçe ingilizce'),

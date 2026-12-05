@@ -227,7 +227,7 @@ function compBands(comp, T) {
   return comp.map(l => { const t = T * (+l.t || 0) / tot, b = { t, z: T / 2 - acc - t / 2, top: acc, col: compLayerCol(l) }; acc += t; return b; }).filter(b => b.t > 0.05);
 }
 function build3D(keepCam = false) {
-  req3D();
+  T3.rebuilt = true; req3D();
   sync3DFloors();
   const lt = isLight(), S = T3.scene;
   if (T3.fpPrev) S.remove(T3.fpPrev); // 3B araç önizlemesi de kalıcıdır
@@ -336,6 +336,7 @@ function build3D(keepCam = false) {
   // mobilya stüdyosunda yapılmış eşyanın ışıklı parçaları (ampul / spot / şerit LED): her biri ayrı bir ışık noktası
   const partGlow3D = (o, fidx, fy, floorY) => { for (const e of partLightSpots(o)) { glowAt(o, fidx, e.q, e.x, e.y, fy + e.z, floorY, e.q.strip ? e : null); T3.fixList[T3.fixList.length - 1].part = true; } };
   let elev = 0;
+  T3.cutWalls = []; T3.cutExtras = []; const cutWallObjs = new Set();
   P.floors.forEach((f, fidx) => {
     if (!v3dShown(f)) return;
     elev = v3dElev(fidx); // görünen katlar gerçek kotunda; en alttaki görünen kat zeminde (#85)
@@ -493,9 +494,23 @@ function build3D(keepCam = false) {
       }
     });
     const belMemC = {}, belMem = c => belMemC[c] || (belMemC[c] = (m => (extraMats.push(m), m))(new THREE.MeshPhongMaterial({ color: c, transparent: true, opacity: BEL_MEM_OP, shininess: 40, specular: 0x444444, depthWrite: false, side: THREE.DoubleSide }))); // #183: yarı saydam körük yanı
-    f.walls.forEach(w => {
+    const cutPolys = [];
+    for (const r of f.rooms || []) if (r.pts && r.pts.length > 2) cutPolys.push(r.pts);
+    for (const s of f.slabs || []) if (s.pts && s.pts.length > 2) cutPolys.push(s.pts);
+    const cutOn = !!ui.cut3d, clusterCentroids = cutOn ? wallClusterCentroids(f.walls) : []; // kesit kapalıyken dizin kurulmaz (oda × duvar maliyeti)
+    const floorCutById = new Map(), wallById = new Map(), wallIdxById = new Map(), sWallStart = S.children.length;
+    f.walls.forEach((w, wi) => { const wid = w.pid || w.id; wallById.set(wid, w); wallIdxById.set(wid, wi); });
+    const regCutWall = (obj, wid, w, cc) => {
+      if (!obj || !cutOn) return;
+      const side = cutNormalSide(w, cutPolys, cc); if (!side) return;
+      const ent = { obj, wallId: wid, nx: side.nx, nz: side.nz, cx: side.cx, cz: side.cz, inner: side.inner };
+      T3.cutWalls.push(ent); cutWallObjs.add(obj);
+      let arr = floorCutById.get(wid); if (!arr) floorCutById.set(wid, arr = []);
+      arr.push(ent);
+    };
+    f.walls.forEach((w, wi) => {
       const L = wLen(w), H = w.h, we = elev + wallElev(w), g = new THREE.Group(); bellows3D(S, w, we, H, mat, box, det, lineMat, lt, belMem);
-      { const fan = accFan(f, w); if (fan) { accFan3D(S, w, fan, we, H, mat, det, lineMat, lt); return; } } /* akordiyon yelpaze dolgusu */ g.userData = { wallId: w.pid || w.id }; g.position.set((w.a.x + w.b.x) / 2, we, (w.a.y + w.b.y) / 2); g.rotation.y = -wAng(w); S.add(g);
+      { const fan = accFan(f, w); if (fan) { accFan3D(S, w, fan, we, H, mat, det, lineMat, lt); return; } } /* akordiyon yelpaze dolgusu */ g.userData = { wallId: w.pid || w.id }; g.position.set((w.a.x + w.b.x) / 2, we, (w.a.y + w.b.y) / 2); g.rotation.y = -wAng(w); S.add(g); regCutWall(g, w.pid || w.id, w, clusterCentroids[wi]);
       const hasPos = Array.isArray(w.angles) && w.angles.length > 0;
       const wCol = w.color || (hasPos ? (lt ? 0xdbeafe : 0xfde68a) : (lt ? 0xfaf8f5 : 0xe2e8f0));
       const curt = w.wt === 'curtain', rail = 5, frameCol = lt ? 0x8fa3b8 : 0x7c8a9c;
@@ -712,6 +727,13 @@ function build3D(keepCam = false) {
       m.position.y = elev + jb + H; m.castShadow = m.receiveShadow = true; m.userData = { wallId: w0.pid || w0.id };
       S.add(m);
     }
+    for (let k = sWallStart; k < S.children.length; k++) {
+      const ch = S.children[k], wid = ch.userData && ch.userData.wallId;
+      if (!wid || cutWallObjs.has(ch)) continue;
+      const entries = floorCutById.get(wid);
+      if (entries && entries.length) T3.cutExtras.push({ obj: ch, entries });
+      else if (wallById.has(wid)) regCutWall(ch, wid, wallById.get(wid), clusterCentroids[wallIdxById.get(wid)]);
+    }
     furnCtx.roofVoids = (f.voids || []).filter(v => v.type === 'roof' && v.pts && v.pts.length > 2); // çatı açıklıkları (roof3D)
     f.furn.forEach((o, fi3) => {
       const fy = elev + furnOff(o) + furnElev(o), ry = -o.rot * Math.PI / 180, g = new THREE.Group(); g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
@@ -770,6 +792,7 @@ function build3D(keepCam = false) {
   if (T3.fix && T3.fix.pts[0].parent === S) assignFixLights();
   markShadows(); // sahne yeniden kuruldu: durağan gölgeler bir kez çizilir (#128)
   refreshSel3D(); applySecClip(); applyLive3D(); place3DSync(); fp3DPreview(); collabAvatars3D(); mirrors3D(S);
+  if (ui.cut3d) { T3.cutDirty = true; updateCutaway3D(true); }
   markScene3D();
 }
 
@@ -947,7 +970,7 @@ function place3DMove(e) {
   const rc = camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
   const elev = place3DFloor(); let p = null;
   if (placing.type === 'op') {
-    const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && !x.object.userData.ghost);
+    const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && isShown3D(x.object) && !x.object.userData.ghost);
     if (h && h.point.y >= elev - 1 && h.point.y <= elev + floorH(F()) + 1) p = { x: h.point.x, y: h.point.z };
   }
   if (!p) { const v = new THREE.Vector3(); if (rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -elev), v)) p = { x: v.x, y: v.z }; }
@@ -1015,7 +1038,7 @@ function fp3DEvent(e, keep) {
   const rect = T3.r.domElement.getBoundingClientRect();
   T3.cam.updateMatrixWorld(); T3.scene.updateMatrixWorld();
   const rc = camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
-  const hits = rc.intersectObjects(T3.scene.children, true).filter(h => h.object.isMesh && h.object.visible && !h.object.userData.ghost && !h.object.userData.fpDecal && !(h.object.material && h.object.material.isShaderMaterial));
+  const hits = rc.intersectObjects(T3.scene.children, true).filter(h => h.object.isMesh && isShown3D(h.object) && !h.object.userData.ghost && !h.object.userData.fpDecal && !(h.object.material && h.object.material.isShaderMaterial));
   const floorOf = h => { const id = fp3DIdOf(h.object), fd = id && findAnyFloor(id); return fd && fd.floorIdx != null ? fd.floorIdx : fp3DFloorAtY(h.point.y); };
   if (!fp3DBusy()) { // yarım çizim yokken etkin kat imlecin altındaki katı izler
     let h0 = hits[0];

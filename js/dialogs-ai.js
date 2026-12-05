@@ -81,9 +81,11 @@ function modalRestoreFocus() {
 }
 function closeModal() {
   if (ui.modal === 'tex' && ui.txStudio) { ui.txStudio = null; ui.modal = 'parts'; $('#modalbg').style.display = 'none'; pbRedraw(); return; }
+  const wasStudio = ui.modal === 'studio';
   ui.txWall = 0; if (ui.modal === 'parts') fsClose();
   if (ui.modal === 'arch') { $('#modal').classList.remove('arch-modal'); if (ui.arch) { ui.arch.drag = null; ui.arch.tool = 'select'; } }
   ui.modal = null; $('#modalbg').style.display = 'none';
+  if (wasStudio && ui.view3d && T3 && ui.cut3d) { T3.cutDirty = true; req3D(); }
   modalRestoreFocus();
 }
 $('#modal').addEventListener('keydown', e => { if (e.key === 'Tab') trapTab(e, $('#modal')); });

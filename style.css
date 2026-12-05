@@ -719,6 +719,14 @@ main {
   line-height: 1;
 }
 
+.ctl3dCam select {
+  height: 24px;
+}
+
+#s3dLowPow.on {
+  border-color: var(--accent);
+}
+
 /* 3B yürüme modu ipucu (#46) */
 #walkHint {
   position: absolute;

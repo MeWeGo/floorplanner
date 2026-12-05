@@ -111,6 +111,19 @@ function applyLangUI() {
   if ($('#b3dFloors')) $('#b3dFloors').title = L('Katları ayrı ayrı göster / gizle', 'Show / hide individual floors');
   if ($('#b3dNight')) $('#b3dNight').title = L('🌙 Gece / gündüz: gece gökyüzü, ay ışığı ve yanan lambalar (canlı gerçekçi görünüm)', '🌙 Night / day: night sky, moonlight and the lamps on (live realistic view)');
   if ($('#b3dLights')) $('#b3dLights').title = L('💡 Gündüz ışıkları: gündüz lambaları aç / kapat (varsayılan kapalı)', '💡 Daytime lights: turn lamps on / off by day (off by default)');
+  if ($('#b3dCut')) $('#b3dCut').title = L('Duvar kesiti: kamera ile odalar arasındaki duvarları gizle', 'Cutaway: hide the walls between the camera and the rooms');
+  if ($('#s3dLowPow')) {
+    const lp = $('#s3dLowPow');
+    lp.title = L('Pil tasarrufu: Otomatik / Açık / Kapalı (3B çözünürlük, ayna ve 30 fps sınırı)', 'Battery saver: Auto / On / Off (3D pixel ratio, mirrors & 30 fps cap)');
+    lp.setAttribute('aria-label', L('Pil tasarrufu', 'Battery saver'));
+    if (lp.options.length >= 3) {
+      lp.options[0].textContent = L('🔋 Otomatik', '🔋 Auto');
+      lp.options[1].textContent = L('🔋 Açık', '🔋 On');
+      lp.options[2].textContent = L('🔋 Kapalı', '🔋 Off');
+    }
+    syncLowPowUI();
+  }
+  syncCutUI();
   if ($('#b3dLive')) $('#b3dLive').title = L('🌤 Canlı gerçekçi görünüm: gökyüzü, güneş ve gölgeyle gez / yürü (güneş: 🎨 Render stüdyosu)', '🌤 Live realistic view: orbit / walk with sky, sun and shadows (sun: 🎨 Render studio)');
   if ($('#b3dStudio')) $('#b3dStudio').title = L('🎨 Render stüdyosu: stil, güneş, çözünürlük', '🎨 Render studio: style, sun, resolution');
   for (const [id, k, tr, en] of [['b3dN', 'north', 'K', 'N'], ['b3dE', 'east', 'D', 'E'], ['b3dS', 'south', 'G', 'S'], ['b3dW', 'west', 'B', 'W']]) if ($('#' + id)) { $('#' + id).textContent = L(tr, en); $('#' + id).title = L(...ELEV_NAMES[k]); }
@@ -187,6 +200,9 @@ if ($('#b3dLights')) $('#b3dLights').onclick = () => {
   if (ui.live3d && ui.studio && ui.studio.alt < 6) toast(L('Gece ışıklar otomatik açık · tek tek kapatmak için lambaya tıklayın', 'Lights are automatically on at night · click a lamp to switch it individually'));
   else setDayLights(!ui.dayLights);
 };
+if ($('#b3dCut')) $('#b3dCut').onclick = () => setCut3D(!ui.cut3d);
+if ($('#s3dLowPow')) $('#s3dLowPow').onchange = e => setLowPower3D(e.target.value);
+syncCutUI(); syncLowPowUI();
 syncLiveUI();
 $('#bLang').onclick = () => setLang(isEN() ? 'tr' : 'en');
 $('#bTheme').onclick = () => {
