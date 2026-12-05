@@ -26,7 +26,7 @@ const MIME = {
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const waitBusyJs = (cond = 'true', ms = 5000) => `await (async () => { const t0 = Date.now(); while (Date.now() - t0 < ${ms}) { const b = document.getElementById('busy'); if ((!b || !b.classList.contains('on')) && (${cond})) return true; await new Promise(r => setTimeout(r, 20)); } return false; })()`;
-const wait3dJs = (ms = 5000) => waitBusyJs(`(typeof ui !== 'undefined' && ui.view3d && typeof T3 !== 'undefined' && T3 && T3.run) || !window.THREE || !THREE.OrbitControls || document.getElementById('toast')?.classList.contains('show') || (typeof ui !== 'undefined' && ui.view3d && !T3)`, ms);
+const wait3dJs = (ms = 5000) => waitBusyJs(`(typeof ui !== 'undefined' && ui.view3d && typeof T3 !== 'undefined' && T3 && T3.run) || !window.THREE || !THREE.OrbitControls || (typeof ui !== 'undefined' && ui.view3d && !T3)`, ms);
 async function waitFor3D(page, ms = 5000) {
   await page.evaluate(`(async () => { ${wait3dJs(ms)}; })()`);
 }
@@ -2613,6 +2613,7 @@ check('3D: Ctrl+Z / Ctrl+Y undo the plan without leaving the 3D view', async pag
   const before = await page.evaluate(`(() => ({ walls: F().walls.length, hi, hist: hist.length }))()`);
 
   await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   await waitFor3D(page);
   const in3d = await page.evaluate(`!!ui.view3d`);
@@ -2761,6 +2762,7 @@ check('3D walk mode: climb a stair to the upper floor and walk back down through
     fi = 0; commit(); refresh();
     document.getElementById('b3d').click(); return true;
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!ok || !in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2831,6 +2833,7 @@ check('3D ground surface (#147): panel picks the surface, undo restores it, hidd
     loadProject(newProject()); addRectWalls(0, 0, 600, 400); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2874,6 +2877,7 @@ check('ground datum (#148): plinth skirt, merged basement excavation with earth 
     fi = 1; P.ground = { plinth: 100 }; commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2906,6 +2910,7 @@ check('ground cutouts (#243): cut zone digs the ground in 3D, sections and walki
     F().zones.push(mkZone([{ x: 900, y: 0 }, { x: 1300, y: 0 }, { x: 1300, y: 400 }, { x: 900, y: 400 }], 'cut')); commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
   const r = await page.evaluate(`(() => {
@@ -2958,7 +2963,7 @@ check('terrain (#149): hillside preset, contours in the export, point add / drag
     const tpEl = document.querySelector('#props [data-k="tp"][data-i="' + i + '"]'); if (tpEl) { tpEl.value = '300'; tpEl.dispatchEvent(new Event('input', { bubbles: true })); tpEl.dispatchEvent(new Event('change', { bubbles: true })); } out.typed = groundP(P).tp[i].z; // typed height reaches the point
     deleteSel(); out.afterDel = groundP(P).tp.length - n0; undo(); out.undo = groundP(P).tp.length - n0;
     setTool('select'); out.ok3d = false;
-    document.getElementById('b3d').click(); await wait(1200);
+    document.getElementById('b3d').click(); ${wait3dJs()}; await wait(1200);
     if (ui.view3d && T3 && T3.fit) {
       out.ok3d = true; let t = 0; T3.scene.traverse(o => { if (o.userData.terrain) t++; }); out.terr = t;
       let y = null; T3.scene.traverse(o => { if (o.userData.furnId && F().furn.some(x => x.id === o.userData.furnId && x.type === 'tree')) y = Math.round(new THREE.Box3().setFromObject(o).min.y); });
@@ -2996,7 +3001,7 @@ check('site zones (#150): draw a zone with the mouse, panel type + curb, parcel 
     fi = 1; refresh(); out.ctx = exportSvg().svg.includes('opacity="0.35"'); fi = 0; refresh();
     undo(); out.undo = F().zones.length === 1; redo();
     sel = [F().zones[1].id]; renderProps(); const e0 = document.querySelector('#props [data-k="zsb"][data-i="0"]'); if (e0) { e0.value = '0'; e0.dispatchEvent(new Event('change', { bubbles: true })); } const sb2 = zoneSetback(F().zones[1]); out.edge0 = !!sb2 && sb2[0].x === -200 && sb2[0].y === -500; sel = []; refresh(); // edge field typed, 0 = on the boundary
-    out.ok3d = false; document.getElementById('b3d').click(); await wait(1200);
+    out.ok3d = false; document.getElementById('b3d').click(); ${wait3dJs()}; await wait(1200);
     if (ui.view3d && T3 && T3.fit) {
       out.ok3d = true; let n = 0; T3.scene.traverse(o => { if (o.userData.zoneId) n++; }); out.z3d = n;
       enterWalk({ i: 0, x: 1400, y: 350 }); out.walk = Math.round(T3.walk.gz); exitWalk(false); show3D(false);
@@ -3034,7 +3039,7 @@ check('draw roof + layer height: a roof drawn by hand where there are no walls, 
     const zi = document.querySelector('#props [data-k="lyr"][data-p="z"][data-lid="' + lid + '"]');
     if (zi) { zi.value = '120'; zi.dispatchEvent(new Event('change', { bubbles: true })); }
     out.lz = layerById(lid).z === 120 && furnElev(F().furn[0]) === 0;
-    out.ok3d = false; document.getElementById('b3d').click(); await wait(1200);
+    out.ok3d = false; document.getElementById('b3d').click(); ${wait3dJs()}; await wait(1200);
     if (ui.view3d && T3 && T3.fit) { out.ok3d = true; let y = null; T3.scene.traverse(m => { if (m.userData.furnId === F().furn[0].id && y == null) y = m.position.y; }); out.y3d = y; show3D(false); }
     return out;
   })()`);
@@ -3053,6 +3058,7 @@ check('lights in 3D: a lamp brightens the floor, click toggles it, fixed light p
     const o = mkFurn(BYID.floorLamp, 300, 200, 0); F().furn.push(o); commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3111,6 +3117,7 @@ check('daytime lights off by default, #b3dLights toggle, Night->Day revert, and 
     commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3190,6 +3197,7 @@ check('light parts: studio bulb / spot / LED strip blocks, a custom lamp lights 
     commit(); refresh(); sel = [F().furn[0].id]; renderProps();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   const panel = await page.evaluate(`!!document.querySelector('#props input[data-p="lon"]')`);
@@ -3279,6 +3287,7 @@ check('night mode: 🌙 turns on the live view, night sky, moon, auto room light
     F().rooms.push(mkRoom([{ x: 0, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 400 }, { x: 0, y: 400 }], 'Salon')); // no fixtures: the auto room light covers it
     commit(); refresh(); document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3318,6 +3327,7 @@ check('lamp pool while walking: low lamps keep lighting upward, slots stay put, 
     commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3367,6 +3377,7 @@ check('lamp shadows: a wall blocks the lamp light, shadow maps are drawn only wh
     F().furn.push(mkFurn(BYID.floorLamp, 330, 200, 0)); commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3409,6 +3420,7 @@ check('mirror reflections: a wall mirror shows the room behind the camera, at mo
     for (let i = 0; i < 3; i++) F().furn.push(mkFurn(BYID.wmirror, 80 + i * 60, 388, 180)); // three more mirrors on the far wall
     commit(); refresh(); document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3491,6 +3503,7 @@ check('furniture studio mirrors: custom round, arched, floor & tinted mirrors re
   if (!(r.newW === 80 && r.ptsSpan === 80 && r.oldW !== 80)) throw new Error('extrude width resize did not scale pts cleanly: ' + JSON.stringify(r));
 
   await page.evaluate(`document.getElementById('b3d').click()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'studio round-trip ok (skipped 3D: WebGL unavailable)'; }
@@ -3686,7 +3699,7 @@ check('garden gate cards: styled gates and a fence gap from Structure & Outdoor,
   if (!want.every(id => setup.outdoor.includes(id)) || setup.doors.some(id => /^gate|^gap$/.test(id))) throw new Error('gate cards should be in Structure & Outdoor, not Doors & Windows: ' + JSON.stringify(setup));
   if (JSON.stringify(r.ops) !== JSON.stringify(['door:iron:fence', 'door:picket:fence', 'arch:-:fence'])) throw new Error('cards did not place an iron gate on the fence, a picket gate on its own fence and a gap: ' + JSON.stringify(r));
   if (r.walls.length !== 2 || r.walls[1] !== 'fence:picket:150') throw new Error('a picket gate placed away from fences should bring a 150 cm picket fence: ' + JSON.stringify(r.walls));
-  await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`); await sleep(1200);
+  await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`); await waitFor3D(page); await sleep(1200);
   const m = await page.evaluate(`(() => { if (!(ui.view3d && T3 && T3.scene)) return null; const n = []; for (const o of F().ops) { let k = 0; T3.scene.traverse(g => { if (g.userData && g.userData.opId === o.id) g.traverse(x => { if (x.isMesh) k++; }); }); n.push(k); } return n; })()`);
   await page.evaluate(`show3D(false)`);
   if (m && !(m[0] > 4 && m[1] > 4 && m[2] === 0)) throw new Error('3D gate leaves missing or the gap got a leaf: ' + JSON.stringify(m));
@@ -3700,6 +3713,7 @@ check('night render: more lights and spot shadows during the render, glow on the
     for (let i = 0; i < 14; i++) F().furn.push(mkFurn(BYID[i % 2 ? 'downlight' : 'lampCeil'], 60 + (i % 7) * 80, i < 7 ? 120 : 280, 0));
     commit(); refresh(); document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3752,6 +3766,7 @@ check('stairs line up between walls, open a stairwell above that follows them, r
   if (!r.void || !r.follows) throw new Error('stairwell above missing or not following the stair: ' + JSON.stringify(r));
 
   await page.evaluate(`(() => { const o = F().furn.find(x => x.k === 'stairs'); sel = [o.id]; document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'placed and linked (3D skipped: WebGL unavailable)'; }
@@ -3786,6 +3801,7 @@ check('stairs line up between walls, open a stairwell above that follows them, r
 
 check('3D: selected free slab shows vertical handles; dragging them changes off / t with one undo step (#235)', async page => {
   await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); const s = mkSlab([{x:700,y:0},{x:1000,y:0},{x:1000,y:300},{x:700,y:300}]); F().slabs.push(s); commit(); sel = [s.id]; refresh(); document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL unavailable'; }
   const r = await page.evaluate(`(() => {
@@ -3812,6 +3828,7 @@ check('3D: selected free slab shows vertical handles; dragging them changes off 
 
 check('3D wheel zoom keeps moving toward the cursor instead of stalling at the orbit target', async page => {
   await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 800, 600); commit(); refresh(); document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const r = await page.evaluate(`(() => {
     if (!(ui.view3d && T3 && T3.fit) || !T3.cam.isPerspectiveCamera) return null;
@@ -3845,6 +3862,7 @@ check('3D walk mode: W stops at a wall, passes an open door, Esc restores the or
     document.getElementById('b3d').click();
     return { door: door.id };
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -5412,6 +5430,7 @@ check('structural profiles and roof framing: rafters + purlins under a gable roo
   })()`);
   if (!(r.rafters > 10 && r.purlins > 3 && r.again === r.members && r.svgOk)) throw new Error('roof framing: ' + JSON.stringify(r));
   await page.evaluate(`(() => { document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   await waitFor3D(page);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
