@@ -4546,6 +4546,50 @@ check('furniture store: Community tab lists items from the store, a card places 
   for (const k of ['offMsg', 'signChip', 'tab', 'card', 'thumb', 'noImg', 'placing', 'used', 'modalNoImg', 'saved', 'hostile', 'hostileDraws', 'catThumb', 'pub', 'pubModal']) if (!info[k]) throw new Error('furniture store: ' + k + ' failed ' + JSON.stringify(info));
 });
 
+check('skeleton loading: the store, its details, My Projects and the Drive list show placeholder cards until their data arrives', async page => {
+  const info = await page.evaluate(`(async () => {
+    const out = {}, realFetch = window.fetch, wait = ms => new Promise(r => setTimeout(r, ms));
+    let release; const gate = new Promise(r => { release = r; });
+    const item = { id: 'skelitem01', name: 'Skel desk', desc: '', cat: 4, tags: [], thumb: '', w: 120, d: 60, author: 'Ada', uses: 0 };
+    window.fetch = async (u, o = {}) => {
+      if (!String(u).startsWith('http://store.test')) return realFetch(u, o);
+      await gate;
+      const j = String(u).includes('/store/items/skelitem01') ? { item: { ...item, preset: { kind: 'furn', type: 'custom', k: 'rect', w: 120, d: 60, h: 75 } } } : { items: [item], next: null };
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      store.url = 'http://store.test'; store.key = null; store.full.clear(); store.items = null;
+      ui.cat = LIB_COMM; ui.q = ''; buildLib();
+      const items = document.getElementById('items');
+      out.storeSkel = items.querySelectorAll('.skel-item').length === 6 && !!items.querySelector('.skel-wrap[role="status"][aria-label]') && !/Loading…|Yükleniyor…/.test(items.textContent);
+      release(); for (let i = 0; i < 40 && !items.querySelector('[data-type="store"]'); i++) await wait(25);
+      out.storeFilled = !!items.querySelector('[data-type="store"]') && !items.querySelector('.skel');
+      // details opened without a cached card: whole detail skeleton, then the real text
+      store.items = []; let rel2; const g2 = new Promise(r => { rel2 = r; });
+      const f1 = window.fetch; window.fetch = async (u, o) => { await g2; return f1(u, o); };
+      storeInfoModal('skelitem01');
+      out.detailSkel = !!document.querySelector('#modal .st-detail .skel.st-big');
+      rel2(); for (let i = 0; i < 40 && document.querySelector('#modal .skel'); i++) await wait(25);
+      out.detailFilled = !document.querySelector('#modal .skel') && /Skel desk/.test(document.querySelector('#modal').textContent);
+      closeModal();
+      // My Projects opens at once with skeleton cards, then the real list
+      const pending = projectsModal();
+      out.projSkel = ui.modal === 'projects' && document.querySelectorAll('#modal .skel-card').length === 3;
+      await pending;
+      out.projFilled = ui.modal === 'projects' && !document.querySelector('#modal .skel') && !!document.getElementById('mSave');
+      closeModal();
+      // closing My Projects while it loads leaves it closed
+      const p2 = projectsModal(); closeModal(); await p2; out.projClosed = ui.modal !== 'projects';
+      // Drive list before it arrives
+      const keepTok = gd.token, keepList = gd.list; gd.token = 'test'; gd.list = null;
+      const h = gdSectionHtml(); gd.token = keepTok; gd.list = keepList;
+      out.driveSkel = /skel-wrap gd-list/.test(h) && (h.match(/class="gd-row"/g) || []).length === 3;
+    } catch (e) { out.err = String(e && e.stack || e).slice(0, 400); } finally { window.fetch = realFetch; store.url = ''; store.key = null; store.items = null; ui.cat = 0; buildLib(); if (ui.modal) closeModal(); }
+    return out;
+  })()`);
+  for (const k of ['storeSkel', 'storeFilled', 'detailSkel', 'detailFilled', 'projSkel', 'projFilled', 'projClosed', 'driveSkel']) if (!info[k]) throw new Error('skeleton loading: ' + k + ' failed ' + JSON.stringify(info));
+});
+
 check('one Download menu: opens under its button, runs the export, closes on Esc / outside click', async page => {
   const info = await page.evaluate(`(() => {
     const b = document.getElementById('bDl'), m = document.getElementById('dlMenu'), out = {};

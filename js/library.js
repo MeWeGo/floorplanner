@@ -421,9 +421,9 @@ function storeLibHtml() {
       : `<button class="chip" data-stsign="1" title="${L('Kendi paylaşımlarını gör, yayınla, şikâyet et', 'See your items, publish and report')}">👤 ${L('Giriş yap', 'Sign in')}</button>`)
     + `<button class="chip" data-stpub="1" title="${L('Seçili mobilyayı ya da stüdyoda tasarladığını paylaş', 'Share the selected item or one you designed in the studio')}">＋ ${L('Yayınla', 'Publish')}</button></div>`;
   if (store.err) h += `<p class="muted st-full">⚠ ${esc(store.err)} <button class="btn sm" data-stretry="1">${L('Tekrar dene', 'Retry')}</button></p>`;
-  else if (!store.items) h += `<p class="muted st-full">${L('Yükleniyor…', 'Loading…')}</p>`;
+  else if (!store.items) h += skelHtml('item', 6);
   else if (!store.items.length) h += `<p class="muted st-full">${ui.q ? L('Sonuç yok', 'No results') : store.mine ? L('Henüz bir şey yayınlamadın.', 'You have not published anything yet.') : L('Henüz paylaşılan mobilya yok. İlk sen ol: bir mobilya seç ve “🌐 Toplulukta yayınla”.', 'No shared furniture yet. Be the first: select an item and use “🌐 Publish to community”.')}</p>`;
-  else h += store.items.map(storeCardHtml).join('') + (store.next != null ? `<button class="btn sm st-full" data-stmore="1">${store.loading ? L('Yükleniyor…', 'Loading…') : L('Daha fazla', 'Load more')}</button>` : '');
+  else h += store.items.map(storeCardHtml).join('') + (store.next != null ? (store.loading ? skelHtml('item', 2) : `<button class="btn sm st-full" data-stmore="1">${L('Daha fazla', 'Load more')}</button>`) : '');
   return h;
 }
 // kütüphane listesindeki mağaza tıklamaları; işlendiyse true
@@ -466,9 +466,9 @@ function storeInfoModal(id) {
       <div class="row st-acts">${btn('place', '＋ ' + L('Plana yerleştir', 'Place in plan'), 'primary')}${btn('save', '⬡ ' + L('Kütüphaneme kaydet', 'Save to My Library'))}
         ${it.own ? btn('edit', '✎ ' + L('Bilgileri düzenle', 'Edit details')) + btn('del', '🗑 ' + L('Mağazadan kaldır', 'Remove from store')) : btn('report', '⚑ ' + L('Şikâyet et', 'Report'))}
         ${store.admin ? (it.hidden ? btn('unhide', '↺ ' + L('Yeniden göster', 'Show again')) : '') + (it.sub ? btn('ban', '⛔ ' + L('Paylaşanı engelle', 'Ban author')) : '') + (it.own ? '' : btn('del', '🗑 ' + L('Sil (yönetici)', 'Delete (admin)'))) : ''}</div>
-      ${full ? '' : `<p class="muted">${L('Yükleniyor…', 'Loading…')}</p>`}`;
+      ${full ? '' : skelHtml('row', 1)}`;
   };
-  openModal('', 'store');
+  openModal(it0 ? '' : `<h2><span class="skel skel-ln skel-b" style="width:40%"></span> <button class="btn sm" data-close>✕</button></h2>${skelHtml('detail', 1)}`, 'store');
   if (it0) draw(it0, false);
   storeGet(id).then(it => draw(it, true), e => { if (ui.modal === 'store') { toast('⚠ ' + e.message); closeModal(); } });
 }
