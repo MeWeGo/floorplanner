@@ -3025,4 +3025,20 @@ function withBusy(label, fn) {
   const done = () => { if (--busyDepth <= 0) { busyDepth = 0; el.classList.remove('on'); } };
   return p.then(v => { done(); return v; }, e => { done(); throw e; });
 }
+// Tarayıcı bir kare boyayana dek bekler (gizli sekmede requestAnimationFrame gelmez: yalnız zamanlayıcı)
+function afterPaint() { return new Promise(r => { const go = () => setTimeout(r, 0); if (document.hidden) go(); else requestAnimationFrame(go); }); }
+// İskelet yükleme: veri ağdan / tarayıcı deposundan gelene dek gerçek içeriğin biçiminde gri yer tutucular.
+// kind: 'item' (kütüphane kartı), 'card' (Projelerim kartı), 'row' (Drive listesi satırı), 'detail' (mağaza ayrıntısı).
+// Kap ekran okuyucuya tek bir "Yükleniyor…" durumu olarak okunur; içindeki şekillerde metin yoktur.
+function skelHtml(kind, n = 4) {
+  const ln = (w, cls = '') => `<span class="skel skel-ln${cls}" style="width:${w}%"></span>`;
+  const one = {
+    item: () => `<div class="item skel-item"><span class="skel skel-th"></span>${ln(70)}${ln(45, ' skel-sm')}</div>`,
+    card: () => `<div class="card skel-card"><span class="skel skel-th"></span>${ln(55, ' skel-b')}${ln(80, ' skel-sm')}<div class="skel-btns"><span class="skel"></span><span class="skel"></span><span class="skel"></span></div></div>`,
+    row: () => `<div class="gd-row">${ln(60)}${ln(22, ' skel-sm')}</div>`,
+    detail: () => `<div class="st-detail"><span class="skel st-big"></span><div>${ln(50)}${ln(70)}${ln(60)}${ln(85, ' skel-sm')}</div></div>`,
+  }[kind];
+  const wrap = { item: 'st-full skel-items', card: 'cards', row: 'gd-list', detail: '' }[kind];
+  return `<div class="skel-wrap ${wrap}" role="status" aria-label="${L('Yükleniyor…', 'Loading…')}">${Array.from({ length: n }, one).join('')}</div>`;
+}
 
