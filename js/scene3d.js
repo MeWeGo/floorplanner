@@ -306,7 +306,8 @@ function build3D(keepCam = false) {
   };
   // parçalı mobilya malzemesi: mat (matte | gloss | metal | glass, #93: wood | fabric | stone … | tex:<id>); matCache'te tutulur ki sonraki build'de dispose edilsin
   const pmat = (c, kind) => partMat(c, kind, mat, sctx);
-  const furnCtx = { box, cyl, sph, mat, det, pmat, pgeo: (type, ex, ey, ez, kind) => surfGeo(type, ex, ey, ez, sf(kind, 0), sctx), unit: { box: unitBox, cyl: unitCyl, sph: unitSph } };
+  // merge: parçalı eşyanın parçaları malzeme başına tek ağda birleşir (#perf: 19 bin parça = 19 bin çizim çağrısı); exGeo: aynı ekstrüzyon bir kez üçgenlenir
+  const furnCtx = { merge: true, exGeo: new Map(), box, cyl, sph, mat, det, pmat, pgeo: (type, ex, ey, ez, kind) => surfGeo(type, ex, ey, ez, sf(kind, 0), sctx), unit: { box: unitBox, cyl: unitCyl, sph: unitSph } };
   // aydınlatma (#121): armatür listesi + hale / zemin lekesi (malzemeler renk başına bu kurulumda bir kez, sonraki kurulumda atılır)
   T3.fixList = []; T3.autoLights = [];
   const glowMats = new Map(), glowMat = (col, op, plane) => {

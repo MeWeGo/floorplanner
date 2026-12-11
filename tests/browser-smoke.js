@@ -778,7 +778,7 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
     loadProject(newProject()); addRectWalls(0, 0, 600, 400);
-    const o = mkFurn(BYID.sofa3, 300, 200, 0); F().furn.push(o); commit(); refresh(); fit();
+    const o = mkFurn(BYID.sofa3, 300, 200, 0), o2 = mkFurn(BYID.sofa3, 300, 320, 0); F().furn.push(o, o2); commit(); refresh(); fit();
     const raf = () => new Promise(r => requestAnimationFrame(r)), out = {};
     await new Promise(r => setTimeout(r, 200)); await raf(); await raf(); // let redraws queued by the setup land first
     const wall0 = document.querySelector('#gWalls').firstElementChild, furn0 = document.querySelector('#gFurn').firstElementChild, defs0 = document.getElementById('defs').innerHTML;
@@ -790,11 +790,12 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
     await new Promise(r => setTimeout(r, 600)); await raf();
     out.settled = document.getElementById('defs').innerHTML !== defs0; // stroke widths follow the new zoom
     // a furniture drag frame re-writes only the furniture layer
-    const w1 = document.querySelector('#gWalls').firstElementChild, f1 = document.querySelector('#gFurn').firstElementChild;
+    const w1 = document.querySelector('#gWalls').firstElementChild, f1 = document.querySelector('#gFurn').firstElementChild, f2 = f1 && f1.nextElementSibling;
     o.x += 40; render();
     out.wallsKept = document.querySelector('#gWalls').firstElementChild === w1;
     out.furnRebuilt = document.querySelector('#gFurn').firstElementChild !== f1;
     out.furnMoved = document.querySelector('#gFurn').innerHTML.includes('340');
+    out.otherKept = document.querySelector('#gFurn').children[1] === f2 && !!f2; // setLayerItems: the item that did not move is not re-parsed
     o.x -= 40; commit();
     // grid 4 m zoomed in: no pattern tile wider than GRID_TILE_MAX
     P.grid = 400; syncGridUI(); view.z = 4; render();
@@ -806,7 +807,7 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
   if (!r.zoomed || !r.transform) throw new Error('zoom did not move the view: ' + JSON.stringify(r));
   if (!r.previewKept) throw new Error('a wheel step rebuilt the layers instead of previewing: ' + JSON.stringify(r));
   if (!r.settled) throw new Error('the drawing was not sharpened after the zoom stopped: ' + JSON.stringify(r));
-  if (!r.wallsKept || !r.furnRebuilt || !r.furnMoved) throw new Error('a furniture drag re-parsed unchanged layers or missed the move: ' + JSON.stringify(r));
+  if (!r.wallsKept || !r.furnRebuilt || !r.furnMoved || !r.otherKept) throw new Error('a furniture drag re-parsed unchanged layers or missed the move: ' + JSON.stringify(r));
   if (r.gridPatterns !== 0 || !(r.gridTiles > 0 && r.gridTiles < 60)) throw new Error('a 4 m grid zoomed in still used giant pattern tiles: ' + JSON.stringify(r));
 });
 
@@ -1727,11 +1728,18 @@ check('multi-part furniture: the billiards table is one item, drawn from its par
       const grp = T3.scene.children.find(c => c.userData && c.userData.furnId === t.id);
       const meshes = []; grp.traverse(o => { if (o.isMesh) meshes.push(o); });
       grp.updateMatrixWorld(true);
-      const top = m => new THREE.Box3().setFromObject(m).max.y, bot = m => new THREE.Box3().setFromObject(m).min.y;
-      const felt = meshes[t.parts.findIndex(q => q.name === 'felt bed')], ball = meshes[t.parts.findIndex(q => q.name === 'cue ball')], leg = meshes[t.parts.findIndex(q => q.name === 'leg')];
-      out.meshes = meshes.length; out.feltTop = Math.round(top(felt)); out.ballBottom = Math.round(bot(ball)); out.legBottom = Math.round(bot(leg));
+      // the plan merges parts per material (partsMerge): each part's box comes from an unmerged build (the studio path) in the same place
+      const partBoxes = () => {
+        const g2 = T3.scene.children.find(c => c.userData && c.userData.furnId === t.id); let m0 = null; g2.traverse(o => { if (!m0 && o.isMesh) m0 = o; });
+        const G = m0.parent.parent, n0 = G.children.length, uC = { pmat: c => new THREE.MeshBasicMaterial({ color: c }), unit: { box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(1, 1, 1, 24), sph: new THREE.SphereGeometry(1, 16, 12) } };
+        parts3D(G, F().furn.find(o => o.id === t.id), uC); const R = G.children[n0]; G.updateMatrixWorld(true);
+        const bx = R.children.map(m => new THREE.Box3().setFromObject(m)); G.remove(R); return bx;
+      };
+      const bx = partBoxes(), at = n => bx[t.parts.findIndex(q => q.name === n)];
+      out.meshes = meshes.length; out.unmerged = bx.length; out.feltTop = Math.round(at('felt bed').max.y); out.ballBottom = Math.round(at('cue ball').min.y); out.legBottom = Math.round(at('leg').min.y);
       out.height = Math.round(new THREE.Box3().setFromObject(grp).max.y);
-      const cueSize = () => { const g2 = T3.scene.children.find(c => c.userData && c.userData.furnId === t.id), ms = []; g2.updateMatrixWorld(true); g2.traverse(o => { if (o.isMesh) ms.push(o); }); return new THREE.Box3().setFromObject(ms[t.parts.findIndex(q => q.name === 'cue')]).getSize(new THREE.Vector3()); };
+      out.sameBox = Math.abs(bx.reduce((b, x) => b.union(x), new THREE.Box3()).max.y - new THREE.Box3().setFromObject(grp).max.y) < 0.01; // merging moves nothing
+      const cueSize = () => partBoxes()[t.parts.findIndex(q => q.name === 'cue')].getSize(new THREE.Vector3());
       const c0 = cueSize(); out.cueLying = c0.x > 100 && c0.y < 5 && c0.z < 15; // axis 'x' cylinder lies along the table
       show3D(false);
       // swap W/D turns the parts 90°: the cue now runs along the plan y (Three z) and everything stays inside the box
@@ -1750,7 +1758,8 @@ check('multi-part furniture: the billiards table is one item, drawn from its par
   if (!info.exportHasFelt) throw new Error('the SVG export lost the felt');
   if (!info.mirrorValid) throw new Error('mirroring pushed parts out of the item box');
   if (info.meshes !== undefined) {
-    if (info.meshes !== info.parts) throw new Error('3D built ' + info.meshes + ' meshes for ' + info.parts + ' parts');
+    if (info.unmerged !== info.parts) throw new Error('the unmerged 3D build made ' + info.unmerged + ' meshes for ' + info.parts + ' parts');
+    if (!(info.meshes > 0 && info.meshes < info.parts) || !info.sameBox) throw new Error('the plan 3D did not merge the parts per material (' + info.meshes + ' meshes for ' + info.parts + ' parts) or moved them: ' + JSON.stringify(info));
     if (info.feltTop !== 79 || info.ballBottom !== 79 || info.legBottom !== 0 || info.height !== 85) throw new Error('3D heights wrong: ' + JSON.stringify(info));
     if (!info.cueLying || !info.cueSwapped || !info.swapValid) throw new Error('lying cue / swap W/D wrong: ' + JSON.stringify(info));
   }
