@@ -4,18 +4,30 @@
 /* Önbellek (#perf): 400 parçalı eşyalık bir planda parça çizimi render başına ~100 ms sürüyordu. Anahtar eşyanın tamamı
    + palet: sürüklenen / düzenlenen eşya yeniden çizilir, diğerleri hazır metni kullanır (geri al yeni nesne verir: bir kez kurulur). */
 const PARTS_SVG_CACHE = new WeakMap();
-function partsSvg(f) {
-  const C = pal(), sig = C.furnStroke + '|' + C.furnOp + '|' + (C.outline ? 1 : 0) + '|' + JSON.stringify(f), hit = PARTS_SVG_CACHE.get(f);
-  if (hit && hit.sig === sig) return hit.svg;
-  const svg = partsSvgBuild(f, C); PARTS_SVG_CACHE.set(f, { sig, svg }); return svg;
+/* Uzaklaşınca sade çizim (#perf): ekranda ~1 pikselden küçük kalan parça çizilmez (yakınlaştırma 2'nin kuvvetine yuvarlanır:
+   düzey yalnızca yakınlık ikiye katlanınca / yarıya inince değişir, katman o zaman bir kez yeniden kurulur). Dışa aktarım,
+   küçük resimler (ui.exporting) ve stüdyo tam ayrıntıdır. */
+function partsLodCm() {
+  if (typeof ui === 'undefined' || ui.exporting || typeof view === 'undefined' || !(view.z > 0)) return 0;
+  return 1.2 / Math.pow(2, Math.floor(Math.log2(view.z)));
 }
-function partsSvgBuild(f, C) {
+/* Hızlı yol: içerik sürümü (terrRev: commit() ve ortak düzenleme yamaları artırır) aynıysa ve eşya seçili değilse (sürükleme /
+   panel yalnız seçili eşyayı canlı değiştirir) metin karşılaştırması da atlanır; aksi hâlde eşyanın tam metni karşılaştırılır. */
+function partsSvg(f) {
+  const C = pal(), lod = partsLodCm(), k = C.furnStroke + '|' + C.furnOp + '|' + (C.outline ? 1 : 0) + '|' + lod, hit = PARTS_SVG_CACHE.get(f);
+  const rev = typeof terrRev === 'number' ? terrRev : -1, selNow = typeof sel !== 'undefined' && sel.includes(f.id);
+  if (hit && hit.k === k && rev >= 0 && hit.rev === rev && !selNow) return hit.svg;
+  const sig = JSON.stringify(f);
+  if (hit && hit.k === k && hit.sig === sig) { hit.rev = rev; return hit.svg; }
+  const svg = partsSvgBuild(f, C, lod); PARTS_SVG_CACHE.set(f, { k, sig, rev, svg }); return svg;
+}
+function partsSvgBuild(f, C, lod = 0) {
   const s = partsScale(f), sk = C.furnStroke, hw = f.w / 2, hd = f.d / 2;
   const ns = 'stroke="' + sk + '" stroke-width="' + (C.outline ? 1.2 : 1) + '" vector-effect="non-scaling-stroke"';
   const top = p => partTilted(p) ? partBounds(p).z1 : p.z + p.h;
   const list = f.parts.map((p, i) => ({ p, i, t: top(p) })).sort((a, b) => a.t - b.t || a.i - b.i);
   let out = `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="transparent"/><g opacity="${C.outline ? 1 : C.furnOp}" transform="scale(${s.sx} ${s.sy})">`;
-  for (const { p } of list) { const lq = partLightP(p, f); out += partShapeSvg(p, C.outline ? 'none' : lq && lq.on ? lq.col : (p.color || f.color || '#cbd5e1'), ns); } // yanan ışık parçası ışık renginde
+  for (const { p } of list) { if (lod && list.length > 1 && Math.max(p.w * s.sx, p.d * s.sy) < lod) continue; const lq = partLightP(p, f); out += partShapeSvg(p, C.outline ? 'none' : lq && lq.on ? lq.col : (p.color || f.color || '#cbd5e1'), ns); } // yanan ışık parçası ışık renginde
   return out + '</g>';
 }
 /* Parçasız katalog eşyasının 2B üstten görünüşü = 3B modelinin parçaları (furnModelParts), stüdyoda "Uygula"dan
@@ -26,7 +38,7 @@ const FURN_PLAN_CACHE = new Map(), FURN_PLAN_MAX = 600;
 function furnPlanSvg(f) {
   const C = pal();
   if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof' || (typeof isColFurn === 'function' && isColFurn(f)) || (typeof isBeamFurn === 'function' && isBeamFurn(f)) || (typeof isProfFurn === 'function' && isProfFurn(f))) return '';
-  const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp].join('|');
+  const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp, partsLodCm()].join('|');
   let svg = FURN_PLAN_CACHE.get(key);
   if (svg === undefined) {
     svg = '';
@@ -88,7 +100,8 @@ function parts3D(g, o, C) {
       const pre = mesh.quaternion.clone(), r = Math.PI / 180;
       mesh.rotation.set(-(p.rx || 0) * r, -(p.rot || 0) * r, -(p.ry || 0) * r, 'YZX'); mesh.quaternion.multiply(pre);
     } else { mesh.rotation.order = 'YXZ'; mesh.rotation.y = -(p.rot || 0) * Math.PI / 180; }
-    mesh.receiveShadow = !lq; mesh.castShadow = !lq && !m.transparent && p.w * p.d * p.h > 1500;
+    // gölge düşüren parça: büyük planda (det kapalı, 1024 px gölge haritası) 20 L'den küçük parçanın gölgesi bir pikseli geçmez, gölge geçişine girmez
+    mesh.receiveShadow = !lq; mesh.castShadow = !lq && !m.transparent && p.w * p.d * p.h * s.sx * s.sy * s.sz > (C.det === 0 ? 20000 : 1500);
     if (lq && lq.on && C.pmat) mesh.userData.litSwap = { on: m, off: C.pmat('#e5e7eb', 'plastic') };
     if (!lq && p.mat === 'mirror') {
       const mm = mirrorPartMeta(p, p.color || o.color);
@@ -538,8 +551,11 @@ function zoneSvg(o, live, ctx) {
   return out + '</g>';
 }
 // eşya katmanı: tek metin (dışa aktarım) + öğe başına parçalar (furnParts → setLayerItems: sürüklemede yalnız değişen eşya yeniden ayrıştırılır)
-function furnLayer(pre, items, post) {
-  return { furn: pre + items.join('') + post, furnParts: [...(pre ? ['<g>' + pre + '</g>'] : []), ...items, ...(post ? ['<g>' + post + '</g>'] : [])] };
+// furnBox: parça başına kaba sınır dairesi [x, y, r] (ekran dışı eşyayı gizlemek için, cullFurn2D); ön / son parça hep görünür
+function furnLayer(pre, items, post, objs) {
+  const box = objs.map(o => [o.x, o.y, Math.hypot(+o.w || 0, +o.d || 0) / 2 + 60]); // +60 cm: etiket / yükseklik yazısı
+  return { furn: pre + items.join('') + post, furnParts: [...(pre ? ['<g>' + pre + '</g>'] : []), ...items, ...(post ? ['<g>' + post + '</g>'] : [])],
+    furnBox: [...(pre ? [null] : []), ...box, ...(post ? [null] : [])] };
 }
 function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
@@ -550,7 +566,7 @@ function layerStrings(f, live) {
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
-    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => lwScale(furnSvg(x, live), lwK('furn'))), lwScale((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn'))),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => lwScale(furnSvg(x, live), lwK('furn'))), lwScale((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')), f.furn),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -567,7 +583,7 @@ function cadLayerStrings(f, live) {
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: f.ops.map(o => cadInk(opSvg(o, live, f), 'op', 2)).join(''),
-    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))), cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb)),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))), cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb), f.furn),
     dims: cadInk(f.dims.map(d => dimSvg(d, live)).join(''), 'anno', 1.3) + lwScale((f.sections || []).map(x => sectionSvg(x, live)).join(''), lwK('anno')) + cadInk((f.axes || []).map(x => axisSvg(x, live)).join(''), 'anno', 1.3 / az),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -659,7 +675,21 @@ function handleSvg() {
 let rq = 0, rqFull = false;
 function scheduleRender(full = true) { rqFull = rqFull || full; if (!rq) rq = requestAnimationFrame(flushRender); }
 function flushRender() { rq = 0; if (rqFull) render(); else renderView(); }
-function renderView() { if (!P) return; applyView(); setLayerHtml('gGrid', gridSvg()); }
+function renderView() { if (!P) return; applyView(); setLayerHtml('gGrid', gridSvg()); cullFurn2D(); }
+/* Ekran dışı eşya gizlenir (#perf, tldraw'daki gibi): görünümün (yarım ekran payıyla) dışında kalan eşya parçası display:none
+   alır, DOM'da kalır (seçim / sorgu çalışır), yalnızca stil / boyama dışında kalır. Her render'da ve her kaydırma karesinde
+   çalışır; yalnızca durumu değişen öğeye dokunur. Dışa aktarım metinden kurulur, etkilenmez. */
+function cullFurn2D() {
+  const el = document.getElementById('gFurn'), B = el && el._fpBox, cv = document.getElementById('cv');
+  if (!B || !cv || B.length !== el.childNodes.length || !(view.z > 0)) return;
+  const W = cv.clientWidth || 1, H = cv.clientHeight || 1, mx = W * 0.5, my = H * 0.5;
+  const x0 = (-mx - view.x) / view.z, x1 = (W + mx - view.x) / view.z, y0 = (-my - view.y) / view.z, y1 = (H + my - view.y) / view.z;
+  for (let i = 0; i < B.length; i++) {
+    const b = B[i], n = el.childNodes[i];
+    const out = !!b && (b[0] + b[2] < x0 || b[0] - b[2] > x1 || b[1] + b[2] < y0 || b[1] - b[2] > y1);
+    if (out !== !!n._fpOut) { n._fpOut = out; n.style.display = out ? 'none' : ''; }
+  }
+}
 /* Katman yazımı: içerik değişmediyse DOM'a dokunulmaz. SVG metnini üretmek ucuz (büyük planda ~1 ms), tarayıcının onu
    ayrıştırıp yeniden boyaması pahalı (~15 ms+); bir eşya sürüklenirken duvar / oda / ölçü katmanları her karede aynı metni
    yeniden ayrıştırıyordu. Bu gruplara render() dışında yazan ya da içindeki öğeyi yerinde değiştiren kod yoktur. */
@@ -699,7 +729,7 @@ function render() {
   setLayerHtml('gRooms', layersVis.rooms ? L.rooms : '');
   setLayerHtml('gWalls', layersVis.walls ? L.walls : '');
   setLayerHtml('gOps', layersVis.walls ? L.ops : '');
-  setLayerItems('gFurn', layersVis.furn ? L.furnParts : []);
+  setLayerItems('gFurn', layersVis.furn ? L.furnParts : []); document.getElementById('gFurn')._fpBox = layersVis.furn ? L.furnBox : null; cullFurn2D();
   setLayerHtml('gDims', layersVis.dims ? L.dims : '');
   setLayerHtml('gTexts', (layersVis.rooms ? L.roomLabels : '') + L.texts);
   setLayerHtml('gSketch', layersVis.sketch ? L.sketches : '');

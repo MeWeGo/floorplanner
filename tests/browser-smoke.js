@@ -832,7 +832,7 @@ check('overlapping objects: Ctrl+click cycles, right-click lists, layers reorder
     document.getElementById('b3d').click();
     ${wait3dJs()};
     if (ui.view3d) {
-      const ys = F().furn.map(o => { const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id); const ig = g && g.children[0]; return ig && ig.isGroup ? ig.position.y : 0; });
+      const ys = F().furn.map(o => { const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id); let y = 0; if (g) g.traverse(c => { if (c !== g && c.isGroup && !c.userData.lodHi) y = Math.max(y, c.position.y); }); return y; }); // the overlap lift group may sit inside the distance-box wrapper (lodHi)
       out.lift = ys; show3D(false);
     }
     out.ids = { p1: p1.id, p2: p2.id };
@@ -1764,6 +1764,32 @@ check('multi-part furniture: the billiards table is one item, drawn from its par
     if (!info.cueLying || !info.cueSwapped || !info.swapValid) throw new Error('lying cue / swap W/D wrong: ' + JSON.stringify(info));
   }
   return info.parts + ' parts, ' + info.shapes2d + ' 2D shapes' + (info.meshes ? ', felt at ' + info.feltTop + ' cm in 3D' : '');
+});
+
+check('3D instancing: identical items share one InstancedMesh, a click still selects the copy, moving one leaves the instance', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); loadProject(newProject());
+    const ts = [0, 1, 2].map(i => mkFurn(BYID.billiard, 200 + i * 400, 300, 0)); F().furn.push(...ts); commit(); sel = []; refresh();
+    document.getElementById('b3d').click();
+    ${wait3dJs()};
+    if (!ui.view3d || !T3) return { skipped: true };
+    const ims = []; T3.scene.traverse(o => { if (o.isInstancedMesh && o.userData.instSrc) ims.push(o); });
+    const out = { ims: ims.length, counts: [...new Set(ims.map(m => m.count))] };
+    const g = T3.scene.children.find(c => c.userData && c.userData.furnId === ts[1].id); g.updateMatrixWorld(true);
+    const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3());
+    const pick = () => { const h = new THREE.Raycaster(new THREE.Vector3(c.x, c.y + 3000, c.z), new THREE.Vector3(0, -1, 0)).intersectObjects(T3.scene.children, true).filter(x => x.object.isMesh && isShown3D(x.object)); let cur = h[0] && h[0].object; while (cur && !(cur.userData && cur.userData.furnId)) cur = cur.parent; return cur ? cur.userData.furnId : null; };
+    out.picked = pick() === ts[1].id;
+    ts[1].x += 1000; moveFurn3D(ts[1]);
+    out.left = !g.userData.inst; let drawn = 0; g.traverse(m => { if (m.isMesh && m.layers.mask === 1) drawn++; }); out.drawn = drawn > 0;
+    out.oldSpotEmpty = pick() !== ts[1].id;
+    ts[1].x -= 1000; show3D(false);
+    return out;
+  })()`);
+  if (r.skipped) return '3D skipped (WebGL/Three.js unavailable)';
+  if (!(r.ims > 0) || r.counts.length !== 1 || r.counts[0] !== 3) throw new Error('three identical tables were not drawn as instances of 3: ' + JSON.stringify(r));
+  if (!r.picked) throw new Error('a click on an instanced copy did not select that item: ' + JSON.stringify(r));
+  if (!r.left || !r.drawn || !r.oldSpotEmpty) throw new Error('moving a copy in 3D did not take it out of the instance: ' + JSON.stringify(r));
+  return r.ims + ' instanced meshes for 3 tables, pick and move work';
 });
 
 check('furniture studio: drop, drag, resize, keys, undo, templates, place in plan (2D + 3D)', async page => {

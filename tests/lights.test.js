@@ -389,7 +389,7 @@ test('(6e) 3D lighting wiring in app.js', () => {
   assert.match(read('index.html'), /id="b3dLights"/, 'index.html contains daytime lights toggle #b3dLights');
   assert.match(
     build3DSrc,
-    /if\s*\(\s*isLightFix\s*\(\s*o\s*\)\s*\)\s*\{[^}]*castShadow\s*=\s*false/,
+    /if\s*\(\s*isLightFix\s*\(\s*o\s*\)[^\n]*castShadow\s*=\s*false/, // also when the group is reused (furnReuseSig)
     'isLightFix items get castShadow = false in build3D'
   );
 
