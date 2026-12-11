@@ -1,8 +1,16 @@
 'use strict';
 
 // Çok parçalı mobilya 2B: parçaların üstten görünüşü — yüksekte olan üstte çizilir, grup tek katman olarak saydamlaşır
+/* Önbellek (#perf): 400 parçalı eşyalık bir planda parça çizimi render başına ~100 ms sürüyordu. Anahtar eşyanın tamamı
+   + palet: sürüklenen / düzenlenen eşya yeniden çizilir, diğerleri hazır metni kullanır (geri al yeni nesne verir: bir kez kurulur). */
+const PARTS_SVG_CACHE = new WeakMap();
 function partsSvg(f) {
-  const C = pal(), s = partsScale(f), sk = C.furnStroke, hw = f.w / 2, hd = f.d / 2;
+  const C = pal(), sig = C.furnStroke + '|' + C.furnOp + '|' + (C.outline ? 1 : 0) + '|' + JSON.stringify(f), hit = PARTS_SVG_CACHE.get(f);
+  if (hit && hit.sig === sig) return hit.svg;
+  const svg = partsSvgBuild(f, C); PARTS_SVG_CACHE.set(f, { sig, svg }); return svg;
+}
+function partsSvgBuild(f, C) {
+  const s = partsScale(f), sk = C.furnStroke, hw = f.w / 2, hd = f.d / 2;
   const ns = 'stroke="' + sk + '" stroke-width="' + (C.outline ? 1.2 : 1) + '" vector-effect="non-scaling-stroke"';
   const top = p => partTilted(p) ? partBounds(p).z1 : p.z + p.h;
   const list = f.parts.map((p, i) => ({ p, i, t: top(p) })).sort((a, b) => a.t - b.t || a.i - b.i);
@@ -46,6 +54,7 @@ function partShapeSvg(p, col, attrs) {
 // Çok parçalı mobilya 3B: paylaşılan birim geometriler ölçeklenir (extrude hariç); ölçek grubu yeniden boyutlandırmayı izler
 function parts3D(g, o, C) {
   const s = partsScale(o), root = new THREE.Group(); root.scale.set(s.sx, s.sz, s.sy); g.add(root);
+  const merge = C.merge ? [] : null; // plandaki 3B: parçalar malzeme başına birleşir (partsMerge); stüdyo parça başına ağ ister
   for (const p of o.parts) {
     // ışık parçası: açıkken kendi ışık renginde parlar (ember), kapalıyken mat beyaz plastik
     const lq = partLightP(p, o), m = lq ? C.pmat(lq.on ? shade0(lq.col) : '#e5e7eb', lq.on ? 'ember' : 'plastic') : C.pmat(p.color || o.color || '#cbd5e1', p.mat);
@@ -53,10 +62,17 @@ function parts3D(g, o, C) {
     const tex = !lq && C.pgeo && p.mat && p.mat !== 'metal' ? p.mat : null, tg = (type, ex, ey, ez) => tex ? C.pgeo(type, ex, ey, ez, tex) : null;
     let mesh;
     if (p.type === 'extrude' && p.pts) {
-      const geo = new THREE.ExtrudeGeometry(new THREE.Shape(p.pts.map(q => new THREE.Vector2(q.x, -q.y))), { depth: p.h, bevelEnabled: false });
-      const tl = tex ? surfTile(tex) : null; // ekstrüzyon UV'si cm cinsinden: desen tekrarına böl
-      if (tl && tl[0] && tl[1]) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tl[0], uv.getY(i) / tl[1]); }
-      geo.rotateX(-Math.PI / 2); mesh = new THREE.Mesh(geo, m); mesh.position.set(p.x, p.z, p.y);
+      const tl = tex ? surfTile(tex) : null, tilt = partTilted(p); // ekstrüzyon UV'si cm cinsinden: desen tekrarına böl
+      // aynı biçim (yinelenen modüller) bir kez üçgenlenir; eğik olan merkezine kaydırılmış hâliyle ayrı anahtarda
+      const key = C.exGeo ? p.h + '|' + (tl ? tl[0] + 'x' + tl[1] : '') + '|' + (tilt ? 1 : 0) + '|' + p.pts.map(q => q.x + ',' + q.y).join(' ') : '';
+      let geo = key ? C.exGeo.get(key) : null;
+      if (!geo) {
+        geo = new THREE.ExtrudeGeometry(new THREE.Shape(p.pts.map(q => new THREE.Vector2(q.x, -q.y))), { depth: p.h, bevelEnabled: false });
+        if (tl && tl[0] && tl[1]) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tl[0], uv.getY(i) / tl[1]); }
+        geo.rotateX(-Math.PI / 2); if (tilt) geo.translate(0, -p.h / 2, 0); // eğik: merkez etrafında dönsün
+        if (key) C.exGeo.set(key, geo);
+      }
+      mesh = new THREE.Mesh(geo, m); mesh.position.set(p.x, tilt ? p.z + p.h / 2 : p.z, p.y);
     } else {
       const unit = p.type === 'sphere' ? tg('sphere', p.w, p.h, p.d) || C.unit.sph : p.type === 'cyl' ? (p.axis === 'x' ? tg('cyl', p.h, p.w, p.d) : p.axis === 'y' ? tg('cyl', p.w, p.d, p.h) : tg('cyl', p.w, p.h, p.d)) || C.unit.cyl : tg('box', p.w, p.h, p.d) || C.unit.box;
       mesh = new THREE.Mesh(unit, m);
@@ -70,7 +86,6 @@ function parts3D(g, o, C) {
     if (partTilted(p)) {
       // tüm eksenlerde döndürme: plan R = Rz(rot)·Ry(ry)·Rx(rx) → Three 'YZX' (açılar ters işaretli; plan y = Three z); silindirin yatış dönüşü önce uygulanır
       const pre = mesh.quaternion.clone(), r = Math.PI / 180;
-      if (p.type === 'extrude' && p.pts) { mesh.geometry.translate(0, -p.h / 2, 0); mesh.position.y = p.z + p.h / 2; } // merkez etrafında dönsün
       mesh.rotation.set(-(p.rx || 0) * r, -(p.rot || 0) * r, -(p.ry || 0) * r, 'YZX'); mesh.quaternion.multiply(pre);
     } else { mesh.rotation.order = 'YXZ'; mesh.rotation.y = -(p.rot || 0) * Math.PI / 180; }
     mesh.receiveShadow = !lq; mesh.castShadow = !lq && !m.transparent && p.w * p.d * p.h > 1500;
@@ -79,7 +94,46 @@ function parts3D(g, o, C) {
       const mm = mirrorPartMeta(p, p.color || o.color);
       if (mm) mesh.userData.fpMirror = mm;
     }
-    root.add(mesh);
+    if (merge) merge.push(mesh); else root.add(mesh);
+  }
+  if (merge) partsMerge(root, merge);
+}
+/* Parçaları malzeme + gölge bayrağı başına tek ağda birleştirir (#perf): her parça ayrı ağ olunca 19 bin parçalı bir plan
+   kare başına 15 bin+ çizim çağrısı yapıyordu (RTX 3070'te ~100 ms). Parçanın dönüşümü geometriye işlenir; ağ grubun
+   (furnId taşıyan) altında kalır, seçim / sürükleme / malzeme takasları aynen çalışır. Işık parçası (litSwap), ayna,
+   saydam parça ve position / normal / uv'si eksik geometri ayrı kalır. */
+function partsMerge(root, list) {
+  const buckets = new Map();
+  for (const m of list) {
+    const g = m.geometry, a = g.attributes, mt = m.material;
+    if (m.userData.litSwap || m.userData.fpMirror || Array.isArray(mt) || mt.transparent || !a.position || !a.normal || !a.uv || a.uv.itemSize !== 2) { root.add(m); continue; }
+    const k = mt.uuid + (m.castShadow ? '|c' : '|') + (m.receiveShadow ? 'r' : '');
+    let b = buckets.get(k); if (!b) buckets.set(k, b = []);
+    b.push(m);
+  }
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const b of buckets.values()) {
+    if (b.length === 1) { root.add(b[0]); continue; }
+    let nv = 0, ni = 0;
+    for (const m of b) { const g = m.geometry, n = g.attributes.position.count; nv += n; ni += g.index ? g.index.count : n; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let vo = 0, io = 0;
+    for (const m of b) {
+      m.updateMatrix(); const M = m.matrix; nm.getNormalMatrix(M);
+      const g = m.geometry, Pa = g.attributes.position, Na = g.attributes.normal, Ua = g.attributes.uv, n = Pa.count;
+      for (let i = 0; i < n; i++) {
+        v.fromBufferAttribute(Pa, i).applyMatrix4(M); pos[(vo + i) * 3] = v.x; pos[(vo + i) * 3 + 1] = v.y; pos[(vo + i) * 3 + 2] = v.z;
+        v.fromBufferAttribute(Na, i).applyMatrix3(nm).normalize(); nor[(vo + i) * 3] = v.x; nor[(vo + i) * 3 + 1] = v.y; nor[(vo + i) * 3 + 2] = v.z;
+        uv[(vo + i) * 2] = Ua.getX(i); uv[(vo + i) * 2 + 1] = Ua.getY(i);
+      }
+      if (g.index) { const I = g.index.array; for (let i = 0; i < I.length; i++) idx[io++] = I[i] + vo; }
+      else for (let i = 0; i < n; i++) idx[io++] = vo + i;
+      vo += n;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeBoundingSphere();
+    const mm = new THREE.Mesh(geo, b[0].material); mm.castShadow = b[0].castShadow; mm.receiveShadow = b[0].receiveShadow; root.add(mm);
   }
 }
 // katalogdaki parçalı öğeler: kimlik → parça üreteci (mkFurn yerleştirirken kopyalar)
@@ -483,6 +537,10 @@ function zoneSvg(o, live, ctx) {
   if (!ctx && area > 4e4) out += `<text x="${c.x}" y="${c.y}" text-anchor="middle" dominant-baseline="central" font-size="${fsz * 0.8}" font-style="italic" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.13}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${esc(o.name || L(...ZONE_TYPES[o.zt]))}</text>`;
   return out + '</g>';
 }
+// eşya katmanı: tek metin (dışa aktarım) + öğe başına parçalar (furnParts → setLayerItems: sürüklemede yalnız değişen eşya yeniden ayrıştırılır)
+function furnLayer(pre, items, post) {
+  return { furn: pre + items.join('') + post, furnParts: [...(pre ? ['<g>' + pre + '</g>'] : []), ...items, ...(post ? ['<g>' + post + '</g>'] : [])] };
+}
 function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
   if (ui.outline) return cadLayerStrings(f, live); // CAD görünümü: mimari kalem hiyerarşisi (#245)
@@ -492,7 +550,7 @@ function layerStrings(f, live) {
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
-    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + lwScale(f.furn.map(x => furnSvg(x, live)).join('') + (f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => lwScale(furnSvg(x, live), lwK('furn'))), lwScale((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn'))),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -509,7 +567,7 @@ function cadLayerStrings(f, live) {
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: f.ops.map(o => cadInk(opSvg(o, live, f), 'op', 2)).join(''),
-    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))).join('') + cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))), cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb)),
     dims: cadInk(f.dims.map(d => dimSvg(d, live)).join(''), 'anno', 1.3) + lwScale((f.sections || []).map(x => sectionSvg(x, live)).join(''), lwK('anno')) + cadInk((f.axes || []).map(x => axisSvg(x, live)).join(''), 'anno', 1.3 / az),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -610,6 +668,23 @@ function setLayerHtml(id, html) {
   if (el._fpHtml === html && el._fpN === el.childNodes.length) return;
   el.innerHTML = html; el._fpHtml = html; el._fpN = el.childNodes.length;
 }
+/* Öğe başına katman yazımı (#perf): eşya katmanı 20 bin SVG öğesi olabilir; bir eşya sürüklenince tümünü yeniden ayrıştırmak
+   kare başına ~0.5 s sürüyordu. Öğe sayısı aynıysa yalnız metni değişen öğe değiştirilir; her parça tek kök öğedir
+   (değilse ya da sayı değiştiyse tüm katman yeniden yazılır). */
+function setLayerItems(id, items) {
+  const el = document.getElementById(id); if (!el) return;
+  const prev = el._fpItems, n = items.length;
+  if (prev && prev.length === n && el.childNodes.length === n) {
+    let tmp = null, ok = true;
+    for (let i = 0; i < n && ok; i++) {
+      if (prev[i] === items[i]) continue;
+      tmp = tmp || document.createElementNS('http://www.w3.org/2000/svg', 'g'); tmp.innerHTML = items[i];
+      if (tmp.childNodes.length === 1) el.replaceChild(tmp.firstChild, el.childNodes[i]); else ok = false;
+    }
+    if (ok) { el._fpItems = items; el._fpHtml = null; return; }
+  }
+  el.innerHTML = items.join(''); el._fpHtml = null; el._fpN = el.childNodes.length; el._fpItems = el._fpN === n ? items : null;
+}
 function render() {
   if (rq) { cancelAnimationFrame(rq); rq = 0; }
   rqFull = false;
@@ -624,7 +699,7 @@ function render() {
   setLayerHtml('gRooms', layersVis.rooms ? L.rooms : '');
   setLayerHtml('gWalls', layersVis.walls ? L.walls : '');
   setLayerHtml('gOps', layersVis.walls ? L.ops : '');
-  setLayerHtml('gFurn', layersVis.furn ? L.furn : '');
+  setLayerItems('gFurn', layersVis.furn ? L.furnParts : []);
   setLayerHtml('gDims', layersVis.dims ? L.dims : '');
   setLayerHtml('gTexts', (layersVis.rooms ? L.roomLabels : '') + L.texts);
   setLayerHtml('gSketch', layersVis.sketch ? L.sketches : '');

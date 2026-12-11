@@ -102,12 +102,15 @@ const env = new Function(`
   const furnPlanSvg = () => '', isLightFix = () => false, lightSvg = () => '', partLightP = () => null; // catalogue model top view is never used in outline mode (browser-smoke.js); lights: lights.test.js
   ${fnSrc('furnBody')}
   ${fnSrc('partShapeSvg')}
+  const PARTS_SVG_CACHE = new WeakMap();
   ${fnSrc('partsSvg')}
+  ${fnSrc('partsSvgBuild')}
   ${fnSrc('furnTiltSvg')}
   const layersVis = { furnLabel: true, furnIcon: true }; // label / icon toggles (#84)
   ${fnSrc('furnSvg')}
   const slopeSvg = () => ''; // slope points: surface-slope.test.js
   const terrainLayerSvg = () => '', siteZonesSvg = () => ''; // terrain contours / site zones: their own tests
+  ${fnSrc('furnLayer')}
   ${fnSrc('layerStrings')}
   ${fnSrc('cadLayerStrings')}
   return {
