@@ -507,7 +507,7 @@ function init3D() {
       const fo = findAnyFloor(d3.id)?.o, o0 = d3.orig.get(d3.id), p = new THREE.Vector3();
       if (!fo || !o0 || !ray3(e).ray.intersectPlane(floorPlane(d3.elev), p)) return;
       furnResizeSide(fo, o0, d3.rs, furnLocalAlong(o0, d3.rs, p.x, p.z) - d3.grab, ui.snap && !e.shiftKey ? 5 : 1);
-      const g = T3.scene.children.find(c => c.userData && c.userData.furnId === fo.id);
+      const g = T3.scene.children.find(c => c.userData && c.userData.furnId === fo.id); unInst3D(g);
       if (g) { g.position.x = fo.x; g.position.z = fo.y; g.scale.set(fo.w / o0.w, 1, fo.d / o0.d); g.updateMatrixWorld(true); }
       if (T3.arr) { const sp = furnArrowSpots(fo, T3.arr.meshes[0].geometry.parameters.height * 0.8); T3.arr.meshes.forEach((m, i) => { m.position.x = sp[i].x; m.position.z = sp[i].y; }); }
       for (const h of h3) h.update();
@@ -532,7 +532,7 @@ function init3D() {
       const g = T3.scene.children.find(c => c.userData && (c.userData.furnId === sid || c.userData.wallId === sid));
       if (!g) continue;
       const fo = fd.o;
-      if (fd.kind === 'furn') g.position.set(fo.x, d3.elev, fo.y);
+      if (fd.kind === 'furn') { unInst3D(g); g.position.set(fo.x, d3.elev, fo.y); }
       else if (fd.kind === 'wall') g.position.set((fo.a.x + fo.b.x) / 2, d3.elev, (fo.a.y + fo.b.y) / 2);
       g.updateMatrixWorld(true);
     }
@@ -1429,6 +1429,7 @@ function draw3D(now) {
     applyDpr3D(target);
   }
   const shUp = !!(T3.r.shadowMap && T3.r.shadowMap.needsUpdate), t0 = performance.now();
+  lod3D(!!ui.shot); // uzak eşya tek kutu; görüntü alırken tam ayrıntı
   if (!T3.low || ui.shot) mirrorsUpdate(T3.navActive ? MIRROR_Q_NAV : MIRROR_Q);
   T3.r.render(T3.scene, T3.cam);
   if (ui.live3d && !ui.shot && T3.navActive && !shUp) {
@@ -1594,9 +1595,10 @@ function realClass(o, furnCls) {
   for (let p = o; p; p = p.parent) {
     const u = p.userData || {};
     if (u.opId) return 'op';
-    if (u.furnId) {
-      if (!furnCls.has(u.furnId)) { const fd = findAnyFloor(u.furnId), t = (fd && fd.o.type) || ''; furnCls.set(u.furnId, REAL_FURN.find(r => r[0].test(t)) || null); }
-      return furnCls.get(u.furnId) || 'furn';
+    const fid = u.furnId || u.furnInst; // furnInst: aynı eşyaların InstancedMesh'i (furnInstances3D)
+    if (fid) {
+      if (!furnCls.has(fid)) { const fd = findAnyFloor(fid), t = (fd && fd.o.type) || ''; furnCls.set(fid, REAL_FURN.find(r => r[0].test(t)) || null); }
+      return furnCls.get(fid) || 'furn';
     }
     if (u.wallId) return 'wall';
     if (u.roomId) return 'room';

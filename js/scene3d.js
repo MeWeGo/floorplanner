@@ -254,8 +254,12 @@ function build3D(keepCam = false) {
   // böylece bir düzenleme shader derletmez ve dokuları yeniden yüklemez. Eski sahnenin geri kalanı bırakılır:
   // geometriler hemen, malzemeler bir sonraki kare çizildikten sonra (shader programları yeni malzemelere geçsin).
   const K = cache3D(lt, det), keepGeo = cache3DGeos(K);
+  // değişmeyen eşyanın 3B grubu yeniden kurulmaz (#perf): aynı önbellek (tema / detay) ve aynı eşya metni → eski grup yeniden eklenir.
+  // Adayların geometrileri hemen atılmaz; kullanılmayanlar build sonunda (yeni sahnede yoksa) atılır.
+  const reuse = T3.furnKeep && T3.furnKeep.K === K ? T3.furnKeep.map : null, reuseGeo = new Set(), furnKeep = new Map();
+  if (reuse) for (const e of reuse.values()) e.g.traverse(o => { if (o.geometry) reuseGeo.add(o.geometry); });
   {
-    const geos = new Set(); S.traverse(o => { if (o.geometry && !keepGeo.has(o.geometry)) geos.add(o.geometry); if (o.isInstancedMesh && o.dispose) o.dispose(); });
+    const geos = new Set(); S.traverse(o => { if (o.geometry && !keepGeo.has(o.geometry) && !reuseGeo.has(o.geometry)) geos.add(o.geometry); if (o.isInstancedMesh && o.dispose) o.dispose(); });
     for (const gg of geos) gg.dispose();
     if (T3.mats) dispose3DLater(T3.mats);
     T3.mats = null;
@@ -338,6 +342,7 @@ function build3D(keepCam = false) {
   const partGlow3D = (o, fidx, fy, floorY) => { for (const e of partLightSpots(o)) { glowAt(o, fidx, e.q, e.x, e.y, fy + e.z, floorY, e.q.strip ? e : null); T3.fixList[T3.fixList.length - 1].part = true; } };
   let elev = 0;
   T3.cutWalls = []; T3.cutExtras = []; const cutWallObjs = new Set();
+  const furnBuilt = []; // aynı eşyalar sonra tek InstancedMesh'te çizilir (furnInstances3D)
   P.floors.forEach((f, fidx) => {
     if (!v3dShown(f)) return;
     elev = v3dElev(fidx); // görünen katlar gerçek kotunda; en alttaki görünen kat zeminde (#85)
@@ -737,13 +742,24 @@ function build3D(keepCam = false) {
     }
     furnCtx.roofVoids = (f.voids || []).filter(v => v.type === 'roof' && v.pts && v.pts.length > 2); // çatı açıklıkları (roof3D)
     f.furn.forEach((o, fi3) => {
-      const fy = elev + furnOff(o) + furnElev(o), ry = -o.rot * Math.PI / 180, g = new THREE.Group(); g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
-      // çakışan mobilya (ör. üst üste havuzlar = nehir): katman sırasına göre hafif yükseltilir, aynı yükseklikteki yüzeyler titremez
-      let ig = g; if (furnLv[fi3]) { ig = new THREE.Group(); ig.position.y = furnLv[fi3] * 0.5; g.add(ig); }
-      if (furnTilted(o)) ig = furnTiltGroup(ig, o); // tüm eksenlerde döndürülmüş eşya: en alt noktası zemine oturur
-      furn3D(ig, o, furnCtx);
-      if (isLightFix(o)) { ig.traverse(m => { m.castShadow = false; }); fixGlow3D(o, fidx, fy, elev + furnOff(o)); } // armatür güneş gölgesi düşürmez (ışık kaynağıdır)
-      else if (partLit(o)) { ig.traverse(m => { m.castShadow = false; }); partGlow3D(o, fidx, fy, elev + furnOff(o)); } // ışıklı parçalı eşya (abajur kendi lambasını kapatmasın)
+      const fy = elev + furnOff(o) + furnElev(o), ry = -o.rot * Math.PI / 180;
+      const sig = furnReuseSig(o, furnLv[fi3]), old = sig && reuse && reuse.get(o.id);
+      let g;
+      if (old && old.sig === sig) { // aynı eşya: grup aynen geri gelir (kopya katmanından da çıkar; furnInstances3D yeniden toplar)
+        g = old.g; lodUnwrap3D(g); g.traverse(m => { if (m.isMesh) m.layers.set(0); }); g.scale.set(1, 1, 1);
+      } else g = new THREE.Group();
+      g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
+      if (g !== (old && old.g)) {
+        // çakışan mobilya (ör. üst üste havuzlar = nehir): katman sırasına göre hafif yükseltilir, aynı yükseklikteki yüzeyler titremez
+        let ig = g; if (furnLv[fi3]) { ig = new THREE.Group(); ig.position.y = furnLv[fi3] * 0.5; g.add(ig); }
+        if (furnTilted(o)) ig = furnTiltGroup(ig, o); // tüm eksenlerde döndürülmüş eşya: en alt noktası zemine oturur
+        furn3D(ig, o, furnCtx);
+        if (isLightFix(o) || partLit(o)) ig.traverse(m => { m.castShadow = false; }); // armatür / ışıklı parça güneş gölgesi düşürmez (ışık kaynağıdır)
+      }
+      if (sig) furnKeep.set(o.id, { sig, g });
+      if (isLightFix(o)) fixGlow3D(o, fidx, fy, elev + furnOff(o));
+      else if (partLit(o)) partGlow3D(o, fidx, fy, elev + furnOff(o)); // ışıklı parçalı eşya (abajur kendi lambasını kapatmasın)
+      if (!isLightFix(o)) furnBuilt.push({ o, g }); // ışıklı parçalar (litSwap) tek tek kalır, geri kalan ağlar kopyalanabilir
     });
     (f.sketches || []).forEach(sk => {
       if (!sk.pts || sk.pts.length < 2) return;
@@ -753,6 +769,10 @@ function build3D(keepCam = false) {
       S.add(new THREE.Line(geo, mat(col))); // malzeme matCache ile T3.mats'te dispose edilir
     });
   });
+  furnInstances3D(S, furnBuilt);
+  furnLods3D(furnBuilt, mat, K.unit.box);
+  if (reuseGeo.size) { const live = new Set(); S.traverse(o => { if (o.geometry) live.add(o.geometry); }); for (const gg of reuseGeo) if (!live.has(gg) && !keepGeo.has(gg)) gg.dispose(); }
+  T3.furnKeep = { K, map: furnKeep };
   const gMat = groundMat('cad'); if (gMat) extraMats.push(gMat); // proje zemini (#147); auto = eski tema rengi
   const tObj3 = terrainObj(), gi3 = groundFloorIdx(), gy3 = groundY3D(), gd3 = groundDatum3D();
   // arazide yapı izi de araziden kesilir (tepe zeminin içinden geçmesin), yanları toprakla kapanır (#149)
@@ -918,6 +938,107 @@ function slabArrows3D(o) {
   add('mv', geo2, top - th / 2, false);
   T3.arr = { meshes, geo, geo2, mat }; markScene3D(); req3D();
 }
+/* Aynı eşyalar tek çizimde (#perf): parçaları, ölçüsü, rengi ve eğimi aynı olan eşyalar (yinelenen bahçe modülleri, ağaçlar,
+   sandalyeler) her ağ için bir THREE.InstancedMesh'te toplanır: kopya sayısı kadar değil, ağ sayısı kadar çizim çağrısı.
+   Asıl ağlar grubunda kalır (seçim kutusu, sürükleme, kat / gerçekçi görünüm sınıfı onları okur) ama INST_LAYER'a taşınır:
+   kamera ve gölge onları çizmez, ışın da doğrudan bulmaz. InstancedMesh'e değen ışın, vurulan kopyanın asıl ağını döndürür
+   (instRaycast3D), böylece tıklama / seçim eskisi gibi furnId taşıyan gruba çıkar. Canlı taşınan / boyutlanan eşya
+   unInst3D ile kopyadan çıkar (asıl ağları yeniden çizilir); bırakınca sahne zaten yeniden kurulur. Işık armatürleri,
+   ışık parçaları (litSwap) ve ayna kendi ağında kalır; çizgi / sprite içeren modeller, merdiven / rampa / çatı tek tek kalır. */
+/* Yeniden kullanım imzası: eşyanın tamamı + çakışma katmanı. Bağlama bakan modeller (merdiven / rampa kat yüksekliğine,
+   çatı çatı açıklıklarına, tavan armatürü tavana) ve ayna (yansıma kaplaması) her build'de yeniden kurulur. */
+function furnReuseSig(o, lv) {
+  if (o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || isLightFix(o) || (o.parts || []).some(p => p.mat === 'mirror') || /mirror|vanity/.test(o.type || '')) return '';
+  return JSON.stringify(o) + '|' + (lv || 0);
+}
+/* Uzaktaki eşya tek kutu (#perf): kopyası olmayan, 4+ ağlı eşya bir "yakın" gruba sarılır; kameradan boyuna göre uzaktaysa
+   (en az 25 m, boyunun 12 katı) yerine eşyanın renginde tek kutu çizilir. lod3D her karede çizimden önce seçer; görüntü
+   alırken (ui.shot: render, ekran görüntüsü) hep tam ayrıntı. Kutu grubun içindedir: tıklama / seçim kutusu aynen çalışır.
+   Değişince gölge bir kez yeniden çizilir. Işık parçası, ayna ve kopyalanmış eşya sarılmaz. */
+function furnLods3D(list, mat, unitBox) {
+  T3.lods = [];
+  const inv = new THREE.Matrix4(), M = new THREE.Matrix4(), bb = new THREE.Box3(), mb = new THREE.Box3();
+  for (const { o, g } of list) {
+    if (g.userData.inst) continue;
+    const ms = []; let ok = true;
+    g.traverse(c => { if (c.isMesh) { if (c.userData.fpMirror || c.userData.litSwap) ok = false; ms.push(c); } else if (c.isSprite || c.isLight) ok = false; });
+    if (!ok || ms.length < 4) continue;
+    g.updateMatrixWorld(true); inv.copy(g.matrixWorld).invert(); bb.makeEmpty();
+    for (const m of ms) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); mb.copy(m.geometry.boundingBox).applyMatrix4(M.multiplyMatrices(inv, m.matrixWorld)); bb.union(mb); }
+    if (bb.isEmpty()) continue;
+    const hi = new THREE.Group(); hi.userData.lodHi = true;
+    while (g.children.length) hi.add(g.children[0]);
+    g.add(hi);
+    const sz = bb.getSize(new THREE.Vector3()), lo = new THREE.Mesh(unitBox, mat(o.color || '#cbd5e1'));
+    lo.scale.set(Math.max(sz.x, 1), Math.max(sz.y, 1), Math.max(sz.z, 1)); bb.getCenter(lo.position); lo.castShadow = lo.receiveShadow = true; lo.visible = false; lo.userData.lodLo = true;
+    g.add(lo); g.updateMatrixWorld(true);
+    const d = Math.max(2500, 12 * Math.max(o.w || 0, o.d || 0, o.h || 0));
+    T3.lods.push({ hi, lo, c: lo.getWorldPosition(new THREE.Vector3()), d2: d * d, far: false });
+  }
+}
+function lodUnwrap3D(g) {
+  const hi = g.children.find(c => c.userData && c.userData.lodHi); if (!hi) return;
+  for (const c of g.children.slice()) if (c.userData && c.userData.lodLo) g.remove(c);
+  g.remove(hi); while (hi.children.length) g.add(hi.children[0]);
+}
+function lod3D(full) {
+  const L = T3 && T3.lods; if (!L || !L.length) return;
+  const cp = T3.cam.position; let chg = false;
+  for (const e of L) {
+    const far = !full && cp.distanceToSquared(e.c) > e.d2;
+    if (far !== e.far) { e.far = far; e.hi.visible = !far; e.lo.visible = far; chg = true; }
+  }
+  if (chg) markShadows();
+}
+const INST_LAYER = 31, INST_SKIP = new Set(['id', 'x', 'y', 'rot', 'label', 'name', 'icon', 'layer']);
+function furnInstSig(o) {
+  if (o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof') return '';
+  return JSON.stringify(o, (k, v) => INST_SKIP.has(k) ? undefined : v);
+}
+function instRaycast3D(raycaster, intersects) {
+  const n0 = intersects.length;
+  THREE.InstancedMesh.prototype.raycast.call(this, raycaster, intersects);
+  for (let i = n0; i < intersects.length; i++) { const h = intersects[i], src = this.userData.instSrc[h.instanceId]; if (src) h.object = src; }
+}
+function furnInstances3D(S, list) {
+  const sets = new Map();
+  for (const e of list) { const k = furnInstSig(e.o); if (!k) continue; let a = sets.get(k); if (!a) sets.set(k, a = []); a.push(e); }
+  for (const set of sets.values()) {
+    if (set.length < 2) continue;
+    const rows = [];
+    for (const e of set) {
+      e.g.updateMatrixWorld(true);
+      const ms = []; let ok = true;
+      e.g.traverse(c => {
+        if (c === e.g || !ok) return;
+        if (!c.visible) ok = false;
+        else if (c.isMesh) { if (c.isInstancedMesh) ok = false; else ms.push(c); }
+        else if (c.isLine || c.isPoints || c.isSprite || c.isLight) ok = false;
+      });
+      if (!ok || !ms.length) continue;
+      if (rows.length && (ms.length !== rows[0].ms.length || ms.some((m, j) => m.geometry.attributes.position.count !== rows[0].ms[j].geometry.attributes.position.count))) continue;
+      rows.push({ g: e.g, ms });
+    }
+    if (rows.length < 2) continue;
+    for (let j = 0; j < rows[0].ms.length; j++) {
+      const m0 = rows[0].ms[j]; if (m0.userData.fpMirror || m0.userData.litSwap) continue; // ayna ve ışık parçası kendi ağında kalır
+      const im = new THREE.InstancedMesh(m0.geometry, m0.material, rows.length);
+      rows.forEach((r, k) => im.setMatrixAt(k, r.ms[j].matrixWorld));
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = m0.castShadow; im.receiveShadow = m0.receiveShadow; im.frustumCulled = false; // tek sınır küresi yok: kopyalar sahneye yayılır
+      im.userData = { furnInst: rows[0].g.userData.furnId, instSrc: rows.map(r => r.ms[j]) }; im.raycast = instRaycast3D;
+      S.add(im);
+      rows.forEach((r, k) => { r.ms[j].layers.set(INST_LAYER); (r.g.userData.inst || (r.g.userData.inst = [])).push({ im, k, src: r.ms[j] }); });
+    }
+  }
+}
+let _instZero = null; // THREE çevrimdışıyken yüklenmemiş olabilir: ilk kullanımda kurulur
+function unInst3D(g) {
+  const L = g && g.userData && g.userData.inst; if (!L) return;
+  _instZero = _instZero || new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const e of L) { e.im.setMatrixAt(e.k, _instZero); e.im.instanceMatrix.needsUpdate = true; e.src.layers.set(0); }
+  g.userData.inst = null; markShadows();
+}
 function arrows3D() {
   if (T3.arr) { for (const m of T3.arr.meshes) T3.scene.remove(m); T3.arr.geo.dispose(); if (T3.arr.geo2) T3.arr.geo2.dispose(); T3.arr.mat.dispose(); T3.arr = null; }
   if (!ui.view3d || T3.walk || sel.length !== 1 || tool !== 'select') return;
@@ -946,6 +1067,7 @@ function furnTiltGroup(parent, o) {
 function moveFurn3D(o) {
   if (!T3 || !ui.view3d) return;
   const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id);
+  unInst3D(g);
   if (g) { g.position.set(o.x, g.userData.elev || 0, o.y); g.rotation.y = -(o.rot || 0) * Math.PI / 180; g.updateMatrixWorld(true); }
   for (const h of h3) h.update();
   markScene3D(); markShadows();

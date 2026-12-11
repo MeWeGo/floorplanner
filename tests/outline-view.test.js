@@ -103,6 +103,7 @@ const env = new Function(`
   ${fnSrc('furnBody')}
   ${fnSrc('partShapeSvg')}
   const PARTS_SVG_CACHE = new WeakMap();
+  ${fnSrc('partsLodCm')}
   ${fnSrc('partsSvg')}
   ${fnSrc('partsSvgBuild')}
   ${fnSrc('furnTiltSvg')}
