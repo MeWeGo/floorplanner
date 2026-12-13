@@ -593,7 +593,7 @@ function sharpenCanvas(ctx, w, h, amount) {
 function export3DRender(quick, opts) {
   if (!ui.view3d || !T3) return toast(L('Önce 3B görünüme geçin', 'Switch to the 3D view first'));
   if (ui.shot) return;                                    // guard against a double click
-  ui.shot = true;
+  ui.shot = true; lod3D(true); // uzaktaki eşya da tam ayrıntıyla
   const fast = () => render3DDataUrl();
   return (async () => {
     try {
@@ -1054,7 +1054,7 @@ $('#modal').addEventListener('click', async e => {
   }
   const g = e.target.closest('[data-rs-go]'); if (!g || ui.shot) return;
   if (g.dataset.rsGo === 'render') { closeModal(); export3DRender(false, studioOpts()); return; }
-  ui.shot = true; g.disabled = true;
+  ui.shot = true; g.disabled = true; lod3D(true);
   try { const url = await render3DHQ({ ...studioOpts(), longSide: 720, supersample: 1, frames: 1, format: 'jpeg' }); if (ui.modal === 'studio') openRenderStudio(url || null); }
   finally { ui.shot = false; }
 });
