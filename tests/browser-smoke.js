@@ -811,6 +811,51 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
   if (r.gridPatterns !== 0 || !(r.gridTiles > 0 && r.gridTiles < 60)) throw new Error('a 4 m grid zoomed in still used giant pattern tiles: ' + JSON.stringify(r));
 });
 
+check('2D drag layer: a dragged item, its handles and guides move to #cvLive while the plan stays untouched, and everything returns on release', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); closeModal();
+    loadProject(newProject()); addRectWalls(0, 0, 600, 400);
+    const o = mkFurn(BYID.sofa3, 300, 200, 0), o2 = mkFurn(BYID.sofa3, 300, 320, 0); F().furn.push(o, o2); commit(); refresh(); fit();
+    const raf = () => new Promise(r => requestAnimationFrame(r)), out = {};
+    await new Promise(r => setTimeout(r, 200)); await raf(); await raf();
+    const gF = document.getElementById('gFurn'), el = gF.querySelector('[data-id="' + o.id + '"]'), rc = cv.getBoundingClientRect(), s0 = w2s(o);
+    const x0 = rc.left + s0.x, y0 = rc.top + s0.y, hist0 = hi;
+    const pe = (t, x, y, b, tg) => (tg || cv).dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: b, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
+    pe('pointerdown', x0, y0, 1, el); await raf();
+    const sel0 = gF.querySelector('[data-id="' + o.id + '"]'), wall0 = document.getElementById('gWalls').firstElementChild, other0 = gF.querySelector('[data-id="' + o2.id + '"]'), kids0 = [...gF.childNodes], html0 = gF.innerHTML; // selecting redraws the item once
+    for (let i = 1; i <= 6; i++) { pe('pointermove', x0 + i * 12, y0 + i * 3, 1); await raf(); }
+    const live = document.getElementById('gLive');
+    out.during = {
+      on: dragLive.on, liveHasItem: !!live.querySelector('[data-id="' + o.id + '"]'),
+      origHidden: sel0.isConnected && sel0.style.visibility === 'hidden', planSame: gF.childNodes.length === kids0.length && kids0.every((k, i) => gF.childNodes[i] === k) && gF.innerHTML.length - html0.length < 40,
+      wallsSame: document.getElementById('gWalls').firstElementChild === wall0, otherSame: gF.querySelector('[data-id="' + o2.id + '"]') === other0,
+      selUp: document.getElementById('gSel').parentNode.id === 'worldLive', pvUp: document.getElementById('gPv').parentNode.id === 'worldLive',
+      handles: document.getElementById('gSel').children.length > 0, tf: document.getElementById('worldLive').getAttribute('transform') === document.getElementById('world').getAttribute('transform'),
+    };
+    pe('pointerup', x0 + 72, y0 + 18, 0); await raf(); await raf();
+    const w = document.getElementById('world'), n = w.children.length, ne = gF.querySelector('[data-id="' + o.id + '"]');
+    out.after = {
+      off: !dragLive.on, liveEmpty: live.innerHTML === '', selBack: w.children[n - 2] && w.children[n - 2].id === 'gSel' && w.children[n - 1].id === 'gPv',
+      noHidden: !gF.querySelector('[style*="visibility"]'), moved: o.x !== 300, committed: hi === hist0 + 1, redrawn: !!ne && ne !== sel0,
+    };
+    // a wall drag keeps the normal path (the walls layer itself changes)
+    sel = []; refresh(); await raf();
+    const wl = F().walls[0], wEl = document.getElementById('gWalls').querySelector('[data-id="' + wl.id + '"]'), m = w2s({ x: (wl.a.x + wl.b.x) / 2, y: (wl.a.y + wl.b.y) / 2 });
+    pe('pointerdown', rc.left + m.x, rc.top + m.y, 1, wEl); await raf();
+    for (let i = 1; i <= 3; i++) { pe('pointermove', rc.left + m.x, rc.top + m.y + i * 10, 1); await raf(); }
+    out.wallDrag = { kind: ui.drag && ui.drag.type, overlay: dragLive.on };
+    pe('pointerup', rc.left + m.x, rc.top + m.y + 30, 0); await raf();
+    undo(); undo();
+    return out;
+  })()`);
+  const d = r.during, a = r.after;
+  if (!d.on || !d.liveHasItem || !d.origHidden || !d.selUp || !d.pvUp || !d.handles || !d.tf) throw new Error('the dragged item did not move to the drag layer: ' + JSON.stringify(r));
+  if (!d.planSame || !d.wallsSame || !d.otherSame) throw new Error('the plan under the drag layer changed while dragging: ' + JSON.stringify(r));
+  if (!a.off || !a.liveEmpty || !a.selBack || !a.noHidden || !a.moved || !a.committed || !a.redrawn) throw new Error('the drag layer did not hand everything back on release: ' + JSON.stringify(r));
+  if (r.wallDrag.kind !== 'move' || r.wallDrag.overlay) throw new Error('a wall drag used the furniture drag layer: ' + JSON.stringify(r));
+  return 'item, handles and guides on #cvLive during the drag; plan untouched; restored on release';
+});
+
 check('overlapping objects: Ctrl+click cycles, right-click lists, layers reorder, 3D lifts', async page => {
   const info = await page.evaluate(`(async () => {
     loadProject(newProject());

@@ -111,6 +111,7 @@ const env = new Function(`
   ${fnSrc('furnSvg')}
   const slopeSvg = () => ''; // slope points: surface-slope.test.js
   const terrainLayerSvg = () => '', siteZonesSvg = () => ''; // terrain contours / site zones: their own tests
+  ${fnSrc('furnItemSvg')}
   ${fnSrc('furnLayer')}
   ${fnSrc('layerStrings')}
   ${fnSrc('cadLayerStrings')}

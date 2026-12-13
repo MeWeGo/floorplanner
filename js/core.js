@@ -1223,6 +1223,16 @@ function lowWallPosts(w, L, ops = []) {
   return out;
 }
 function wallJoints(f, tol = 1) {
+  /* Bellek (#perf): köşe dolguları duvar sayısının karesiyle hesaplanır (büyük planda kare başına ~3 ms) ve her çizimde
+     (eşya sürüklerken de) yeniden isteniyordu. Sonuç, duvar dizisinin üzerinde saklanır; aynı duvar nesneleri aynı uç /
+     kalınlık / tiple duruyorsa yeniden kullanılır. Geri al / yükle yeni dizi kurar, yani eski sonuç asla yeni nesnelere taşmaz. */
+  const W = Array.isArray(f.walls) ? f.walls : null;
+  let sig = '';
+  if (W) {
+    for (const w of W) sig += w.a.x + ',' + w.a.y + ',' + w.b.x + ',' + w.b.y + ',' + w.t + ',' + (w.wt || '') + ',' + (w.acc && w.acc.fill || '') + ';';
+    const m = W._fpJ;
+    if (m && m.tol === tol && m.sig === sig && m.refs.length === W.length && m.refs.every((w, i) => w === W[i])) return m.out;
+  }
   const ends = [];
   for (const w of f.walls) {
     const L = wLen(w); if (L < 0.5 || isLowWall(w) || isAccFan(w)) continue; // yelpaze yaprağı köşe dolgusu almaz
@@ -1255,6 +1265,7 @@ function wallJoints(f, tol = 1) {
     const poly = convexHull(pts);
     if (poly.length >= 3 && polyArea(poly) > 0.5) out.push({ x: O.x, y: O.y, poly, walls: grp.map(e => e.w) });
   }
+  if (W) Object.defineProperty(W, '_fpJ', { value: { tol, sig, refs: W.slice(), out }, configurable: true, writable: true });
   return out;
 }
 function polyArea(pts) { let s = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; s += p.x * q.y - q.x * p.y; } return Math.abs(s) / 2; }

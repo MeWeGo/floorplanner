@@ -598,6 +598,17 @@ main {
   background: var(--cv-bg);
 }
 
+/* Sürükleme katmanı (dragLive, #perf): taşınan eşyalar planın üstünde kendi katmanında boyanır; tıklamalar #cv'ye geçer */
+#cvLive {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  will-change: transform;
+}
+
 #v3d {
   position: absolute;
   inset: 0;

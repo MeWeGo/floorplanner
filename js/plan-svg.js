@@ -5,14 +5,19 @@ const cv = $('#cv');
 function svgSize() { const r = cv.getBoundingClientRect(); return { w: r.width, h: r.height, l: r.left, t: r.top }; }
 function w2s(p) { return { x: p.x * view.z + view.x, y: p.y * view.z + view.y }; }
 function wpos(e) { if (e.fpPt) return { x: e.fpPt.x, y: e.fpPt.y }; /* 3B'den iletilen olay: plan noktası ışından gelir */ const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.z, y: (e.clientY - r.top - view.y) / view.z }; }
+/* Aynı değeri yeniden yazmak bile tarayıcıya "değişti" dedirtir: #world'ün transform'u her çizimde yeniden yazılınca tüm plan
+   (desen dolguları dahil) her sürükleme karesinde baştan boyanıyordu. Değer aynıysa DOM'a dokunulmaz. */
+function setAttrIf(el, k, v) { if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); }
+function setTextIf(el, v) { if (el && el.textContent !== v) el.textContent = v; }
 function applyView() {
-  $('#world').setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.z})`);
+  const tf = `translate(${view.x} ${view.y}) scale(${view.z})`;
+  setAttrIf($('#world'), 'transform', tf); setAttrIf($('#worldLive'), 'transform', tf); // #worldLive: sürükleme katmanı (dragLive)
   const pct = view.z * 100;
-  $('#zoomlbl').textContent = (pct >= 10 ? Math.round(pct) : +pct.toFixed(1)) + '%';
+  setTextIf($('#zoomlbl'), (pct >= 10 ? Math.round(pct) : +pct.toFixed(1)) + '%');
   const gl = $('#gridlbl');
   if (gl) {
     const G = gridScale();
-    gl.textContent = (P.gridType || 'square') === 'none' ? '' : L('Izgara', 'Grid') + ' ' + gridStepLabel(G.minor || G.major);
+    setTextIf(gl, (P.gridType || 'square') === 'none' ? '' : L('Izgara', 'Grid') + ' ' + gridStepLabel(G.minor || G.major));
   }
   if (typeof collab !== 'undefined' && collab.room && collab.peers.size && !collab.followApplying && typeof collabSendPresence === 'function') collabSendPresence(false);
 }
@@ -53,8 +58,11 @@ const isLight = () => document.documentElement.dataset.theme === 'light';
 function pal(forceLight = ui.exporting) {
   const lt = forceLight || isLight();
   const ol = !!(ui && ui.outline);
+  // Önbellek (#perf): pal() büyük planda çizim başına binlerce kez çağrılır; tema × çizgi görünümü × dışa aktarım başına tek sonuç bir kez kurulur (dondurulmuş, kimse değiştirmez).
+  const key = (forceLight ? 'f' : lt ? 'l' : 'd') + (ol ? 'o' : ''), C = pal._c || (pal._c = Object.create(null));
+  if (C[key]) return C[key];
   const paper = forceLight ? '#ffffff' : '#faf8f5';
-  return lt ? {
+  return (C[key] = Object.freeze(lt ? {
     lt: true, bg: paper, outline: ol, wall: '#181d24', stroke: '#475569', furnStroke: ol ? '#181d24' : '#334155',
     gMin: forceLight ? '#cbd5e1' : '#dcd6ca', gMaj: forceLight ? '#94a3b8' : '#b8b0a0', dotMaj: '#64748b',
     text: '#151921', sub: '#475569', halo: paper, accent: '#1d4ed8', guide: '#0891b2',
@@ -71,7 +79,7 @@ function pal(forceLight = ui.exporting) {
     roomOp: ol ? 0 : 0.3, furnOp: 0.88, wood: '#d97706', tile: '#94a3b8', carpet: '#9ca3af', marble: '#cbd5e1', concrete: '#a8a29e', stone: '#a8a29e',
     grass: '#84cc16', water: '#38bdf8', gravel: '#d6d3d1', deck: '#f59e0b', asphalt: '#94a3b8',
     pen: { col: '#ffffff', wallHeavy: '#d5dee8', wall: '#d5dee8', wallLight: '#bac5d3', op: '#abb7c6', stair: '#9ba8b9', slab: '#8796aa', furn: '#66758a', anno: '#56657a', label: '#cbd5e1' }
-  };
+  }));
 }
 /* ---------- Uyarlanan ızgara (issue #38) ----------
    Yakalama daima P.grid'e bağlıdır; burada yalnızca ÇİZİLEN aralık büyür.
