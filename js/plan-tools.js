@@ -552,10 +552,12 @@ function zoneSvg(o, live, ctx) {
 }
 // eşya katmanı: tek metin (dışa aktarım) + öğe başına parçalar (furnParts → setLayerItems: sürüklemede yalnız değişen eşya yeniden ayrıştırılır)
 // furnBox: parça başına kaba sınır dairesi [x, y, r] (ekran dışı eşyayı gizlemek için, cullFurn2D); ön / son parça hep görünür
+/* Tek eşyanın katman parçası (normal ya da CAD kalemi); layerStrings ve sürükleme katmanı (dragLive) aynı metni üretir. */
+function furnItemSvg(x, live) { return ui.outline ? cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x)) : lwScale(furnSvg(x, live), lwK('furn')); }
 function furnLayer(pre, items, post, objs) {
   const box = objs.map(o => [o.x, o.y, Math.hypot(+o.w || 0, +o.d || 0) / 2 + 60]); // +60 cm: etiket / yükseklik yazısı
   return { furn: pre + items.join('') + post, furnParts: [...(pre ? ['<g>' + pre + '</g>'] : []), ...items, ...(post ? ['<g>' + post + '</g>'] : [])],
-    furnBox: [...(pre ? [null] : []), ...box, ...(post ? [null] : [])] };
+    furnBox: [...(pre ? [null] : []), ...box, ...(post ? [null] : [])], furnIds: [...(pre ? [null] : []), ...objs.map(o => o.id), ...(post ? [null] : [])] };
 }
 function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
@@ -566,7 +568,7 @@ function layerStrings(f, live) {
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
-    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => lwScale(furnSvg(x, live), lwK('furn'))), lwScale((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')), f.furn),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => furnItemSvg(x, live)), lwScale((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')), f.furn),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -583,7 +585,7 @@ function cadLayerStrings(f, live) {
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: f.ops.map(o => cadInk(opSvg(o, live, f), 'op', 2)).join(''),
-    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x))), cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb), f.furn),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => furnItemSvg(x, live)), cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb), f.furn),
     dims: cadInk(f.dims.map(d => dimSvg(d, live)).join(''), 'anno', 1.3) + lwScale((f.sections || []).map(x => sectionSvg(x, live)).join(''), lwK('anno')) + cadInk((f.axes || []).map(x => axisSvg(x, live)).join(''), 'anno', 1.3 / az),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
@@ -715,10 +717,48 @@ function setLayerItems(id, items) {
   }
   el.innerHTML = items.join(''); el._fpHtml = null; el._fpN = el.childNodes.length; el._fpItems = el._fpN === n ? items : null;
 }
+/* Sürükleme katmanı (#perf): büyük planda bir eşya sürüklenirken tarayıcı her karede tüm SVG planı (desenli oda dolguları,
+   binlerce eşya parçası) yeniden boyuyordu; uzak görünümde kare başına ~60 ms. Yalnızca eşya taşınırken / boyutlanırken taşınan
+   eşyalar, tutamaklar (#gSel) ve yakalama çizgileri (#gPv) planın üstündeki ayrı, kendi katmanında boyanan #cvLive SVG'sine
+   geçer; #cv hiç değişmediği için tarayıcı onun boyanmış hâlini yeniden kullanır. Karede yalnızca bu eşyaların metni kurulur
+   (layerStrings atlanır). Asıl parçalar yerinde görünmez (visibility) kalır, böylece #gFurn'ün sırası ve önbelleği bozulmaz.
+   Sürükleme bitince (ui.drag boşalınca) her şey yerine döner ve normal çizim eşyaları yeni yerlerinde yazar. Duvar, oda, kapı,
+   merdiven / rampa / çatı, ışık alanı açıkken ışık, kesit görünümü, canlı oda ve oda içeriğiyle taşıma bu yoldan geçmez. */
+const dragLive = { on: false, objs: null, nodes: null, floor: null, furn: null };
+function dragLiveWanted() {
+  const d = ui.drag; if (!d || !d.moved || (d.type !== 'move' && d.type !== 'handle')) return null;
+  if (ui.viewElev || ui.view3d || !layersVis.furn || (typeof collab !== 'undefined' && collab.room)) return null;
+  if ((d.conn && d.conn.length) || (d.roomInner && d.roomInner.length)) return null;
+  const os = selObjs(); if (!os.length) return null;
+  for (const { kind, o } of os) if (kind !== 'furn' || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || (layersVis.lightArea && isLightFix(o))) return null;
+  return os.map(x => x.o);
+}
+function dragLiveStart(objs) {
+  const el = document.getElementById('gFurn'), wl = document.getElementById('worldLive'), fids = el && el._fpIds;
+  if (!wl || !fids || fids.length !== el.childNodes.length) return false;
+  const ids = new Set(objs.map(o => o.id)), nodes = [];
+  fids.forEach((id, i) => { if (id && ids.has(id)) nodes.push(el.childNodes[i]); });
+  if (nodes.length !== ids.size) return false;
+  for (const n of nodes) n.style.visibility = 'hidden';
+  wl.appendChild(document.getElementById('gSel')); wl.appendChild(document.getElementById('gPv'));
+  Object.assign(dragLive, { on: true, objs, nodes, floor: F(), furn: F().furn });
+  return true;
+}
+function dragLiveEnd() {
+  const w = document.getElementById('world');
+  for (const n of dragLive.nodes || []) n.style.visibility = '';
+  w.appendChild(document.getElementById('gSel')); w.appendChild(document.getElementById('gPv'));
+  setLayerHtml('gLive', '');
+  Object.assign(dragLive, { on: false, objs: null, nodes: null, floor: null, furn: null });
+}
 function render() {
   if (rq) { cancelAnimationFrame(rq); rq = 0; }
   rqFull = false;
   if (!P) return;
+  const want = dragLiveWanted(), dl = dragLive;
+  if (dl.on && (!want || F() !== dl.floor || F().furn !== dl.furn || want.length !== dl.objs.length || want.some((o, i) => o !== dl.objs[i]))) dragLiveEnd();
+  if (want && !dl.on) dragLiveStart(want);
+  if (dl.on) { applyView(); setLayerHtml('gGrid', gridSvg()); setLayerHtml('gLive', dl.objs.map(o => furnItemSvg(o, true)).join('')); setLayerHtml('gSel', handleSvg()); drawPreview(); return; }
   const f = F();
   syncAccWalls(f); // sürüklerken / döndürürken akordiyon duvar canlı uzar
   setLayerHtml('defs', defsSvg());
@@ -729,7 +769,7 @@ function render() {
   setLayerHtml('gRooms', layersVis.rooms ? L.rooms : '');
   setLayerHtml('gWalls', layersVis.walls ? L.walls : '');
   setLayerHtml('gOps', layersVis.walls ? L.ops : '');
-  setLayerItems('gFurn', layersVis.furn ? L.furnParts : []); document.getElementById('gFurn')._fpBox = layersVis.furn ? L.furnBox : null; cullFurn2D();
+  setLayerItems('gFurn', layersVis.furn ? L.furnParts : []); document.getElementById('gFurn')._fpBox = layersVis.furn ? L.furnBox : null; document.getElementById('gFurn')._fpIds = layersVis.furn ? L.furnIds : null; cullFurn2D();
   setLayerHtml('gDims', layersVis.dims ? L.dims : '');
   setLayerHtml('gTexts', (layersVis.rooms ? L.roomLabels : '') + L.texts);
   setLayerHtml('gSketch', layersVis.sketch ? L.sketches : '');
