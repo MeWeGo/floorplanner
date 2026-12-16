@@ -86,6 +86,27 @@ function groupBtnHtml(gs) {
     : ng >= 2 ? L('Seçili gruplar tek grupta birleşir', 'The selected groups become one group') : '';
   return `<div class="row"><button class="btn sm primary" data-act="group" title="${tip} (Ctrl+G)">📦 ${lbl}</button></div>`;
 }
+// Grup dikey kotu (#265): duvar, mobilya/kolon/kiriş/çatı ve döşemeler arası yükseklik farkı korunarak topluca kaydırılır
+const grpElevOf = ({ kind, o }) => kind === 'wall' ? wallElev(o) : kind === 'furn' ? furnElev(o) : kind === 'slab' ? (+o.off || 0) : null;
+function grpElevTarget(os) {
+  const gs = (os || []).filter(x => x.o && x.o.grp && grpElevOf(x) !== null);
+  return gs.length && (os.length > 1 || gs.length > 1) && new Set(os.filter(x => x.o && x.o.grp).map(x => x.o.grp)).size === 1 ? gs : [];
+}
+function grpBaseElev(os) {
+  const gs = grpElevTarget(os);
+  return gs.length ? Math.round(Math.min(...gs.map(grpElevOf))) : 0;
+}
+function applyGroupElev(os, targetBase) {
+  const gs = grpElevTarget(os); if (!gs.length) return false;
+  const dz = Math.round((+targetBase || 0) - grpBaseElev(os));
+  if (!dz) return false;
+  for (const { kind, o } of gs) {
+    if (kind === 'wall') { const nv = clamp(Math.round(wallElev(o) + dz), -WALL_ELEV_MAX, WALL_ELEV_MAX); if (nv) o.elev = nv; else delete o.elev; }
+    else if (kind === 'furn') { const nv = clamp(Math.round(furnElev(o) + dz), -FURN_ELEV_MAX, FURN_ELEV_MAX); o.elev = nv; delete o.mount; }
+    else if (kind === 'slab') { o.off = clamp(Math.round((+o.off || 0) + dz), -SLAB_OFF_MAX, SLAB_OFF_MAX); }
+  }
+  return true;
+}
 /* ---------- Grup üyelerini düzenleme (gruba duvar/nesne ekle, düzene göre tek tek konumla) ---------- */
 function joinGroup(rec, objs) {
   // var olan gruba nesne ekle: her düzen yeni üyenin mevcut pozunu alır, sonra düzen başına ayrı konumlanabilir
