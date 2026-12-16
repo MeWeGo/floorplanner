@@ -32,6 +32,12 @@ function bgFields(inProps = false) {
     + `<label class="f"><span>${L('Konumu kilitle', 'Lock position')}</span><input type="checkbox" data-k="bg" data-p="lock" ${P.bg.lock ? 'checked' : ''}></label>`
     + `<div class="row">${inProps ? '' : `<button class="btn sm" data-act="bgsel">${L('✥ Seç / Taşı', '✥ Select & Move')}</button>`}<button class="btn sm" data-act="bgreset">${L('⌖ Sıfırla (0,0)', '⌖ Reset (0,0)')}</button><button class="btn sm" data-act="calib">${L('⚖️ Ölçeklendir', '⚖️ Calibrate')}</button><button class="btn sm" data-act="bgremove" style="color:var(--danger)">${L('🗑 Kaldır', '🗑 Remove')}</button></div>`;
 }
+function grpElevHtml(os) {
+  if (!grpElevTarget(os).length) return '';
+  const v = grpBaseElev(os);
+  return fld(L('Grup zeminden kot (cm)', 'Group floor offset (cm)'), 'grp', 'elev', v, { step: 10 })
+    + `<div class="row"><button class="btn sm" data-act="grpelev" data-dz="-10">−10</button><button class="btn sm" data-act="grpelev" data-dz="10">+10</button><button class="btn sm" data-act="grpelev" data-dz="50">+50</button>${v ? `<button class="btn sm" data-act="grpelev0">↺ 0</button>` : ''}</div>`;
+}
 function renderProps() {
   const el = $('#props'), os = selObjs(), bi = $('#bInspect');
   syncTouchBar();
@@ -53,7 +59,7 @@ function renderProps() {
     const grp = gs.length >= 2 ? groupBtnHtml(gs) : '';
     const ungrp = gs.some(x => x.o.grp) ? `<div class="row"><button class="btn sm" data-act="ungroup">📦✕ ${L('Grubu çöz', 'Ungroup')}</button></div>` : '';
     const kc = kinds.map(kk => `<button class="btn sm" data-selkind="${kk}" title="${L('Yalnız bunları seç', 'Select only these')}">${(isEN() ? KIND_EN : KIND_TR)[kk] || kk} <b>${os.filter(x => x.kind === kk).length}</b></button>`).join('');
-    el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><div class="row pkinds">${kc}</div><p class="muted">${L('Taşımak için sürükle, silmek için Del. Bir türe tıkla: yalnız onları seç.', 'Drag to move, press Del to delete. Click a kind to select only those.')}</p>${grp}${ungrp}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; propsTidy(el, 'multi'); return;
+    el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><div class="row pkinds">${kc}</div><p class="muted">${L('Taşımak için sürükle, silmek için Del. Bir türe tıkla: yalnız onları seç.', 'Drag to move, press Del to delete. Click a kind to select only those.')}</p>${grp}${ungrp}${grpElevHtml(os)}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; propsTidy(el, 'multi'); return;
   }
   const k = kinds[0], o = os[0].o, n = os.length;
   let h = `<h3>${(isEN() ? KIND_EN : KIND_TR)[k]}${n > 1 ? ` <span class="muted">(${n})</span>` : ''}</h3>`;
@@ -350,6 +356,7 @@ function renderProps() {
   const gsAll = os.filter(x => GROUPABLE[x.kind]);
   if (gsAll.length >= 2) h += groupBtnHtml(gsAll);
   if (gsAll.some(x => x.o.grp)) h += `<div class="row"><button class="btn sm" data-act="ungroup">📦✕ ${L('Grubu çöz', 'Ungroup')}</button></div>`;
+  h += grpElevHtml(os);
   h += variantUIHtml();
   h += hiddenPanelHtml(true);
   el.innerHTML = h;
@@ -403,7 +410,7 @@ const PROPS_ADV_GROUPS = {
   lmset: 'light', lightcolreset: 'light', roomlights: 'light',
   acc: 'move', accFill: 'move', bel: 'move', belRoof: 'move', belFloor: 'move', belhome: 'move',
   wallposGo: 'move', wallposSetCur: 'move', wallposDel: 'move', wallposAdd: 'move', wallposClear: 'move', wallposInit: 'move', wallposNext: 'move',
-  group: 'move', ungroup: 'move', grpJoin: 'move', grpEdit: 'move', grpUnlink: 'move', gid: 'move',
+  group: 'move', ungroup: 'move', grpJoin: 'move', grpEdit: 'move', grpUnlink: 'move', gid: 'move', grpelev: 'move', grpelev0: 'move',
   varInit: 'move', varGo: 'move', varSave: 'move', varNew: 'move', varNext: 'move', varDel: 'move',
   slope: 'slope', hp: 'slope', z: 'slope', hpadd: 'slope', hpcorners: 'slope', hpflat: 'slope', hpdel: 'slope',
   parts: 'lib', savepreset: 'lib', storepub: 'lib', saveshape: 'lib',
@@ -843,6 +850,13 @@ function applyProp(t, final) {
   if (k === 'proj' && p === 'group') { if (final) setProjGroup(v); return; } // yazarken değil, bitince (Enter / alandan çıkış)
   if (k === 'proj') { P[p] = v; if (p === 'wallH' && ui.view3d && T3) schedBuild3D(); if (final) { commit(); } return; }
   if (k === 'bg' && P.bg) { P.bg[p] = v; if (p === 'lock' && v) sel = sel.filter(x => x !== 'bg'); render(); if (final) { commit(); if (p === 'lock') renderProps(); } return; }
+  if (k === 'grp' && p === 'elev') {
+    if (!final) return;
+    const n = parseFloat(String(v).replace(',', '.'));
+    if (!Number.isFinite(n)) { renderProps(); return; }
+    if (applyGroupElev(selObjs(), n)) { render(); if (ui.view3d && T3) schedBuild3D(); commit(); renderProps(); }
+    return;
+  }
   if (k === 'wallpos') {
     const w = selObjs().find(x => x.kind === 'wall')?.o, idx = +p;
     if (w && Array.isArray(w.angles) && idx >= 0 && idx < w.angles.length) {
@@ -949,6 +963,11 @@ function onPropsClick(e) {
   if (pm) { const r = pm.getBoundingClientRect(); openCtxMenu({ clientX: r.right, clientY: r.bottom + 2 }, { panel: true, ids: sel.slice() }); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, os = selObjs(), f = F();
+  if (a === 'grpelev' || a === 'grpelev0') {
+    const target = a === 'grpelev0' ? 0 : grpBaseElev(os) + (+b.dataset.dz || 0);
+    if (applyGroupElev(os, target)) { render(); if (ui.view3d && T3) schedBuild3D(); commit(); renderProps(); }
+    return;
+  }
   if (runObjAction(a, { os, f, data: b.dataset })) return;
   if (a === 'del') return deleteSel();
   if (a === 'savepreset') return savePresetSel();
