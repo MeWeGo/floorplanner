@@ -226,10 +226,25 @@ function v3dApply() {
   if (T3 && T3.walk && !v3dShown(P.floors[T3.walk.fi] || {})) walkToFloor(walkFloorIdx());
   if (T3 && ui.view3d) build3D(true);
 }
+/* 3B detay seviyesi: 'auto' (varsayılan) yoğun planlarda (DET3D_AUTO puanı üstü) parça ayrıntılarını, kenar çizgilerini,
+   yüzey dokularını ve lamba gölgelerini kapatır; 'high' her zaman detaylı, 'fast' her zaman sade. Tarayıcıya özel (localStorage['fp_det3d']), P'ye yazılmaz. */
+const DET3D_AUTO = 3000, DET3D_MODES = ['auto', 'high', 'fast'];
+function det3DMode() {
+  if (ui.det3d === undefined) { let v = null; try { v = localStorage.getItem('fp_det3d'); } catch (_) { } ui.det3d = DET3D_MODES.includes(v) ? v : 'auto'; }
+  return ui.det3d;
+}
+function det3DFor(nObj) { const m = det3DMode(); return m === 'high' ? 1 : m === 'fast' ? 0 : nObj < DET3D_AUTO ? 1 : 0; }
+function setDet3D(m) {
+  if (!DET3D_MODES.includes(m) || m === det3DMode()) return;
+  ui.det3d = m; try { localStorage.setItem('fp_det3d', m); } catch (_) { }
+  if (T3 && ui.view3d) build3D(true);
+}
 function v3dListHtml() {
   const fl = P.floors, one = fl.filter(v3dShown).length < 2;
   return fl.map((f, i) => ({ f, i })).reverse().map(({ f, i }) => `<label><input type="checkbox" data-vf="${esc(f.id)}" ${v3dShown(f) ? 'checked' : ''} ${one && v3dShown(f) ? 'disabled' : ''}> ${esc(f.name || L('Kat', 'Floor') + ' ' + (i + 1))}</label>`).join('')
-    + `<button class="btn sm" type="button" data-vfall>${L('🏢 Tümünü göster', '🏢 Show all')}</button>`;
+    + `<button class="btn sm" type="button" data-vfall>${L('🏢 Tümünü göster', '🏢 Show all')}</button>`
+    + `<label class="v3dDet" title="${L('Otomatik: büyük planlarda hız için eşyalar sadeleşir (kutuya yakın görünür). Yüksek: her zaman tüm ayrıntılar (yavaş olabilir).', 'Auto: on large plans items are simplified for speed (they look box-like). High: always full detail (may be slow).')}">⚙ ${L('3B detay', '3D detail')}
+      <select data-vdet>${DET3D_MODES.map(m => `<option value="${m}" ${det3DMode() === m ? 'selected' : ''}>${{ auto: L('Otomatik', 'Auto'), high: L('Yüksek', 'High'), fast: L('Hızlı (sade)', 'Fast (simple)') }[m]}</option>`).join('')}</select></label>`;
 }
 function v3dListToggle(open) {
   let el = document.getElementById('v3dFloorList');
@@ -237,7 +252,7 @@ function v3dListToggle(open) {
   if (!open) { if (el) el.style.display = 'none'; return; }
   if (!el) {
     el = document.createElement('div'); el.id = 'v3dFloorList'; el.className = 'ctl3d'; $('#v3d').appendChild(el);
-    el.addEventListener('change', e => { const t = e.target.closest('[data-vf]'); if (t) { v3dToggle(t.dataset.vf, t.checked); v3dApply(); } });
+    el.addEventListener('change', e => { if (e.target.closest('[data-vdet]')) { setDet3D(e.target.value); return; } const t = e.target.closest('[data-vf]'); if (t) { v3dToggle(t.dataset.vf, t.checked); v3dApply(); } });
     el.addEventListener('click', e => { if (e.target.closest('[data-vfall]')) { v3dOnly('all'); v3dApply(); } });
     window.addEventListener('pointerdown', e => { if (!e.target.closest('#v3dFloorList, #b3dFloors')) v3dListToggle(false); });
   }

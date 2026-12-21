@@ -604,7 +604,7 @@ test('(15) deskPC catalogue row in app.js matches mcp/server.js CATALOG', () => 
 
 test('(16) build3D texture gates ignore det (#253), geometry gates still use it', () => {
   const b = fnSrc('build3D');
-  assert.ok(b.includes('const det = nObj < 3000 ? 1 : 0'), 'det threshold still exists for geometry');
+  assert.ok(b.includes('const det = det3DFor(nObj)'), 'det threshold (3D detail setting) still exists for geometry');
   for (const gate of ['kind && det', 'det ? finishKind']) assert.ok(!b.includes(gate), `texture gate "${gate}" must not depend on det`);
   assert.ok(b.includes('if (det) g.add(new THREE.LineSegments(new THREE.EdgesGeometry'), 'edge lines still gated by det');
   for (const name of ['surfMat', 'surfGeo']) assert.ok(!fnSrc(name).includes('C.det'), name + ' must not read C.det');
