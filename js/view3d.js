@@ -243,7 +243,7 @@ function v3dListHtml() {
   const fl = P.floors, one = fl.filter(v3dShown).length < 2;
   return fl.map((f, i) => ({ f, i })).reverse().map(({ f, i }) => `<label><input type="checkbox" data-vf="${esc(f.id)}" ${v3dShown(f) ? 'checked' : ''} ${one && v3dShown(f) ? 'disabled' : ''}> ${esc(f.name || L('Kat', 'Floor') + ' ' + (i + 1))}</label>`).join('')
     + `<button class="btn sm" type="button" data-vfall>${L('🏢 Tümünü göster', '🏢 Show all')}</button>`
-    + `<label class="v3dDet" title="${L('Otomatik: büyük planlarda hız için eşyalar sadeleşir (kutuya yakın görünür). Yüksek: her zaman tüm ayrıntılar (yavaş olabilir).', 'Auto: on large plans items are simplified for speed (they look box-like). High: always full detail (may be slow).')}">⚙ ${L('3B detay', '3D detail')}
+    + `<label class="v3dDet" title="${L('Otomatik: büyük planlarda ve uzaktaki eşyalarda hız için eşyalar sadeleşir (kutuya yakın görünür). Yüksek: yakın ya da uzak, her zaman tüm ayrıntılar (yavaş olabilir).', 'Auto: on large plans, and for far-away items, furniture is simplified for speed (it looks box-like). High: always full detail, near or far (may be slow).')}">⚙ ${L('3B detay', '3D detail')}
       <select data-vdet>${DET3D_MODES.map(m => `<option value="${m}" ${det3DMode() === m ? 'selected' : ''}>${{ auto: L('Otomatik', 'Auto'), high: L('Yüksek', 'High'), fast: L('Hızlı (sade)', 'Fast (simple)') }[m]}</option>`).join('')}</select></label>`;
 }
 function v3dListToggle(open) {
