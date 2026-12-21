@@ -474,13 +474,29 @@ function collabRefreshOpen(patch) {
   if (ui.modal === 'qty') qtyRefresh();
 }
 
-/* Henüz commit edilmemiş proje alanları (yazılmakta olan fiyat, kuzey açısı): lastSnap'e karışırsa sonraki commit fark
-   görmez ve değişiklik hiç gönderilmez. Anahtar → odadaki son değer döner. lib büyük olabilir ve canlı girdisi yok. */
-function collabDirtyMeta() {
-  const out = new Map(), s = collab.lastSnap;
-  if (s) for (const k of COLLAB_META_KEYS) if (k !== 'lib' && !collabEq(P[k], s[k])) out.set(k, s[k]);
-  return out;
+// Kutudan çıkış bir tıklamayla olduysa yenileme tıklamadan sonra yapılır (yoksa basılan düğme elin altından kayar)
+// Odak basışla aynı anda değişir: yalnızca yeni basış sayılır; bırakma olayı kaçarsa (pencere dışı) en geç 1 sn sonra yenilenir
+let ptrDownAt = -Infinity;
+addEventListener('pointerdown', () => { ptrDownAt = performance.now(); }, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { ptrDownAt = -Infinity; }, true);
+function afterPointer(fn) {
+  if (performance.now() - ptrDownAt > 300) { setTimeout(fn, 0); return; }
+  let tm = 0;
+  const go = () => { clearTimeout(tm); removeEventListener('pointerup', go, true); removeEventListener('pointercancel', go, true); setTimeout(fn, 0); };
+  addEventListener('pointerup', go, true); addEventListener('pointercancel', go, true); tm = setTimeout(go, 1000);
 }
+
+// Yan panelde bir değer yazılıyor mu? (o sırada panel yeniden kurulursa kutu, odak ve yarım değer kaybolur)
+const propsTyping = () => { const a = document.activeElement; return !!(a && a.closest && a.closest('#props') && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')); };
+// Uzaktan gelen değişiklikten sonra refresh(): panel yazma bitince yenilenir. Seçim değiştiyse (nesne silindi) hemen.
+function collabRefresh(selGone) {
+  ui.propsStale = !selGone && propsTyping();
+  if (!ui.propsStale) { refresh(); return; }
+  render(); renderFloors(); updateTools(); syncLayerUI();
+}
+$('#props').addEventListener('focusout', () => {
+  if (ui.propsStale) afterPointer(() => { if (ui.propsStale && !propsTyping()) { ui.propsStale = false; renderProps(); } });
+});
 
 function collabApplyRemotePatch(patch) {
   if (!patch) return;
@@ -488,20 +504,16 @@ function collabApplyRemotePatch(patch) {
   const news = noteNews(P, patch); // başkasının yeni yorumu / yanıtı → bildirim
   collab.applying = true;
   try {
-    const dirty = collabDirtyMeta();
-    collabApply(P, collabRebaseMeta(P, collab.lastSnap, patch)); terrRev++;
+    const base = collab.lastSnap, pending = base && collabDiff(base, P), nSel = sel.length;
+    collabApply(P, collabRebaseMeta(P, base, patch)); terrRev++;
     normalizeProject(P);
     ensureTextures(P);
     fi = clamp(fi, 0, P.floors.length - 1);
     sel = sel.filter(id => find(id));
     $('#pname').value = P.name;
     syncGridUI();
-    collab.lastSnap = JSON.parse(JSON.stringify(P));
-    for (const [k, old] of dirty) {
-      const v = patch.meta && k in patch.meta ? collabVal(patch.meta[k]) : old;
-      if (v === undefined) delete collab.lastSnap[k]; else collab.lastSnap[k] = collabClone(v);
-    }
-    refresh();
+    collab.lastSnap = collabRoomSnap(base, P, pending, patch);
+    collabRefresh(sel.length !== nSel);
     buildLib();
     autosave();
     updateUndo();

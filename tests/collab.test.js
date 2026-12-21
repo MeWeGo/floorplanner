@@ -94,7 +94,7 @@ function makeCollabWorkerEnv(allowedOrigins = 'https://mewego.github.io', code =
 
 function makeDiffEnv() {
   const block = markerBlock(appSrc, 'COLLAB-DIFF');
-  return new Function(`${block}\nreturn { collabDiff, collabApply, collabInvert, collabRebaseMeta };`)();
+  return new Function(`${block}\nreturn { collabDiff, collabApply, collabInvert, collabRebaseMeta, collabRoomSnap };`)();
 }
 
 function makeClientCollabEnv(loc = { protocol: 'https:', hostname: 'mewego.github.io', search: '' }) {
@@ -711,4 +711,30 @@ test('undo of a project field keeps what others entered later in the same field'
   assert.deepStrictEqual(collabRebaseMeta(g, { ground: { tp: [1, 2] } }, { meta: { ground: { tp: [1] } } }).meta.ground, { tp: [1], kind: 'grass' });
   collabRebaseMeta({ qty: { x: 1 } }, {}, JSON.parse('{"meta":{"qty":{"__proto__":{"bad":1}},"__proto__":{"bad":1}}}'));
   assert.strictEqual({}.bad, undefined);
+});
+
+test('a remote edit does not mark my uncommitted changes as sent', () => {
+  const { collabDiff, collabApply, collabRoomSnap } = makeDiffEnv();
+  const copy = o => JSON.parse(JSON.stringify(o));
+  const base = baseProject(); base.floors[0].walls.push({ ...copy(base.floors[0].walls[0]), id: 'w2' });
+  base.floors.push({ ...copy(base.floors[0]), id: 'f2', walls: [] });
+  // what the room holds after `patch`, and what my next commit then sends
+  const run = (mine, patch) => {
+    const P = copy(base); mine(P);
+    const pending = collabDiff(base, P);
+    collabApply(P, patch);
+    const room = collabRoomSnap(base, P, pending, patch);
+    assert.deepStrictEqual(room, collabApply(copy(base), patch));
+    return collabDiff(room, P);
+  };
+  const h = (id, v) => ({ ...copy(base.floors[0].walls.find(w => w.id === id)), h: v });
+  const type = P => { P.floors[0].walls[0].h = 300; };
+  const other = { meta: { name: 'Renamed' }, floors: { f1: { k: { walls: { upsert: [h('w2', 333)] } } } } };
+  assert.deepStrictEqual(run(type, other), { floors: { f1: { k: { walls: { upsert: [h('w1', 300)] } } } } });
+  assert.deepStrictEqual(run(P => { P.floors[0].wallH = 310; P.site = { north: 5 }; }, other), { meta: { site: { north: 5 } }, floors: { f1: { meta: { wallH: 310 } } } });
+  assert.strictEqual(run(() => { }, other), null);
+  // the same wall changed, my wall or my floor deleted by the other one: nothing of mine is left to send
+  assert.strictEqual(run(type, { floors: { f1: { k: { walls: { upsert: [h('w1', 280)] } } } } }), null);
+  assert.strictEqual(run(type, { floors: { f1: { k: { walls: { remove: ['w1'] } } } } }), null);
+  assert.strictEqual(run(type, { floors: { f1: { remove: true } }, floorOrder: ['f2'] }), null);
 });

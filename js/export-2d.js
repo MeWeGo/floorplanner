@@ -239,7 +239,7 @@ function qtyRefresh() {
   ui.qtyStale = !!(a && a.closest && a.closest('#modal [data-qty-price]'));
   if (!ui.qtyStale) qtyModal();
 }
-$('#modal').addEventListener('focusout', () => { if (ui.modal === 'qty' && ui.qtyStale) setTimeout(() => { if (ui.modal === 'qty' && ui.qtyStale) qtyRefresh(); }, 0); });
+$('#modal').addEventListener('focusout', () => { if (ui.modal === 'qty' && ui.qtyStale) afterPointer(() => { if (ui.modal === 'qty' && ui.qtyStale) qtyRefresh(); }); });
 $('#modal').addEventListener('click', e => {
   if (ui.modal !== 'qty') return;
   const s = e.target.closest('[data-qty-scope]'); if (s) { ui.qtyAll = s.dataset.qtyScope === 'all'; qtyModal(); return; }

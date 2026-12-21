@@ -1934,6 +1934,14 @@ function collabInvert(prev, patch) {
   }
   return Object.keys(inv).length ? inv : null;
 }
+/* Gelen yamadan sonra odadaki durum: cur (yama uygulanmış P) içinden henüz commit edilmemiş kendi değişikliklerim (pending =
+   collabDiff(base, P)) çıkarılır. Çıkarılmazsa sonraki commit fark görmez ve yazılmakta olan değer odaya hiç gitmez. */
+function collabRoomSnap(base, cur, pending, patch) {
+  const snap = collabClone(cur);
+  if (!pending) return snap;
+  collabApply(snap, collabInvert(base, pending));
+  return collabApply(snap, patch); // aynı nesneye / alana gelen değişiklik geri kalır
+}
 /* COLLAB-DIFF:END */
 
 /* ---------- Geçmiş & kayıt ---------- */

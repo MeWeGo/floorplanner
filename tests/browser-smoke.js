@@ -777,6 +777,7 @@ check('live room walkers: walk mode sends the walker position, peers see a perso
 check('live room fields: prices, location, ground and zones from another editor show at once; a price being typed is still sent', async page => {
   const info = await page.evaluate(`(async () => {
     const out = {}, sent = [], wait = ms => new Promise(r => setTimeout(r, ms));
+    dispatchEvent(new PointerEvent('pointerdown')); await wait(400); // a press whose release never arrives must not block the refresh
     P = newProject(); fi = 0; TEMPLATES[2].build(); loadProject(P); sel = []; commit(); refresh();
     const fid = F().id;
     collab.room = 'smoketest'; collab.peerId = 'me'; collab.role = 'editor';
@@ -808,6 +809,43 @@ check('live room fields: prices, location, ground and zones from another editor 
     return out;
   })()`);
   const want = { north: true, ground: 'grass', zone: true, shown: '12', typing: true, sent: [15, 7], after: ['15', '7'], undo: true, undoShown: ['20', ''], northGone: true };
+  if (JSON.stringify(info) !== JSON.stringify(want)) throw new Error(JSON.stringify(info));
+});
+
+check('live room: a value being typed in the side panel survives a remote edit, keeps its focus and is sent', async page => {
+  const info = await page.evaluate(`(async () => {
+    const out = {}, sent = [], wait = ms => new Promise(r => setTimeout(r, ms));
+    closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); sel = []; commit();
+    const [w, w2] = F().walls.map(x => x.id), fid = F().id; sel = [w]; refresh();
+    collab.room = 'smoketest'; collab.peerId = 'me'; collab.role = 'editor';
+    collab.ws = { readyState: 1, send: m => sent.push(JSON.parse(m)), close() {} };
+    collab.lastSnap = JSON.parse(JSON.stringify(P)); collab.undoStack = []; collab.redoStack = [];
+    const box = () => document.querySelector('#props [data-k="wall"][data-p="h"]');
+    const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const walls = () => sent.filter(m => m.type === 'patch').map(m => { const k = m.patch.floors && m.patch.floors[fid].k; return k && k.walls ? k.walls.upsert.map(o => [o.id === w ? 'mine' : 'other', o.h]) : 'none'; });
+    const remote = (id, h) => ({ floors: { [fid]: { k: { walls: { upsert: [{ ...JSON.parse(JSON.stringify(find(id).o)), h }] } } } } });
+    try {
+      const t = box(); t.focus(); type(t, '300');
+      collabApplyRemotePatch({ meta: { name: 'Renamed' } }); collabApplyRemotePatch(remote(w2, 333));
+      out.kept = document.activeElement === t && t.isConnected && t.value === '300'; out.other = find(w2).o.h;
+      type(t, '305'); t.dispatchEvent(new Event('change', { bubbles: true })); await wait(40); out.sent = walls();
+      // the other one changes my wall while I type: what I finish typing wins and is sent
+      sent.length = 0; const t2 = box(); t2.focus(); type(t2, '310'); collabApplyRemotePatch(remote(w, 280));
+      t2.dispatchEvent(new Event('change', { bubbles: true })); await wait(40); out.same = walls(); out.final = find(w).o.h;
+      // not typing: the panel follows the remote edit; my wall removed: the panel lets go of it
+      document.activeElement.blur(); await wait(40); collabApplyRemotePatch(remote(w, 290)); out.follows = box().value;
+      box().focus(); collabApplyRemotePatch({ floors: { [fid]: { k: { walls: { remove: [w] } } } } }); out.removed = !box() && !sel.length;
+      // leaving the box by a click on a panel button: the late panel refresh must not swallow the click
+      sel = [w2]; refresh(); box().focus(); collabApplyRemotePatch({ meta: { name: 'Again' } }); out.stale = ui.propsStale;
+      const lock = document.querySelector('#props [data-act="lock"]') || [...document.querySelectorAll('#props [data-act]')].find(b => b.offsetWidth && /🔒|🔓/.test(b.textContent));
+      const r = lock.getBoundingClientRect(); out.at = [r.x + r.width / 2, r.y + r.height / 2]; window.__w2 = w2;
+    } catch (e) { out.err = String(e); }
+    return out;
+  })()`);
+  const at = info.at; delete info.at;
+  if (at) for (const type of ['mousePressed', 'mouseReleased']) { await page.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 }); await sleep(120); }
+  info.clicked = await page.evaluate(`(() => { const r = !!find(window.__w2).o.lock && !ui.propsStale; collab.ws = null; collabLeave(true); return r; })()`);
+  const want = { kept: true, other: 333, sent: [[['mine', 305]]], same: [[['mine', 310]]], final: 310, follows: '290', removed: true, stale: true, clicked: true };
   if (JSON.stringify(info) !== JSON.stringify(want)) throw new Error(JSON.stringify(info));
 });
 
