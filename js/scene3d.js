@@ -954,7 +954,7 @@ function furnReuseSig(o, lv) {
 }
 /* Uzaktaki eşya tek kutu (#perf): kopyası olmayan, 4+ ağlı eşya bir "yakın" gruba sarılır; kameradan boyuna göre uzaktaysa
    (en az 25 m, boyunun 12 katı) yerine eşyanın renginde tek kutu çizilir. lod3D her karede çizimden önce seçer; görüntü
-   alırken (ui.shot: render, ekran görüntüsü) hep tam ayrıntı. Kutu grubun içindedir: tıklama / seçim kutusu aynen çalışır.
+   alırken (ui.shot: render, ekran görüntüsü) ve 3B detay "Yüksek" iken hep tam ayrıntı. Kutu grubun içindedir: tıklama / seçim kutusu aynen çalışır.
    Değişince gölge bir kez yeniden çizilir. Işık parçası, ayna ve kopyalanmış eşya sarılmaz. */
 function furnLods3D(list, mat, unitBox) {
   T3.lods = [];
@@ -984,6 +984,7 @@ function lodUnwrap3D(g) {
 }
 function lod3D(full) {
   const L = T3 && T3.lods; if (!L || !L.length) return;
+  if (det3DMode() === 'high') full = true; // 3B detay: Yüksek → uzaktaki eşya da hiç kutuya dönmez
   const cp = T3.cam.position; let chg = false;
   for (const e of L) {
     const far = !full && cp.distanceToSquared(e.c) > e.d2;

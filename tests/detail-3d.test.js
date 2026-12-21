@@ -44,3 +44,16 @@ test('build3D and the floor list use the setting', () => {
   assert.match(fnSrcOf(src, 'v3dListHtml'), /data-vdet/);
   assert.match(fnSrcOf(src, 'v3dListToggle'), /setDet3D\(/);
 });
+
+test('distance boxes: Auto swaps a far item for its box, High never does', () => {
+  const run = mode => {
+    const e = { hi: { visible: true }, lo: { visible: false }, c: { x: 0 }, d2: 2500 * 2500, far: false };
+    const T3 = { lods: [e], cam: { position: { distanceToSquared: () => 9000 * 9000 } } };
+    let shadows = 0;
+    new Function('T3', 'det3DMode', 'markShadows', fnSrcOf(src, 'lod3D') + '\nlod3D(false);')(T3, () => mode, () => shadows++);
+    return { far: e.far, hi: e.hi.visible, lo: e.lo.visible, shadows };
+  };
+  assert.deepStrictEqual(run('auto'), { far: true, hi: false, lo: true, shadows: 1 });
+  assert.deepStrictEqual(run('fast'), { far: true, hi: false, lo: true, shadows: 1 });
+  assert.deepStrictEqual(run('high'), { far: false, hi: true, lo: false, shadows: 0 });
+});
