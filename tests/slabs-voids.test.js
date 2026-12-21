@@ -83,3 +83,9 @@ test('2D: slabs sit under rooms, voids are drawn with the architectural X', () =
   assert.doesNotMatch(v + fnSrc('slabSvg'), /#[0-9a-f]{6}/i, 'plan colours must come from pal()');
 });
 
+test('3D: overlapping slabs stay at their placed elevation without pushing each other, and furniture sits on the highest slab', () => {
+  const b3d = fnSrc('build3D');
+  assert.doesNotMatch(b3d, /slabLv/, 'overlapping slabs must not be vertically pushed by stackLevels');
+  assert.match(b3d, /furnOff\s*=[\s\S]*?top\s*===\s*null\s*\|\|\s*z\s*>\s*top/, 'furnOff picks the highest overlapping slab top');
+});
+

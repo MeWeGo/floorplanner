@@ -1,13 +1,33 @@
 'use strict';
 
 // Çok parçalı mobilya 2B: parçaların üstten görünüşü — yüksekte olan üstte çizilir, grup tek katman olarak saydamlaşır
+/* Önbellek (#perf): 400 parçalı eşyalık bir planda parça çizimi render başına ~100 ms sürüyordu. Anahtar eşyanın tamamı
+   + palet: sürüklenen / düzenlenen eşya yeniden çizilir, diğerleri hazır metni kullanır (geri al yeni nesne verir: bir kez kurulur). */
+const PARTS_SVG_CACHE = new WeakMap();
+/* Uzaklaşınca sade çizim (#perf): ekranda ~1 pikselden küçük kalan parça çizilmez (yakınlaştırma 2'nin kuvvetine yuvarlanır:
+   düzey yalnızca yakınlık ikiye katlanınca / yarıya inince değişir, katman o zaman bir kez yeniden kurulur). Dışa aktarım,
+   küçük resimler (ui.exporting) ve stüdyo tam ayrıntıdır. */
+function partsLodCm() {
+  if (typeof ui === 'undefined' || ui.exporting || typeof view === 'undefined' || !(view.z > 0)) return 0;
+  return 1.2 / Math.pow(2, Math.floor(Math.log2(view.z)));
+}
+/* Hızlı yol: içerik sürümü (terrRev: commit() ve ortak düzenleme yamaları artırır) aynıysa ve eşya seçili değilse (sürükleme /
+   panel yalnız seçili eşyayı canlı değiştirir) metin karşılaştırması da atlanır; aksi hâlde eşyanın tam metni karşılaştırılır. */
 function partsSvg(f) {
-  const C = pal(), s = partsScale(f), sk = C.furnStroke, hw = f.w / 2, hd = f.d / 2;
+  const C = pal(), lod = partsLodCm(), k = C.furnStroke + '|' + C.furnOp + '|' + (C.outline ? 1 : 0) + '|' + lod, hit = PARTS_SVG_CACHE.get(f);
+  const rev = typeof terrRev === 'number' ? terrRev : -1, selNow = typeof sel !== 'undefined' && sel.includes(f.id);
+  if (hit && hit.k === k && rev >= 0 && hit.rev === rev && !selNow) return hit.svg;
+  const sig = JSON.stringify(f);
+  if (hit && hit.k === k && hit.sig === sig) { hit.rev = rev; return hit.svg; }
+  const svg = partsSvgBuild(f, C, lod); PARTS_SVG_CACHE.set(f, { k, sig, rev, svg }); return svg;
+}
+function partsSvgBuild(f, C, lod = 0) {
+  const s = partsScale(f), sk = C.furnStroke, hw = f.w / 2, hd = f.d / 2;
   const ns = 'stroke="' + sk + '" stroke-width="' + (C.outline ? 1.2 : 1) + '" vector-effect="non-scaling-stroke"';
   const top = p => partTilted(p) ? partBounds(p).z1 : p.z + p.h;
   const list = f.parts.map((p, i) => ({ p, i, t: top(p) })).sort((a, b) => a.t - b.t || a.i - b.i);
   let out = `<rect x="${-hw}" y="${-hd}" width="${f.w}" height="${f.d}" fill="transparent"/><g opacity="${C.outline ? 1 : C.furnOp}" transform="scale(${s.sx} ${s.sy})">`;
-  for (const { p } of list) { const lq = partLightP(p, f); out += partShapeSvg(p, C.outline ? 'none' : lq && lq.on ? lq.col : (p.color || f.color || '#cbd5e1'), ns); } // yanan ışık parçası ışık renginde
+  for (const { p } of list) { if (lod && list.length > 1 && Math.max(p.w * s.sx, p.d * s.sy) < lod) continue; const lq = partLightP(p, f); out += partShapeSvg(p, C.outline ? 'none' : lq && lq.on ? lq.col : (p.color || f.color || '#cbd5e1'), ns); } // yanan ışık parçası ışık renginde
   return out + '</g>';
 }
 /* Parçasız katalog eşyasının 2B üstten görünüşü = 3B modelinin parçaları (furnModelParts), stüdyoda "Uygula"dan
@@ -17,8 +37,8 @@ function partsSvg(f) {
 const FURN_PLAN_CACHE = new Map(), FURN_PLAN_MAX = 600;
 function furnPlanSvg(f) {
   const C = pal();
-  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof') return '';
-  const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp].join('|');
+  if (C.outline || !f.type || !BYID[f.type] || f.k === 'poly' || f.k === 'stairs' || f.k === 'ramp' || f.k === 'roof' || (typeof isColFurn === 'function' && isColFurn(f)) || (typeof isBeamFurn === 'function' && isBeamFurn(f)) || (typeof isProfFurn === 'function' && isProfFurn(f))) return '';
+  const key = [f.type, f.k, f.w, f.d, f.h, f.color, C.furnStroke, C.furnOp, partsLodCm()].join('|');
   let svg = FURN_PLAN_CACHE.get(key);
   if (svg === undefined) {
     svg = '';
@@ -46,6 +66,7 @@ function partShapeSvg(p, col, attrs) {
 // Çok parçalı mobilya 3B: paylaşılan birim geometriler ölçeklenir (extrude hariç); ölçek grubu yeniden boyutlandırmayı izler
 function parts3D(g, o, C) {
   const s = partsScale(o), root = new THREE.Group(); root.scale.set(s.sx, s.sz, s.sy); g.add(root);
+  const merge = C.merge ? [] : null; // plandaki 3B: parçalar malzeme başına birleşir (partsMerge); stüdyo parça başına ağ ister
   for (const p of o.parts) {
     // ışık parçası: açıkken kendi ışık renginde parlar (ember), kapalıyken mat beyaz plastik
     const lq = partLightP(p, o), m = lq ? C.pmat(lq.on ? shade0(lq.col) : '#e5e7eb', lq.on ? 'ember' : 'plastic') : C.pmat(p.color || o.color || '#cbd5e1', p.mat);
@@ -53,10 +74,17 @@ function parts3D(g, o, C) {
     const tex = !lq && C.pgeo && p.mat && p.mat !== 'metal' ? p.mat : null, tg = (type, ex, ey, ez) => tex ? C.pgeo(type, ex, ey, ez, tex) : null;
     let mesh;
     if (p.type === 'extrude' && p.pts) {
-      const geo = new THREE.ExtrudeGeometry(new THREE.Shape(p.pts.map(q => new THREE.Vector2(q.x, -q.y))), { depth: p.h, bevelEnabled: false });
-      const tl = tex && C.det !== 0 ? surfTile(tex) : null; // ekstrüzyon UV'si cm cinsinden: desen tekrarına böl
-      if (tl && tl[0] && tl[1]) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tl[0], uv.getY(i) / tl[1]); }
-      geo.rotateX(-Math.PI / 2); mesh = new THREE.Mesh(geo, m); mesh.position.set(p.x, p.z, p.y);
+      const tl = tex ? surfTile(tex) : null, tilt = partTilted(p); // ekstrüzyon UV'si cm cinsinden: desen tekrarına böl
+      // aynı biçim (yinelenen modüller) bir kez üçgenlenir; eğik olan merkezine kaydırılmış hâliyle ayrı anahtarda
+      const key = C.exGeo ? p.h + '|' + (tl ? tl[0] + 'x' + tl[1] : '') + '|' + (tilt ? 1 : 0) + '|' + p.pts.map(q => q.x + ',' + q.y).join(' ') : '';
+      let geo = key ? C.exGeo.get(key) : null;
+      if (!geo) {
+        geo = new THREE.ExtrudeGeometry(new THREE.Shape(p.pts.map(q => new THREE.Vector2(q.x, -q.y))), { depth: p.h, bevelEnabled: false });
+        if (tl && tl[0] && tl[1]) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tl[0], uv.getY(i) / tl[1]); }
+        geo.rotateX(-Math.PI / 2); if (tilt) geo.translate(0, -p.h / 2, 0); // eğik: merkez etrafında dönsün
+        if (key) C.exGeo.set(key, geo);
+      }
+      mesh = new THREE.Mesh(geo, m); mesh.position.set(p.x, tilt ? p.z + p.h / 2 : p.z, p.y);
     } else {
       const unit = p.type === 'sphere' ? tg('sphere', p.w, p.h, p.d) || C.unit.sph : p.type === 'cyl' ? (p.axis === 'x' ? tg('cyl', p.h, p.w, p.d) : p.axis === 'y' ? tg('cyl', p.w, p.d, p.h) : tg('cyl', p.w, p.h, p.d)) || C.unit.cyl : tg('box', p.w, p.h, p.d) || C.unit.box;
       mesh = new THREE.Mesh(unit, m);
@@ -70,16 +98,55 @@ function parts3D(g, o, C) {
     if (partTilted(p)) {
       // tüm eksenlerde döndürme: plan R = Rz(rot)·Ry(ry)·Rx(rx) → Three 'YZX' (açılar ters işaretli; plan y = Three z); silindirin yatış dönüşü önce uygulanır
       const pre = mesh.quaternion.clone(), r = Math.PI / 180;
-      if (p.type === 'extrude' && p.pts) { mesh.geometry.translate(0, -p.h / 2, 0); mesh.position.y = p.z + p.h / 2; } // merkez etrafında dönsün
       mesh.rotation.set(-(p.rx || 0) * r, -(p.rot || 0) * r, -(p.ry || 0) * r, 'YZX'); mesh.quaternion.multiply(pre);
     } else { mesh.rotation.order = 'YXZ'; mesh.rotation.y = -(p.rot || 0) * Math.PI / 180; }
-    mesh.receiveShadow = !lq; mesh.castShadow = !lq && !m.transparent && p.w * p.d * p.h > 1500;
+    // gölge düşüren parça: büyük planda (det kapalı, 1024 px gölge haritası) 20 L'den küçük parçanın gölgesi bir pikseli geçmez, gölge geçişine girmez
+    mesh.receiveShadow = !lq; mesh.castShadow = !lq && !m.transparent && p.w * p.d * p.h * s.sx * s.sy * s.sz > (C.det === 0 ? 20000 : 1500);
     if (lq && lq.on && C.pmat) mesh.userData.litSwap = { on: m, off: C.pmat('#e5e7eb', 'plastic') };
     if (!lq && p.mat === 'mirror') {
       const mm = mirrorPartMeta(p, p.color || o.color);
       if (mm) mesh.userData.fpMirror = mm;
     }
-    root.add(mesh);
+    if (merge) merge.push(mesh); else root.add(mesh);
+  }
+  if (merge) partsMerge(root, merge);
+}
+/* Parçaları malzeme + gölge bayrağı başına tek ağda birleştirir (#perf): her parça ayrı ağ olunca 19 bin parçalı bir plan
+   kare başına 15 bin+ çizim çağrısı yapıyordu (RTX 3070'te ~100 ms). Parçanın dönüşümü geometriye işlenir; ağ grubun
+   (furnId taşıyan) altında kalır, seçim / sürükleme / malzeme takasları aynen çalışır. Işık parçası (litSwap), ayna,
+   saydam parça ve position / normal / uv'si eksik geometri ayrı kalır. */
+function partsMerge(root, list) {
+  const buckets = new Map();
+  for (const m of list) {
+    const g = m.geometry, a = g.attributes, mt = m.material;
+    if (m.userData.litSwap || m.userData.fpMirror || Array.isArray(mt) || mt.transparent || !a.position || !a.normal || !a.uv || a.uv.itemSize !== 2) { root.add(m); continue; }
+    const k = mt.uuid + (m.castShadow ? '|c' : '|') + (m.receiveShadow ? 'r' : '');
+    let b = buckets.get(k); if (!b) buckets.set(k, b = []);
+    b.push(m);
+  }
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const b of buckets.values()) {
+    if (b.length === 1) { root.add(b[0]); continue; }
+    let nv = 0, ni = 0;
+    for (const m of b) { const g = m.geometry, n = g.attributes.position.count; nv += n; ni += g.index ? g.index.count : n; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let vo = 0, io = 0;
+    for (const m of b) {
+      m.updateMatrix(); const M = m.matrix; nm.getNormalMatrix(M);
+      const g = m.geometry, Pa = g.attributes.position, Na = g.attributes.normal, Ua = g.attributes.uv, n = Pa.count;
+      for (let i = 0; i < n; i++) {
+        v.fromBufferAttribute(Pa, i).applyMatrix4(M); pos[(vo + i) * 3] = v.x; pos[(vo + i) * 3 + 1] = v.y; pos[(vo + i) * 3 + 2] = v.z;
+        v.fromBufferAttribute(Na, i).applyMatrix3(nm).normalize(); nor[(vo + i) * 3] = v.x; nor[(vo + i) * 3 + 1] = v.y; nor[(vo + i) * 3 + 2] = v.z;
+        uv[(vo + i) * 2] = Ua.getX(i); uv[(vo + i) * 2 + 1] = Ua.getY(i);
+      }
+      if (g.index) { const I = g.index.array; for (let i = 0; i < I.length; i++) idx[io++] = I[i] + vo; }
+      else for (let i = 0; i < n; i++) idx[io++] = vo + i;
+      vo += n;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeBoundingSphere();
+    const mm = new THREE.Mesh(geo, b[0].material); mm.castShadow = b[0].castShadow; mm.receiveShadow = b[0].receiveShadow; root.add(mm);
   }
 }
 // katalogdaki parçalı öğeler: kimlik → parça üreteci (mkFurn yerleştirirken kopyalar)
@@ -315,6 +382,43 @@ function cleanLw(P) {
   const out = {}; if (P.lw && typeof P.lw === 'object') for (const [c] of LW_CATS) { const v = +P.lw[c]; if (LW_STEPS.includes(v) && v !== 1) out[c] = v; }
   if (Object.keys(out).length) P.lw = out; else delete P.lw;
 }
+/* ---------- Mimari CAD kalem hiyerarşisi (#245, ISO 128 / AIA) ----------
+   Yalnızca CAD (çizgisel) görünümde ve "Mimari CAD" çıktı stilinde: kolon > kalın / taşıyıcı duvar > bölme duvar > cam cephe /
+   alçak duvar > kapı-pencere > merdiven-rampa / döşeme-boşluk kenarı > mobilya (soluk gri) > ölçü / aks (açık gri). CAD_PENS kağıtta
+   mm (1:100 kalem takımı); cadPenAdj ölçeğe göre takımı hafifçe büyütür / küçültür (1:50 kalın, 1:200 ince) ve CAD_PEN_MIN_MM altına
+   inmez. ui.pen = { N, cmPerMm } çıktıda gerçek ölçeği verir (plotSheetSvg); yoksa ekran 1:100 kabul edilir (1 mm = 10 cm) ve çizgi
+   CAD_PEN_MIN_PX'ten ince olmaz. P.lw çarpanları kalemlerin üstüne uygulanır (CAD_PEN_LW). Renkler pal().pen'den. */
+const CAD_PENS = { col: 0.7, wallHeavy: 0.5, wall: 0.35, wallLight: 0.25, op: 0.25, stair: 0.18, slab: 0.18, furn: 0.13, anno: 0.09 };
+const CAD_PEN_LW = { col: 'wall', wallHeavy: 'wall', wall: 'wall', wallLight: 'wall', op: 'op', stair: 'furn', slab: 'room', furn: 'furn', anno: 'anno' };
+const CAD_PEN_MIN_MM = 0.07, CAD_PEN_MIN_PX = 0.5, CAD_PEN_REF = 10, CAD_WALL_HEAVY_T = 20;
+const cadPenAdj = N => clamp(Math.pow(100 / (N > 0 ? N : 100), 0.2), 0.75, 1.25);
+const cadPenMm = (role, N = 100) => Math.max(CAD_PEN_MIN_MM, (CAD_PENS[role] || CAD_PENS.furn) * cadPenAdj(N));
+// kalem kalınlığı, çizim birimi (cm) cinsinden
+function cadPen(role) {
+  const pn = ui.pen, cm = cadPenMm(role, pn ? pn.N : 100) * (pn ? pn.cmPerMm : CAD_PEN_REF) * lwK(CAD_PEN_LW[role] || 'furn');
+  return ui.exporting ? cm : Math.max(cm, CAD_PEN_MIN_PX / (view.z || 1));
+}
+const isColumnFurn = o => o.type === 'column' || o.type === 'colSq';
+const cadWallRole = w => w.wt === 'curtain' || isLowWall(w) ? 'wallLight' : (+w.t || 0) >= CAD_WALL_HEAVY_T ? 'wallHeavy' : 'wall';
+const cadFurnRole = o => isColumnFurn(o) ? 'col' : o.k === 'stairs' || o.k === 'ramp' ? 'stair' : 'furn';
+// furnBody'nin CAD dış çizgisi: dikdörtgen gövdeler 1.5, daire / çokgen / merdiven / rampa 2
+const furnPenBase = o => o.k === 'round' || o.k === 'poly' || o.k === 'stairs' || o.k === 'ramp' ? 2 : 1.5;
+/* Bir katman parçasını kaleme çevirir: base verilirse kalınlıklar cadPen(role) / base oranında ölçeklenir (iç çizgi oranları korunur),
+   verilmezse hepsi kaleme eşitlenir. Mürekkep renkleri rol tonuna (kapı açılış yayı ölçü tonuna), yazılar net etiket tonuna boyanır;
+   yazı haleleri, tıklama alanları, tutamaklar ve zemin (C.bg) oymaları dokunulmaz. Ekrana sabit çizgi (non-scaling) kaldırılır. */
+function cadInk(str, role, base) {
+  if (!str) return str;
+  const C = pal(), pn = C.pen, col = pn[role] || pn.furn, w = cadPen(role), k = base ? w / base : 0;
+  const inks = new Set([C.wall, C.stroke, C.furnStroke, C.dim, C.sub, C.text]);
+  return str.replace(/<[a-z][^<>]*>/g, tag => {
+    if (tag.startsWith('<text')) return tag.replace(/\bfill="([^"]+)"/, (m, c) => inks.has(c) || c === C.swing ? `fill="${pn.label}"` : m);
+    if (/stroke="transparent"|data-h=|paint-order="stroke"/.test(tag)) return tag;
+    return tag.replace(' vector-effect="non-scaling-stroke"', '')
+      .replace(/\bstroke="([^"]+)"/, (m, c) => c === C.swing ? `stroke="${pn.anno}"` : inks.has(c) ? `stroke="${col}"` : m)
+      .replace(/\bfill="([^"]+)"/, (m, c) => inks.has(c) ? `fill="${col}"` : m)
+      .replace(/stroke-width="([-\d.eE+]+)"/, (m, v) => `stroke-width="${Math.round((k ? +v * k : w) * 1000) / 1000}"`);
+  });
+}
 // 🌍 3B çevre zemini (#147): yüzey türü, ton, doku ölçeği
 const GROUND_NAMES = { auto: ['Otomatik (tema; gerçekçide çim)', 'Automatic (theme; grass when realistic)'], grass: ['Çim', 'Grass'], soil: ['Toprak', 'Soil / earth'], sand: ['Kum', 'Sand'], gravel: ['Çakıl', 'Gravel'],
   asphalt: ['Asfalt', 'Asphalt'], concrete: ['Beton', 'Concrete'], stone: ['Taş döşeme', 'Stone paving'], snow: ['Kar', 'Snow'], water: ['Su', 'Water'], studio: ['Nötr (stüdyo)', 'Neutral (studio)'], none: ['Gizli (zemin yok)', 'Hidden (no ground)'] };
@@ -367,6 +471,7 @@ function groundPanelHtml() {
     if (g.color || g.scale) h += `<div class="row"><button class="btn sm" data-act="groundreset">${L('↺ Varsayılan ton / ölçek', '↺ Default tint / scale')}</button></div>`;
   }
   h += fld(L('Subasman: toprak ±0.00’ın altında (cm)', 'Plinth: ground below ±0.00 (cm)'), 'ground', 'plinth', g.plinth, { min: 0, max: GROUND_PLINTH_MAX });
+  h += `<label class="f" title="${L('Arsa sınırı çizildiyse zemin yalnızca onun içinde kalır; arsa yoksa etkisi yok', 'Needs a site parcel: the ground then stops at its boundary; no effect without a parcel')}"><span>${L('Zemini arsa sınırıyla sınırla', 'Limit the ground to the site parcel')}</span><input type="checkbox" data-k="ground" data-p="clip" ${g.clip ? 'checked' : ''}></label>`;
   h += `<div class="row" style="align-items:center"><span class="muted">⛰ ${terrainSummary()}</span><button class="btn sm" data-act="terrainedit">✏ ${L('Araziyi düzenle', 'Edit terrain')}</button></div>`;
   h += `<p class="muted" style="margin:0 0 6px">${L('Binanın çevresindeki 3B zemin: CAD görünümü, canlı gerçekçi görünüm (gündüz / akşam / gece) ve render stüdyosu bu yüzeyi kullanır; uzak kenar ufukta sise karışır.', 'The 3D ground around the building: the CAD view, the live realistic view (day / evening / night) and the render studio use this surface; its far edge fades into the horizon.')}</p>`;
   return h;
@@ -432,23 +537,56 @@ function zoneSvg(o, live, ctx) {
     }
     return out + '</g>';
   }
+  if (o.zt === 'cut') { // kazı (#243): çapraz taramalı kesikli çizgili alan + ad ve derinlik
+    const hid = 'zcut' + o.id, lab = `${esc(o.name || L('Kazı', 'Excavation'))} −${fmtLen(zoneCutDep(o))}`;
+    return `<g${op}><defs><pattern id="${hid}" width="${14 / z}" height="${14 / z}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${14 / z}" stroke="${C.sub}" stroke-width="${1 / z}"/></pattern></defs><polygon points="${pts}" fill="${C.outline ? 'transparent' : `url(#${hid})`}" ${hit}/>`
+      + `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${1.6 / z}" stroke-dasharray="${10 / z} ${5 / z}" pointer-events="none"/>`
+      + (!ctx && area > 1e4 ? `<text x="${c.x}" y="${c.y}" text-anchor="middle" dominant-baseline="central" font-size="${fsz * 0.8}" font-style="italic" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.13}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${lab}</text>` : '') + '</g>';
+  }
   const fk = finishKind(zoneFinish(o)), col = o.color || C.sub;
   let out = `<g${op}><polygon points="${pts}" fill="${col}" fill-opacity="${C.outline ? 0 : (o.color ? 0.3 : 0.1)}" ${hit}/>`;
-  if (fk && !C.outline) out += `<polygon points="${pts}" fill="url(#${finishPat(fk)})" pointer-events="none"/>`;
+  if (fk && !C.outline) out += finishPolySvg(pts, fk, o);
   out += `<polygon points="${pts}" fill="none" stroke="${C.sub}" stroke-width="${(o.curb ? 2 : 1.2) / z}" pointer-events="none"/>`;
   if (!ctx && area > 4e4) out += `<text x="${c.x}" y="${c.y}" text-anchor="middle" dominant-baseline="central" font-size="${fsz * 0.8}" font-style="italic" fill="${C.sub}" stroke="${C.halo}" stroke-width="${fsz * 0.13}" paint-order="stroke" font-family="Segoe UI,sans-serif" pointer-events="none">${esc(o.name || L(...ZONE_TYPES[o.zt]))}</text>`;
   return out + '</g>';
 }
+// eşya katmanı: tek metin (dışa aktarım) + öğe başına parçalar (furnParts → setLayerItems: sürüklemede yalnız değişen eşya yeniden ayrıştırılır)
+// furnBox: parça başına kaba sınır dairesi [x, y, r] (ekran dışı eşyayı gizlemek için, cullFurn2D); ön / son parça hep görünür
+/* Tek eşyanın katman parçası (normal ya da CAD kalemi); layerStrings ve sürükleme katmanı (dragLive) aynı metni üretir. */
+function furnItemSvg(x, live) { return ui.outline ? cadInk(furnSvg(x, live), cadFurnRole(x), furnPenBase(x)) : lwScale(furnSvg(x, live), lwK('furn')); }
+function furnLayer(pre, items, post, objs) {
+  const box = objs.map(o => [o.x, o.y, Math.hypot(+o.w || 0, +o.d || 0) / 2 + 60]); // +60 cm: etiket / yükseklik yazısı
+  return { furn: pre + items.join('') + post, furnParts: [...(pre ? ['<g>' + pre + '</g>'] : []), ...items, ...(post ? ['<g>' + post + '</g>'] : [])],
+    furnBox: [...(pre ? [null] : []), ...box, ...(post ? [null] : [])], furnIds: [...(pre ? [null] : []), ...objs.map(o => o.id), ...(post ? [null] : [])] };
+}
 function layerStrings(f, live) {
   f = visFloor(f, !live && ui.exporting); // gizli / baskıda çıkmayan katmanlar (#32)
+  if (ui.outline) return cadLayerStrings(f, live); // CAD görünümü: mimari kalem hiyerarşisi (#245)
   return {
     // döşemeler odaların altında, boşluklar oda dolgusunun üstünde (delik oda zeminini de keser)
     rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + lwScale((f.slabs || []).map(s => slabSvg(s, live)).join('') + f.rooms.map(r => roomSvg(r, live)[0]).join('') + (f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), lwK('room')),
     roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
     walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
     ops: lwScale(f.ops.map(o => opSvg(o, live, f)).join(''), lwK('op')),
-    furn: (live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '') + lwScale(f.furn.map(x => furnSvg(x, live)).join('') + (f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => furnItemSvg(x, live)), lwScale((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), lwK('furn')), f.furn),
     dims: lwScale(f.dims.map(d => dimSvg(d, live)).join('') + (f.sections || []).map(x => sectionSvg(x, live)).join('') + (f.axes || []).map(x => axisSvg(x, live)).join(''), lwK('anno')),
+    texts: f.texts.map(t => textSvg(t, live)).join(''),
+    sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
+  };
+}
+/* CAD görünümünün katmanları (#245): layerStrings ile aynı sıra ve içerik, ama her öğe kendi kalemiyle (cadInk):
+   kolonlar 'col', merdiven / rampa 'stair', diğer eşya 'furn'; kapı-pencere 'op'; döşeme / boşluk kenarı 'slab'; ölçü + aks 'anno'.
+   Duvar kenarları wallHollowSvg / wallSvg / lowWallSvg içinde cadPen'den gelir. Kesit çizgileri sembol olarak kalır (lwScale). 2D çizim
+   ve eskiz çizgileri kendi kalınlıklarını taşır. */
+function cadLayerStrings(f, live) {
+  const sb = Math.max(1.5, 1.5 / view.z), az = live ? view.z : 0.5; // slabSvg / voidSvg / axisSvg'nin kendi kalınlıkları (oran için)
+  return {
+    rooms: terrainLayerSvg(f, live) + siteZonesSvg(f, live) + cadInk((f.slabs || []).map(s => slabSvg(s, live)).join(''), 'slab', sb) + f.rooms.map(r => roomSvg(r, live)[0]).join('') + cadInk((f.voids || []).filter(v => v.type !== 'roof').map(v => voidSvg(v, live, voidBelow(f, v))).join(''), 'slab', sb),
+    roomLabels: f.rooms.map(r => roomSvg(r, live)[1]).join('') + [...(f.slabs || []), ...f.rooms].map(slopeSvg).join('') + groupVarsSvg(f, live),
+    walls: bellowsSvg(f, live) + jointsSvg(f) + f.walls.map(w => wallSvg(w, live, f)).join('') + wallHollowSvg(f) + (ui.dims ? f.walls.map(wallDimSvg).join('') + (f._curved || []).map(curvedDimSvg).join('') : ''),
+    ops: f.ops.map(o => cadInk(opSvg(o, live, f), 'op', 2)).join(''),
+    ...furnLayer(live && !ui.exporting && layersVis.lightArea ? lightAreaSvg(f) : '', f.furn.map(x => furnItemSvg(x, live)), cadInk((f.voids || []).filter(v => v.type === 'roof').map(v => voidSvg(v, live)).join(''), 'slab', sb), f.furn),
+    dims: cadInk(f.dims.map(d => dimSvg(d, live)).join(''), 'anno', 1.3) + lwScale((f.sections || []).map(x => sectionSvg(x, live)).join(''), lwK('anno')) + cadInk((f.axes || []).map(x => axisSvg(x, live)).join(''), 'anno', 1.3 / az),
     texts: f.texts.map(t => textSvg(t, live)).join(''),
     sketches: (f.drafts || []).map(d => draftSvg(d, live)).join('') + (f.sketches || []).map(s => sketchSvg(s, live)).join(''),
   };
@@ -539,7 +677,21 @@ function handleSvg() {
 let rq = 0, rqFull = false;
 function scheduleRender(full = true) { rqFull = rqFull || full; if (!rq) rq = requestAnimationFrame(flushRender); }
 function flushRender() { rq = 0; if (rqFull) render(); else renderView(); }
-function renderView() { if (!P) return; applyView(); setLayerHtml('gGrid', gridSvg()); }
+function renderView() { if (!P) return; applyView(); setLayerHtml('gGrid', gridSvg()); cullFurn2D(); }
+/* Ekran dışı eşya gizlenir (#perf, tldraw'daki gibi): görünümün (yarım ekran payıyla) dışında kalan eşya parçası display:none
+   alır, DOM'da kalır (seçim / sorgu çalışır), yalnızca stil / boyama dışında kalır. Her render'da ve her kaydırma karesinde
+   çalışır; yalnızca durumu değişen öğeye dokunur. Dışa aktarım metinden kurulur, etkilenmez. */
+function cullFurn2D() {
+  const el = document.getElementById('gFurn'), B = el && el._fpBox, cv = document.getElementById('cv');
+  if (!B || !cv || B.length !== el.childNodes.length || !(view.z > 0)) return;
+  const W = cv.clientWidth || 1, H = cv.clientHeight || 1, mx = W * 0.5, my = H * 0.5;
+  const x0 = (-mx - view.x) / view.z, x1 = (W + mx - view.x) / view.z, y0 = (-my - view.y) / view.z, y1 = (H + my - view.y) / view.z;
+  for (let i = 0; i < B.length; i++) {
+    const b = B[i], n = el.childNodes[i];
+    const out = !!b && (b[0] + b[2] < x0 || b[0] - b[2] > x1 || b[1] + b[2] < y0 || b[1] - b[2] > y1);
+    if (out !== !!n._fpOut) { n._fpOut = out; n.style.display = out ? 'none' : ''; }
+  }
+}
 /* Katman yazımı: içerik değişmediyse DOM'a dokunulmaz. SVG metnini üretmek ucuz (büyük planda ~1 ms), tarayıcının onu
    ayrıştırıp yeniden boyaması pahalı (~15 ms+); bir eşya sürüklenirken duvar / oda / ölçü katmanları her karede aynı metni
    yeniden ayrıştırıyordu. Bu gruplara render() dışında yazan ya da içindeki öğeyi yerinde değiştiren kod yoktur. */
@@ -548,10 +700,65 @@ function setLayerHtml(id, html) {
   if (el._fpHtml === html && el._fpN === el.childNodes.length) return;
   el.innerHTML = html; el._fpHtml = html; el._fpN = el.childNodes.length;
 }
+/* Öğe başına katman yazımı (#perf): eşya katmanı 20 bin SVG öğesi olabilir; bir eşya sürüklenince tümünü yeniden ayrıştırmak
+   kare başına ~0.5 s sürüyordu. Öğe sayısı aynıysa yalnız metni değişen öğe değiştirilir; her parça tek kök öğedir
+   (değilse ya da sayı değiştiyse tüm katman yeniden yazılır). */
+function setLayerItems(id, items) {
+  const el = document.getElementById(id); if (!el) return;
+  const prev = el._fpItems, n = items.length;
+  if (prev && prev.length === n && el.childNodes.length === n) {
+    let tmp = null, ok = true;
+    for (let i = 0; i < n && ok; i++) {
+      if (prev[i] === items[i]) continue;
+      tmp = tmp || document.createElementNS('http://www.w3.org/2000/svg', 'g'); tmp.innerHTML = items[i];
+      if (tmp.childNodes.length === 1) el.replaceChild(tmp.firstChild, el.childNodes[i]); else ok = false;
+    }
+    if (ok) { el._fpItems = items; el._fpHtml = null; return; }
+  }
+  el.innerHTML = items.join(''); el._fpHtml = null; el._fpN = el.childNodes.length; el._fpItems = el._fpN === n ? items : null;
+}
+/* Sürükleme katmanı (#perf): büyük planda bir eşya sürüklenirken tarayıcı her karede tüm SVG planı (desenli oda dolguları,
+   binlerce eşya parçası) yeniden boyuyordu; uzak görünümde kare başına ~60 ms. Yalnızca eşya taşınırken / boyutlanırken taşınan
+   eşyalar, tutamaklar (#gSel) ve yakalama çizgileri (#gPv) planın üstündeki ayrı, kendi katmanında boyanan #cvLive SVG'sine
+   geçer; #cv hiç değişmediği için tarayıcı onun boyanmış hâlini yeniden kullanır. Karede yalnızca bu eşyaların metni kurulur
+   (layerStrings atlanır). Asıl parçalar yerinde görünmez (visibility) kalır, böylece #gFurn'ün sırası ve önbelleği bozulmaz.
+   Sürükleme bitince (ui.drag boşalınca) her şey yerine döner ve normal çizim eşyaları yeni yerlerinde yazar. Duvar, oda, kapı,
+   merdiven / rampa / çatı, ışık alanı açıkken ışık, kesit görünümü, canlı oda ve oda içeriğiyle taşıma bu yoldan geçmez. */
+const dragLive = { on: false, objs: null, nodes: null, floor: null, furn: null };
+function dragLiveWanted() {
+  const d = ui.drag; if (!d || !d.moved || (d.type !== 'move' && d.type !== 'handle')) return null;
+  if (ui.viewElev || ui.view3d || !layersVis.furn || (typeof collab !== 'undefined' && collab.room)) return null;
+  if ((d.conn && d.conn.length) || (d.roomInner && d.roomInner.length)) return null;
+  const os = selObjs(); if (!os.length) return null;
+  for (const { kind, o } of os) if (kind !== 'furn' || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || (layersVis.lightArea && isLightFix(o))) return null;
+  return os.map(x => x.o);
+}
+function dragLiveStart(objs) {
+  const el = document.getElementById('gFurn'), wl = document.getElementById('worldLive'), fids = el && el._fpIds;
+  if (!wl || !fids || fids.length !== el.childNodes.length) return false;
+  const ids = new Set(objs.map(o => o.id)), nodes = [];
+  fids.forEach((id, i) => { if (id && ids.has(id)) nodes.push(el.childNodes[i]); });
+  if (nodes.length !== ids.size) return false;
+  for (const n of nodes) n.style.visibility = 'hidden';
+  wl.appendChild(document.getElementById('gSel')); wl.appendChild(document.getElementById('gPv'));
+  Object.assign(dragLive, { on: true, objs, nodes, floor: F(), furn: F().furn });
+  return true;
+}
+function dragLiveEnd() {
+  const w = document.getElementById('world');
+  for (const n of dragLive.nodes || []) n.style.visibility = '';
+  w.appendChild(document.getElementById('gSel')); w.appendChild(document.getElementById('gPv'));
+  setLayerHtml('gLive', '');
+  Object.assign(dragLive, { on: false, objs: null, nodes: null, floor: null, furn: null });
+}
 function render() {
   if (rq) { cancelAnimationFrame(rq); rq = 0; }
   rqFull = false;
   if (!P) return;
+  const want = dragLiveWanted(), dl = dragLive;
+  if (dl.on && (!want || F() !== dl.floor || F().furn !== dl.furn || want.length !== dl.objs.length || want.some((o, i) => o !== dl.objs[i]))) dragLiveEnd();
+  if (want && !dl.on) dragLiveStart(want);
+  if (dl.on) { applyView(); setLayerHtml('gGrid', gridSvg()); setLayerHtml('gLive', dl.objs.map(o => furnItemSvg(o, true)).join('')); setLayerHtml('gSel', handleSvg()); drawPreview(); return; }
   const f = F();
   syncAccWalls(f); // sürüklerken / döndürürken akordiyon duvar canlı uzar
   setLayerHtml('defs', defsSvg());
@@ -562,7 +769,7 @@ function render() {
   setLayerHtml('gRooms', layersVis.rooms ? L.rooms : '');
   setLayerHtml('gWalls', layersVis.walls ? L.walls : '');
   setLayerHtml('gOps', layersVis.walls ? L.ops : '');
-  setLayerHtml('gFurn', layersVis.furn ? L.furn : '');
+  setLayerItems('gFurn', layersVis.furn ? L.furnParts : []); document.getElementById('gFurn')._fpBox = layersVis.furn ? L.furnBox : null; document.getElementById('gFurn')._fpIds = layersVis.furn ? L.furnIds : null; cullFurn2D();
   setLayerHtml('gDims', layersVis.dims ? L.dims : '');
   setLayerHtml('gTexts', (layersVis.rooms ? L.roomLabels : '') + L.texts);
   setLayerHtml('gSketch', layersVis.sketch ? L.sketches : '');
@@ -605,7 +812,7 @@ function underlayFloor() {
   if (f && f !== F()) return visFloor(f); // kendisi seçiliyse (başka katta seçilmiş) bir alt kata dön
   return fi > 0 ? visFloor(P.floors[fi - 1]) : null;
 }
-const isStructFurn = o => o.k === 'stairs' || o.k === 'ramp' || o.type === 'column' || o.type === 'colSq';
+const isStructFurn = o => o.k === 'stairs' || o.k === 'ramp' || o.type === 'column' || o.type === 'colSq' || o.type === 'beam';
 // İzdüşüm: duvarlar (köşe dolgularıyla), döşeme/balkon sınırları, boşluklar, kolon ve merdivenler — silik, tıklanmaz
 function underlaySvg() {
   const uf = underlayFloor(); if (!uf) return '';
@@ -661,7 +868,7 @@ function nearCenter(p, r) {
 function trackRefs(ignore, from) {
   const f = F(), out = [], skip = q => (ignore && ignore.has(q)) || (from && dist(q, from) < 0.5);
   for (const w of f.walls) { if (w.hidden || (ignore && ignore.has(w.id))) continue; for (const q of [w.a, w.b]) if (!skip(q)) out.push(q); }
-  for (const arr of ['rooms', 'slabs', 'voids', 'drafts']) for (const rm of f[arr] || []) { if (rm.hidden) continue; for (const q of rm.pts) if (!skip(q)) out.push(q); }
+  for (const arr of ['rooms', 'slabs', 'voids', 'drafts']) for (const rm of f[arr] || []) { if (rm.hidden || (ignore && ignore.has(rm.id))) continue; for (const q of rm.pts) if (!skip(q)) out.push(q); }
   if (ui.polyPts) for (const q of ui.polyPts) if (!skip(q)) out.push(q);
   for (const q of underlayPts()) if (!skip(q)) out.push(q);
   return out;
@@ -677,6 +884,58 @@ function axisSnapPts(f) {
     if (t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) out.push({ x: Math.round((p.a.x + d1x * t) * 100) / 100, y: Math.round((p.a.y + d1y * t) * 100) / 100 });
   }
   return out;
+}
+function snapRay(from, ca, sa, l, refs, tol, g, gt, rf) { // rf: yuvarlama çarpanı (10 = 0,1 cm; 100 = 0,01 cm)
+  let L = gt === 'none' ? l : Math.max(g, rnd(l, g)), guides = [], bt = null, bdt = tol;
+  // açı ışını üzerinde bir referansın dikey/yatay hizasına denk gelen uzunluk varsa ona kilitlen
+  for (const o of refs) {
+    if (Math.abs(ca) > 0.01) { const t = (o.x - from.x) / ca; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'x' }; } }
+    if (Math.abs(sa) > 0.01) { const t = (o.y - from.y) / sa; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'y' }; } }
+  }
+  if (bt) { L = bt.t; guides = [{ from: bt.o, axis: bt.axis }]; }
+  const q = { x: from.x + ca * L, y: from.y + sa * L };
+  if (Math.abs(ca) < 1e-6) q.x = from.x; if (Math.abs(sa) < 1e-6) q.y = from.y;
+  if (bt) q[bt.axis] = bt.o[bt.axis];
+  else { q.x = Math.round(q.x * rf) / rf; q.y = Math.round(q.y * rf) / rf; }
+  return { x: q.x, y: q.y, hit: null, guides };
+}
+// Açı kilidi kapalıyken çizim yönünü yakındaki düz duvarlara dik / paralel hizala (kaba ızgara duvarı eğmesin)
+function snapWallGuide(f, from, rx, ry, ignore) {
+  const cos3 = Math.cos(3 * Math.PI / 180);
+  const near = snapWallGuide._near || (snapWallGuide._near = []);
+  near.length = 0;
+  let best = null, maxIdx = -1;
+  const pick = (id, ux, uy, kind, touch, err, d) => {
+    // önce duvara değen, sonra daha küçük sapma; eşit sapmada dik paralelden, sonra yakın uzaktan önce
+    if (!best || (touch !== best.touch ? touch : Math.abs(err - best.err) > 1e-7 ? err < best.err : kind !== best.kind ? kind === 'perp' : d < best.d))
+      best = { id, ux, uy, kind, touch, err, d };
+  };
+  const testWall = (w, ux, uy, touch, d) => {
+    const dn = rx * -uy + ry * ux;
+    if (Math.abs(dn) >= cos3) { const sg = dn >= 0 ? 1 : -1; pick(w.id, sg * -uy, sg * ux, 'perp', touch, 1 - Math.abs(dn), d); }
+    const dp = rx * ux + ry * uy;
+    if (Math.abs(dp) >= cos3) { const sg = dp >= 0 ? 1 : -1; pick(w.id, sg * ux, sg * uy, 'par', touch, 1 - Math.abs(dp), d); }
+  };
+  for (const w of f.walls || []) {
+    if (w.hidden || (ignore && ignore.has(w.id)) || (w.bulge && Math.abs(+w.bulge) >= 0.5)) continue;
+    const wx = w.b.x - w.a.x, wy = w.b.y - w.a.y, wl = Math.hypot(wx, wy);
+    if (wl < 1) continue;
+    const ux = wx / wl, uy = wy / wl;
+    if (dist(w.a, from) <= 1 || dist(w.b, from) <= 1) { testWall(w, ux, uy, true, 0); continue; }
+    const t = Math.max(0, Math.min(1, ((from.x - w.a.x) * wx + (from.y - w.a.y) * wy) / (wl * wl)));
+    const d = Math.hypot(from.x - (w.a.x + wx * t), from.y - (w.a.y + wy * t));
+    if (d > 800) continue;
+    if (near.length < 12) {
+      near.push({ w, ux, uy, d });
+      if (maxIdx < 0 || d > near[maxIdx].d) maxIdx = near.length - 1;
+    } else if (d < near[maxIdx].d) {
+      near[maxIdx] = { w, ux, uy, d };
+      maxIdx = 0;
+      for (let i = 1; i < near.length; i++) if (near[i].d > near[maxIdx].d) maxIdx = i;
+    }
+  }
+  if (!(best && best.touch)) for (let i = 0; i < near.length; i++) { const n = near[i]; testWall(n.w, n.ux, n.uy, false, n.d); }
+  return best;
 }
 function snapPt(p, from, e, ignore) {
   if (!ui.snap || (e && e.shiftKey)) return { x: p.x, y: p.y, hit: null };
@@ -700,20 +959,26 @@ function snapPt(p, from, e, ignore) {
     const dx = p.x - from.x, dy = p.y - from.y, l = Math.hypot(dx, dy);
     if (l < 1) return { x: from.x, y: from.y, hit: null };
     const step = gt === 'triangle' ? Math.PI / 6 : Math.PI / 12;
-    const a = Math.round(Math.atan2(dy, dx) / step) * step, ca = Math.cos(a), sa = Math.sin(a);
-    let L = gt === 'none' ? l : Math.max(g, rnd(l, g)), guides = [];
-    // açı ışını üzerinde bir referansın dikey/yatay hizasına denk gelen uzunluk varsa ona kilitlen
-    let bt = null, bdt = tol;
-    for (const o of refs) {
-      if (Math.abs(ca) > 0.01) { const t = (o.x - from.x) / ca; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'x' }; } }
-      if (Math.abs(sa) > 0.01) { const t = (o.y - from.y) / sa; if (t > 1 && Math.abs(t - l) < bdt) { bdt = Math.abs(t - l); bt = { t, o, axis: 'y' }; } }
+    // açı kilidinde de: eğik (adımın katı olmayan) bir duvara dik / paralel yön 15° adımının önüne geçer;
+    // dik plandaki yönler zaten adımın katı, orada kılavuz işareti çıkmaz (gürültü olmasın)
+    const m = snapWallGuide(f, from, dx / l, dy / l, ignore);
+    if (m) {
+      const k = Math.atan2(m.uy, m.ux) / step;
+      if (Math.abs(k - Math.round(k)) > 1e-3) { const res = snapRay(from, m.ux, m.uy, l, refs, tol, g, gt, 100); res.guide2 = { kind: m.kind, ref: m.id, at: from }; return res; }
     }
-    if (bt) { L = bt.t; guides = [{ from: bt.o, axis: bt.axis }]; }
-    let q = { x: from.x + ca * L, y: from.y + sa * L };
-    if (Math.abs(ca) < 1e-6) q.x = from.x; if (Math.abs(sa) < 1e-6) q.y = from.y;
-    if (bt) q[bt.axis] = bt.o[bt.axis];
-    else { q.x = Math.round(q.x * 10) / 10; q.y = Math.round(q.y * 10) / 10; }
-    return { ...q, hit: null, guides };
+    const a = Math.round(Math.atan2(dy, dx) / step) * step;
+    return snapRay(from, Math.cos(a), Math.sin(a), l, refs, tol, g, gt, 10);
+  }
+  if (from) {
+    const dx = p.x - from.x, dy = p.y - from.y, l = Math.hypot(dx, dy);
+    if (l >= 1) {
+      const m = snapWallGuide(f, from, dx / l, dy / l, ignore);
+      if (m) {
+        const res = snapRay(from, m.ux, m.uy, l, refs, tol, g, gt, 100);
+        res.guide2 = { kind: m.kind, ref: m.id, at: from };
+        return res;
+      }
+    }
   }
   // serbest / ızgara: x ve y ayrı ayrı en yakın referans hizasına kilitlenir (ikisi birden = iki köşenin kesişimi)
   const q = snapToGrid(p), guides = [];
@@ -726,6 +991,65 @@ function snapPt(p, from, e, ignore) {
   if (bx) { q.x = bx.x; guides.push({ from: bx, axis: 'x' }); }
   if (by) { q.y = by.y; guides.push({ from: by, axis: 'y' }); }
   return { ...q, hit: null, guides };
+}
+// Taşıma sırasında başlangıç X/Y eksenlerine, yapısal akslara ve hizalama kılavuzlarına tutunma (#242)
+function snapMoveDelta(anchor, rawDx, rawDy, e, ignore) {
+  const rawX = anchor.x + rawDx, rawY = anchor.y + rawDy;
+  if (!ui.snap || (e && e.shiftKey)) return { dx: rawDx, dy: rawDy, x: rawX, y: rawY, guides: [] };
+  const tol = 10 / view.z, f = F(), guides = [];
+  let x = rawX, y = rawY, lockX = false, lockY = false, origLockX = false, origLockY = false;
+  const ax0 = Math.abs(rawDx), ay0 = Math.abs(rawDy);
+  if (ax0 <= tol && ay0 > ax0) { x = anchor.x; lockX = true; origLockX = true; }
+  else if (ay0 <= tol && ax0 >= ay0 && ax0 > 0) { y = anchor.y; lockY = true; origLockY = true; }
+  // Yapısal akslar (dikey / yatay / eğik): hareket eden aksın kendisi hariç
+  const axes = (f && f.axes || []).filter(a => !a.hidden && a.a && a.b && dist(a.a, a.b) >= 1 && !(ignore && ignore.has(a.id)));
+  let bestVx = null, bestVd = tol, bestHy = null, bestHd = tol, bestDg = null, bestDd = tol;
+  for (const a of axes) {
+    const L = dist(a.a, a.b), ux = (a.b.x - a.a.x) / L, uy = (a.b.y - a.a.y) / L;
+    if (Math.abs(ux) < 1e-4) {
+      if (!lockX) { const d = Math.abs(rawX - a.a.x); if (d <= bestVd) { bestVd = d; bestVx = a; } }
+    } else if (Math.abs(uy) < 1e-4) {
+      if (!lockY) { const d = Math.abs(rawY - a.a.y); if (d <= bestHd) { bestHd = d; bestHy = a; } }
+    } else {
+      if (!lockX && !lockY) {
+        const t = (rawX - a.a.x) * ux + (rawY - a.a.y) * uy, qx = a.a.x + ux * t, qy = a.a.y + uy * t, d = Math.hypot(rawX - qx, rawY - qy);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, x: Math.round(qx * 100) / 100, y: Math.round(qy * 100) / 100, both: true }; }
+      } else if (lockX && !lockY) {
+        const iy = a.a.y + uy * ((x - a.a.x) / ux), d = Math.abs(rawY - iy);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, y: Math.round(iy * 100) / 100 }; }
+      } else if (lockY && !lockX) {
+        const ix = a.a.x + ux * ((y - a.a.y) / uy), d = Math.abs(rawX - ix);
+        if (d <= bestDd) { bestDd = d; bestDg = { a, x: Math.round(ix * 100) / 100 }; }
+      }
+    }
+  }
+  if (bestVx) { x = bestVx.a.x; lockX = true; guides.push({ from: bestVx.a, to: bestVx.b, axis: 'x', kind: 'axis' }); }
+  if (bestHy) { y = bestHy.a.y; lockY = true; guides.push({ from: bestHy.a, to: bestHy.b, axis: 'y', kind: 'axis' }); }
+  if (bestDg && (!bestVx && !bestHy || (bestDg.x != null && !lockX) || (bestDg.y != null && !lockY))) {
+    if (bestDg.both && !lockX && !lockY) { x = bestDg.x; y = bestDg.y; lockX = lockY = true; }
+    else if (bestDg.x != null && !lockX) { x = bestDg.x; lockX = true; }
+    else if (bestDg.y != null && !lockY) { y = bestDg.y; lockY = true; }
+    guides.push({ from: bestDg.a.a, to: bestDg.a.b, axis: 'diag', kind: 'axis' });
+  }
+  // Diğer nesnelerin köşeleriyle hizalama takibi (henüz kilitlenmemiş eksenlerde)
+  if (!lockX || !lockY) {
+    const refs = trackRefs(ignore, null);
+    let bx = null, by = null, dxb = tol, dyb = tol;
+    for (const o of refs) {
+      if (!lockX) { const ddx = Math.abs(rawX - o.x); if (ddx < dxb || (bx && ddx === dxb && Math.abs(rawY - o.y) < Math.abs(rawY - bx.y))) { dxb = ddx; bx = o; } }
+      if (!lockY) { const ddy = Math.abs(rawY - o.y); if (ddy < dyb || (by && ddy === dyb && Math.abs(rawX - o.x) < Math.abs(rawX - by.x))) { dyb = ddy; by = o; } }
+    }
+    if (bx) { x = bx.x; lockX = true; guides.push({ from: bx, axis: 'x', kind: 'track' }); }
+    if (by) { y = by.y; lockY = true; guides.push({ from: by, axis: 'y', kind: 'track' }); }
+  }
+  if (!lockX || !lockY) {
+    const sp = snapToGrid({ x: lockX ? x : rawX, y: lockY ? y : rawY });
+    if (!lockX) x = sp.x;
+    if (!lockY) y = sp.y;
+  }
+  if (origLockX && Math.abs(y - anchor.y) > 0.5) guides.unshift({ from: { x: anchor.x, y: anchor.y }, to: { x, y }, axis: 'x', kind: 'orig' });
+  if (origLockY && Math.abs(x - anchor.x) > 0.5) guides.unshift({ from: { x: anchor.x, y: anchor.y }, to: { x, y }, axis: 'y', kind: 'orig' });
+  return { dx: x - anchor.x, dy: y - anchor.y, x, y, guides };
 }
 function wallNear(p, maxD = 40, ok = null) {
   let best = null;
@@ -1168,7 +1492,8 @@ function setWallType(w, v) {
     if (was ? w.t === old.t : w.t > 15) w.t = spec.t;
   }
   else if (was) { if (w.h < 150) w.h = curFloorH(); if (w.t < 10) w.t = v === 'curtain' ? 10 : P.wallT; }
-  if (v !== 'curtain') { delete w.mul; delete w.mulN; }
+  if (v !== 'curtain') { delete w.mul; delete w.mulN; delete w.tr; delete w.trN; delete w.trY; }
+  if (v !== 'solid') { delete w.comp; delete w.vf; }
   if (isLowWall(w)) delete w.top;
   if (v !== 'railing') delete w.rs;
   if (v !== 'fence') delete w.fs;
@@ -1193,7 +1518,7 @@ function mkOp(def, wall, d) {
   }
   return o;
 }
-function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
+function mkFurn(def, x, y, rot = 0) { const o = { id: uid(), type: def.id, name: itemName(def), icon: def.icon, k: def.k, w: def.w, d: def.d, h: def.h, color: def.color, x, y, rot, label: '' }; if (def.k === 'poly' && def.pts) o.pts = JSON.parse(JSON.stringify(def.pts)); if (CAT_PARTS[def.id]) { o.parts = CAT_PARTS[def.id](def.w, def.d, def.h); o.pbase = { w: def.w, d: def.d, h: def.h }; o.partsV = PARTS_V; } if (def.extra) for (const k in def.extra) if (k !== 'pts') o[k] = JSON.parse(JSON.stringify(def.extra[k])); if (o.elev == null && CAT_ELEV[def.id]) o.elev = CAT_ELEV[def.id]; if (o.elev == null && ((LIGHT_DEFS[def.id] && LIGHT_DEFS[def.id].mount === 'ceil') || def.id === 'beam')) { o.mount = 'ceil'; o.elev = ceilElev(o, curFloorH()); } if (o.k === 'roof' && !Array.isArray(o.faces)) roofDefaults(o); cleanParts(o); return o; }
 // yeni parametrik çatı (#115): beşik, 30°, kiremit; duvarların üstünde (kat yüksekliği); hazır ayarın kendi alanları korunur
 // çatıyı bu kattaki dolu duvarların dış hattına oturt (#115): çatının kendi açısında sınır kutusu (duvar kalınlığı dahil), yükseklik = en yüksek duvar üstü
 function roofFitWalls(o, f = F(), dz = 0) {
@@ -1297,6 +1622,17 @@ function deleteSel() {
   if (del.length < ids.length) lockToast(ids.length - del.length);
   if (!del.length) return;
   deleteIds(del); commit(); refresh(); if (ui.view3d && T3) schedBuild3D();
+  if (del.length === ids.length) delUndoToast(del.length); // kilit uyarısı varsa o görünür kalsın
+}
+// Silme sonrası "Silindi · Geri al" (dokunmatikte Ctrl+Z yok). Düğme yalnızca geçmiş o silmedeyken geri alır:
+// arada başka bir değişiklik yapıldıysa ya da başka sekmeye geçildiyse yanlış adımı geri almaz. Dizin değil anlık görüntü
+// karşılaştırılır: geçmiş 150'de dolunca hi her commit'te aynı kalır. Canlı odada geri alma kişiye özel yığındır.
+function delUndoToast(n) {
+  const snap = hist[hi], proj = P, live = typeof collab !== 'undefined' && collab.room;
+  toast(n > 1 ? L(`${n} öğe silindi`, `${n} items deleted`) : L('Silindi', 'Deleted'), { label: L('↶ Geri al', '↶ Undo'), fn: () => {
+    if (live || (P === proj && hist[hi] === snap)) undo(); // restore() 3B'yi de yeniden kurar
+    else toast(L('Plan o zamandan beri değişti: geçmişten geri alın (Ctrl+Z)', 'The plan changed since then: undo from history (Ctrl+Z)'));
+  } });
 }
 
 /* ---------- Duvar uzunluğunu sayıyla değiştirme (issue #36) ----------
@@ -1318,6 +1654,107 @@ function applyWallLength(w, len, ek = wallFree(w), conn = ui.connWalls, f = F())
       op.d = clamp(op.d, Math.min(op.w / 2, L1 / 2), Math.max(L1 - op.w / 2, L1 / 2));
     }
   }
+  return true;
+}
+/* İki duvar arası mesafe ve açı: paralel düz duvar çiftlerinde eksen / net aralık, kesişenlerde aradaki açı.
+   İkinci duvar taşınır / döner; bitişik duvar uçları (1 cm içinde) ve kapı/pencereler birlikte güncellenir. */
+function wallPairGeom(w1, w2) {
+  if (!w1 || !w2 || w1 === w2 || wallArc(w1) || wallArc(w2)) return null;
+  const L1 = Math.hypot(w1.b.x - w1.a.x, w1.b.y - w1.a.y), L2 = Math.hypot(w2.b.x - w2.a.x, w2.b.y - w2.a.y);
+  if (L1 < 0.01 || L2 < 0.01) return null;
+  const u1 = { x: (w1.b.x - w1.a.x) / L1, y: (w1.b.y - w1.a.y) / L1 };
+  const u2 = { x: (w2.b.x - w2.a.x) / L2, y: (w2.b.y - w2.a.y) / L2 };
+  const parallel = Math.atan2(Math.abs(u1.x * u2.y - u1.y * u2.x), Math.abs(u1.x * u2.x + u1.y * u2.y)) * 180 / Math.PI < 0.5;
+  let k1 = null, pivotKey = null, bestD = 1;
+  for (const a of ['a', 'b']) for (const b of ['a', 'b']) { const d = dist(w1[a], w2[b]); if (d < bestD) { bestD = d; k1 = a; pivotKey = b; } }
+  const shared = pivotKey != null;
+  if (!shared) pivotKey = segProj(w2.a, w1.a, w1.b).d <= segProj(w2.b, w1.a, w1.b).d ? 'a' : 'b';
+  const fk = pivotKey === 'a' ? 'b' : 'a';
+  const d2 = { x: (w2[fk].x - w2[pivotKey].x) / L2, y: (w2[fk].y - w2[pivotKey].y) / L2 };
+  let d1;
+  if (shared) {
+    const ok1 = k1 === 'a' ? 'b' : 'a';
+    d1 = { x: (w1[ok1].x - w1[k1].x) / L1, y: (w1[ok1].y - w1[k1].y) / L1 };
+  } else {
+    d1 = (u1.x * d2.x + u1.y * d2.y) >= 0 ? u1 : { x: -u1.x, y: -u1.y };
+  }
+  const angle = Math.atan2(Math.abs(d1.x * d2.y - d1.y * d2.x), d1.x * d2.x + d1.y * d2.y) * 180 / Math.PI;
+  return { L1, L2, u1, d1, d2, parallel, shared, pivotKey, fk, angle };
+}
+function wallPairInfo(w1, w2) {
+  const g = wallPairGeom(w1, w2);
+  if (!g) return null;
+  const n1x = -g.u1.y, n1y = g.u1.x;
+  const mx = (w2.a.x + w2.b.x) / 2, my = (w2.a.y + w2.b.y) / 2;
+  const centre = Math.abs((mx - w1.a.x) * n1x + (my - w1.a.y) * n1y);
+  const clear = centre - ((+w1.t || 0) + (+w2.t || 0)) / 2;
+  return { parallel: g.parallel, centre, clear, angle: g.angle, pivotKey: g.pivotKey, shared: g.shared };
+}
+// Taşınacak uçlara değen kilitli bir duvar var mı? (varsa köşe açılmasın diye düzenleme reddedilir)
+function wallPairLinkLocked(f, w1, w2, olds) {
+  if ((typeof ui !== 'undefined' && ui.connWalls === false) || !f || !Array.isArray(f.walls)) return false;
+  return f.walls.some(o => o !== w1 && o !== w2 && isLocked(o) && ['a', 'b'].some(k => olds.some(q => dist(o[k], q) < 1)));
+}
+function moveWallPairLinks(f, w1, w2, moves) {
+  const conn = typeof ui === 'undefined' || ui.connWalls !== false;
+  const moved = [];
+  if (conn && f && Array.isArray(f.walls)) {
+    for (const o of f.walls) {
+      if (o === w1 || o === w2 || isLocked(o)) continue;
+      for (const k of ['a', 'b']) {
+        const m = moves.find(q => dist(o[k], q.old) < 1);
+        if (m) moved.push({ w: o, k, L0: wLen(o), np: m.np });
+      }
+    }
+  }
+  for (const m of moved) {
+    m.w[m.k] = { x: m.np.x, y: m.np.y };
+    const L1 = wLen(m.w);
+    for (const op of f.ops || []) if (op.wall === m.w.id) {
+      if (m.k === 'a') op.d += L1 - m.L0;
+      op.d = clamp(op.d, Math.min(op.w / 2, L1 / 2), Math.max(L1 - op.w / 2, L1 / 2));
+    }
+  }
+}
+function applyWallPairDistance(w1, w2, val, clear, f = F()) {
+  if (val === '' || val == null || typeof val === 'boolean') return false;
+  val = +val;
+  if (!Number.isFinite(val) || val < 0) return false;
+  if (isLocked(w1) || isLocked(w2)) return false;
+  const g = wallPairGeom(w1, w2);
+  if (!g || !g.parallel) return false;
+  const target = clear ? val + ((+w1.t || 0) + (+w2.t || 0)) / 2 : val;
+  const n1x = -g.u1.y, n1y = g.u1.x;
+  const mx = (w2.a.x + w2.b.x) / 2, my = (w2.a.y + w2.b.y) / 2;
+  const curSigned = (mx - w1.a.x) * n1x + (my - w1.a.y) * n1y;
+  const side = curSigned >= 0 ? 1 : -1;
+  const delta = side * target - curSigned;
+  const dx = n1x * delta, dy = n1y * delta, r2 = q => Math.round(q * 100) / 100;
+  const oldA = { x: w2.a.x, y: w2.a.y }, oldB = { x: w2.b.x, y: w2.b.y };
+  if (wallPairLinkLocked(f, w1, w2, [oldA, oldB])) return false;
+  const na = { x: r2(w2.a.x + dx), y: r2(w2.a.y + dy) };
+  const nb = { x: r2(w2.b.x + dx), y: r2(w2.b.y + dy) };
+  w2.a = na; w2.b = nb;
+  moveWallPairLinks(f, w1, w2, [{ old: oldA, np: na }, { old: oldB, np: nb }]);
+  return true;
+}
+function applyWallPairAngle(w1, w2, deg, f = F()) {
+  if (deg === '' || deg == null || typeof deg === 'boolean') return false;
+  deg = +deg;
+  if (!Number.isFinite(deg) || deg < 0 || deg > 180) return false;
+  if (isLocked(w1) || isLocked(w2)) return false;
+  const g = wallPairGeom(w1, w2);
+  if (!g || (!g.shared && deg > 90)) return false; // kesişen (ortak ucu olmayan) doğrular arasında açı 0–90°
+  const pv = w2[g.pivotKey], oldFree = { x: w2[g.fk].x, y: w2[g.fk].y };
+  if (wallPairLinkLocked(f, w1, w2, [oldFree])) return false;
+  const cross = g.d1.x * g.d2.y - g.d1.y * g.d2.x;
+  const side = Math.abs(cross) < 1e-6 ? 1 : (cross > 0 ? 1 : -1);
+  const rad = side * deg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad), r2 = q => Math.round(q * 100) / 100;
+  const nx = g.d1.x * c - g.d1.y * s, ny = g.d1.x * s + g.d1.y * c;
+  const np = { x: r2(pv.x + nx * g.L2), y: r2(pv.y + ny * g.L2) };
+  w2[g.fk] = np;
+  if (Array.isArray(w2.angles) && w2.angles.length) { const i = clamp(w2.posIdx ?? 0, 0, w2.angles.length - 1); w2.posIdx = i; w2.angles[i] = wallDeg(w2); } // menteşeli: tıklayınca eski açıya dönmesin
+  moveWallPairLinks(f, w1, w2, [{ old: oldFree, np }]);
   return true;
 }
 // Tuvaldeki duvar ölçü yazısına tıklayınca yerinde sayı kutusu
@@ -1364,10 +1801,17 @@ function wallCuts(w, f = F()) {
 const wallPt = (w, s) => { const L = wLen(w) || 1; return { x: w.a.x + (w.b.x - w.a.x) * s / L, y: w.a.y + (w.b.y - w.a.y) * s / L }; };
 // Duvarı a ucundan s cm'de ikiye böler; s'nin ötesindeki açıklıklar yeni parçaya geçer
 // #202: eğri duvarı kirişin t oranında (yay açısında) iki yaya böl; her yarı kendi sehimini alır, açıklıklar yay boyunca taşınır
+// bölünen duvarın yüz doku başlangıcı (#249): yeni parça s cm ileriden başlar, desen kesintisiz sürer
+function splitWallTx(w, nw, s) {
+  for (const i of [1, 2]) { const t = w['tx' + i]; if (!t) continue; nw['tx' + i] = { a: t.a, x: t.x - s, y: t.y }; cleanTx(nw, 'tx' + i); }
+}
 function splitArcAt(w, s, f) {
   const A = wallArc(w), t = clamp(s / (wLen(w) || 1), 0, 1), m = arcAt(A, A.len * t), dm = A.len * t, sg = Math.sign(A.s);
   const sag = th => sg * A.r * (1 - Math.cos(Math.abs(th) / 2)), nw = mkWall(m, w.b);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'trY', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = Array.isArray(w[k]) ? w[k].slice() : w[k];
+  splitWallTx(w, nw, dm);
+  if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
+  if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = { x: m.x, y: m.y }; delete w.top; f.walls.push(nw); setBulge(w, sag(A.sweep * t)); setBulge(nw, sag(A.sweep * (1 - t)));
   f.ops.forEach(op => { if (op.wall === w.id && op.d > dm) { op.wall = nw.id; op.d -= dm; } });
   return nw;
@@ -1375,7 +1819,10 @@ function splitArcAt(w, s, f) {
 function splitWallAt(w, s, f = F()) {
   if (isCurved(w)) return splitArcAt(w, s, f);
   const m = wallPt(w, s), nw = mkWall(m, w.b), L0 = wLen(w), tA = wallTopSub(w, 0, s), tB = wallTopSub(w, s, L0);
-  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = w[k];
+  for (const k of ['t', 'h', 'wt', 'color', 'c1', 'c2', 'f1', 'f2', 'mul', 'mulN', 'tr', 'trN', 'trY', 'rs', 'fs', 'elev']) if (w[k] != null) nw[k] = Array.isArray(w[k]) ? w[k].slice() : w[k];
+  splitWallTx(w, nw, s);
+  if (Array.isArray(w.comp)) nw.comp = w.comp.map(l => Object.assign({}, l));
+  if (w.vf) nw.vf = JSON.parse(JSON.stringify(w.vf));
   w.b = m; f.walls.push(nw); setWallTop(w, tA); setWallTop(nw, tB);
   f.ops.forEach(op => { if (op.wall === w.id && op.d > s) { op.wall = nw.id; op.d -= s; } });
   return nw;
@@ -1871,11 +2318,17 @@ function drawPreview() {
     }
   }
   if (cur && cur.guides && cur.guides.length && (ui.drag || tool !== 'select')) {
-    // nokta takibi kılavuzları: referans köşeden imlece kesikli çizgi + halka
-    const gc = C.lt ? '#0891b2' : '#22d3ee';
+    // nokta takibi ve taşıma eksen kılavuzları (#16, #242): pal() renkleri
+    const gc = C.guide || C.accent;
     for (const gd of cur.guides) {
-      s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${cur.x}" y2="${cur.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
-      s += `<circle cx="${gd.from.x}" cy="${gd.from.y}" r="${5 / z}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      if (gd.kind === 'axis' && gd.to) {
+        s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${gd.to.x}" y2="${gd.to.y}" stroke="${ac}" stroke-opacity=".85" stroke-width="${1.6 / z}" stroke-dasharray="${7 / z} ${4 / z}" pointer-events="none"/>`;
+        s += `<circle cx="${cur.x}" cy="${cur.y}" r="${5 / z}" fill="none" stroke="${ac}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      } else {
+        const to = gd.to || cur;
+        s += `<line x1="${gd.from.x}" y1="${gd.from.y}" x2="${to.x}" y2="${to.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
+        s += `<circle cx="${gd.from.x}" cy="${gd.from.y}" r="${(gd.kind === 'orig' ? 4 : 5) / z}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+      }
     }
   }
   if (tool === 'draft' && ui.dr && ui.dr.pts.length && cur) {
@@ -1952,6 +2405,32 @@ function drawPreview() {
     s += `<circle cx="${a.x}" cy="${a.y}" r="${4 / z}" fill="${ac}" pointer-events="none"/>`;
   }
   if (tool === 'calib' && ui.calib && cur) s += `<line x1="${ui.calib.x}" y1="${ui.calib.y}" x2="${cur.x}" y2="${cur.y}" stroke="#e11d48" stroke-width="${2 / z}"/>`;
+  // yalnızca çizim / sürükleme sürerken (iptal sonrası eski işaret kalmasın)
+  if (cur && cur.guide2 && (ui.drag || ui.draw || ui.secStart || ui.dimStart || ui.calib || ui.mAxis || (ui.polyPts && ui.polyPts.length) || (ui.dr && ui.dr.pts && ui.dr.pts.length))) {
+    // dik / paralel çizim kılavuzları: pal().guide rengiyle köşe işareti veya "∥" etiketi
+    const g2 = cur.guide2, at = g2.at, rw = at && F().walls.find(w => w.id === g2.ref), gc = C.guide || C.accent;
+    if (rw) {
+      const nl = dist(at, cur), wl = dist(rw.a, rw.b);
+      if (nl > 1 && wl > 1) {
+        const ux = (cur.x - at.x) / nl, uy = (cur.y - at.y) / nl;
+        if (g2.kind === 'perp') {
+          let vx = (rw.b.x - rw.a.x) / wl, vy = (rw.b.y - rw.a.y) / wl;
+          if ((rw.a.x + rw.b.x) / 2 - at.x !== 0 || (rw.a.y + rw.b.y) / 2 - at.y !== 0) {
+            if (((rw.a.x + rw.b.x) / 2 - at.x) * vx + ((rw.a.y + rw.b.y) / 2 - at.y) * vy < 0) { vx = -vx; vy = -vy; }
+          }
+          const sz = 12 / z, p1x = at.x + ux * sz, p1y = at.y + uy * sz, p2x = p1x + vx * sz, p2y = p1y + vy * sz, p3x = at.x + vx * sz, p3y = at.y + vy * sz;
+          s += `<polyline points="${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}" fill="none" stroke="${gc}" stroke-width="${1.6 / z}" pointer-events="none"/>`;
+        } else if (g2.kind === 'par') {
+          let nx = -uy, ny = ux;
+          if (ny < 0 || (Math.abs(ny) < 1e-6 && nx < 0)) { nx = -nx; ny = -ny; }
+          const off = (tool === 'wall' ? P.wallT / 2 : 0) + 14 / z;
+          const lx = (at.x + cur.x) / 2 + nx * off, ly = (at.y + cur.y) / 2 + ny * off;
+          s += `<line x1="${rw.a.x}" y1="${rw.a.y}" x2="${rw.b.x}" y2="${rw.b.y}" stroke="${gc}" stroke-width="${1.3 / z}" stroke-dasharray="${5 / z} ${4 / z}" pointer-events="none"/>`;
+          s += `<text x="${lx}" y="${ly}" font-size="${13 / z}" font-weight="700" fill="${gc}" stroke="${C.halo}" stroke-width="${3 / z}" paint-order="stroke" text-anchor="middle" dominant-baseline="central" pointer-events="none">∥</text>`;
+        }
+      }
+    }
+  }
   if ((tool === 'pen' || tool === 'shape') && ui.pen) {
     const pts = ui.pen.pts.concat(ui.raw ? [{ x: ui.raw.x, y: ui.raw.y }] : []);
     if (pts.length > 1) s += `<polyline points="${pts.map(p => p.x + ',' + p.y).join(' ')}" fill="none" stroke="${ac}" stroke-opacity=".7" stroke-width="${Math.max(2 / z, 4)}" stroke-linecap="round" stroke-linejoin="round"/>`;

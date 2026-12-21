@@ -113,6 +113,7 @@
           <g id="gFurn"></g><g id="gDims"></g><g id="gTexts"></g><g id="gSketch"></g><g id="gSel"></g><g id="gPv"></g>
         </g>
       </svg>
+      <svg id="cvLive" aria-hidden="true"><g id="worldLive"><g id="gLive"></g></g></svg>
       <div id="v3d">
         <label class="ctl3d" for="s3dFloor"><span id="lbl3dFloor">Kat</span>
           <select id="s3dFloor"></select>
@@ -127,12 +128,18 @@
           <button class="btn" id="b3dLive" type="button">🌤</button>
           <button class="btn" id="b3dNight" type="button">🌙</button>
           <button class="btn" id="b3dLights" type="button">💡</button>
+          <button class="btn" id="b3dCut" type="button">✂️</button>
           <button class="btn" id="b3dIso" type="button">◇</button>
           <button class="btn" id="b3dProj" type="button">△</button>
           <button class="btn" id="b3dN" type="button">K</button>
           <button class="btn" id="b3dE" type="button">D</button>
           <button class="btn" id="b3dS" type="button">G</button>
           <button class="btn" id="b3dW" type="button">B</button>
+          <select id="s3dLowPow" aria-label="Pil tasarrufu">
+            <option value="auto">🔋 Otomatik</option>
+            <option value="on">🔋 Açık</option>
+            <option value="off">🔋 Kapalı</option>
+          </select>
         </div>
       </div>
       <div id="vElev">
@@ -143,6 +150,9 @@
             <select id="elevPlaceSel"></select>
             <button class="btn sm" id="bElevPlace" type="button">＋</button>
             <button class="btn sm" id="bElevFurn" type="button">🛋</button>
+            <button class="btn sm" id="bElevMode" type="button">CAD</button>
+            <button class="btn sm" id="bElevSvg" type="button">⬇ SVG</button>
+            <button class="btn sm" id="bElevPng" type="button">⬇ PNG</button>
             <button class="btn sm" id="bElevFit" type="button">⤢</button>
             <button class="btn sm" id="bElevClose" type="button">✕</button>
           </div>

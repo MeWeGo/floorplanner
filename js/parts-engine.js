@@ -21,7 +21,7 @@ const PART_TYPES = ['box', 'cyl', 'sphere', 'extrude'];
 const PART_ALIAS = Object.assign(Object.create(null), { box: 'box', cube: 'box', cyl: 'cyl', cylinder: 'cyl', sphere: 'sphere', sph: 'sphere', ball: 'sphere', extrude: 'extrude', prism: 'extrude' }); // no prototype keys ("constructor")
 const PART_MATS = ['matte', 'gloss', 'metal', 'glass', 'mirror', 'wood', 'fabric', 'leather', 'stone', 'marble', 'ceramic', 'chrome', 'plastic', 'rubber', 'foliage'];
 const partMatOk = v => PART_MATS.includes(v) || (typeof v === 'string' && /^tex:[\w-]{1,32}$/.test(v)); // tex:<id> = project texture
-const PARTS_MAX = 64, PARTS_SOFT = 40;
+const PARTS_MAX = 256, PARTS_SOFT = 128;
 /* light parts: light = point (bulb) | spot (downward cone) | strip (LED strip). Optional lm (lumens 100–10000), lk (Kelvin
    2200–6500, default 2700), lcol (#rrggbb, wins over lk), beam (spot angle 10–120°). The item's lon: 0 switches them all off. */
 const PART_LIGHTS = ['point', 'spot', 'strip'];

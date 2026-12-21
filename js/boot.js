@@ -111,6 +111,19 @@ function applyLangUI() {
   if ($('#b3dFloors')) $('#b3dFloors').title = L('Katları ayrı ayrı göster / gizle · 3B detay', 'Show / hide individual floors · 3D detail');
   if ($('#b3dNight')) $('#b3dNight').title = L('🌙 Gece / gündüz: gece gökyüzü, ay ışığı ve yanan lambalar (canlı gerçekçi görünüm)', '🌙 Night / day: night sky, moonlight and the lamps on (live realistic view)');
   if ($('#b3dLights')) $('#b3dLights').title = L('💡 Gündüz ışıkları: gündüz lambaları aç / kapat (varsayılan kapalı)', '💡 Daytime lights: turn lamps on / off by day (off by default)');
+  if ($('#b3dCut')) $('#b3dCut').title = L('Duvar kesiti: kamera ile odalar arasındaki duvarları gizle', 'Cutaway: hide the walls between the camera and the rooms');
+  if ($('#s3dLowPow')) {
+    const lp = $('#s3dLowPow');
+    lp.title = L('Pil tasarrufu: Otomatik / Açık / Kapalı (3B çözünürlük, ayna ve 30 fps sınırı)', 'Battery saver: Auto / On / Off (3D pixel ratio, mirrors & 30 fps cap)');
+    lp.setAttribute('aria-label', L('Pil tasarrufu', 'Battery saver'));
+    if (lp.options.length >= 3) {
+      lp.options[0].textContent = L('🔋 Otomatik', '🔋 Auto');
+      lp.options[1].textContent = L('🔋 Açık', '🔋 On');
+      lp.options[2].textContent = L('🔋 Kapalı', '🔋 Off');
+    }
+    syncLowPowUI();
+  }
+  syncCutUI();
   if ($('#b3dLive')) $('#b3dLive').title = L('🌤 Canlı gerçekçi görünüm: gökyüzü, güneş ve gölgeyle gez / yürü (güneş: 🎨 Render stüdyosu)', '🌤 Live realistic view: orbit / walk with sky, sun and shadows (sun: 🎨 Render studio)');
   if ($('#b3dStudio')) $('#b3dStudio').title = L('🎨 Render stüdyosu: stil, güneş, çözünürlük', '🎨 Render studio: style, sun, resolution');
   for (const [id, k, tr, en] of [['b3dN', 'north', 'K', 'N'], ['b3dE', 'east', 'D', 'E'], ['b3dS', 'south', 'G', 'S'], ['b3dW', 'west', 'B', 'W']]) if ($('#' + id)) { $('#' + id).textContent = L(tr, en); $('#' + id).title = L(...ELEV_NAMES[k]); }
@@ -168,7 +181,7 @@ $('#bPng').onclick = e => (ui.view3d ? export3DRender(e && e.shiftKey) : exportP
 $('#bSvg').onclick = () => download(fname('svg'), new Blob([exportSvg().svg], { type: 'image/svg+xml' }));
 $('#b2d').onclick = () => { ui.outline = false; show3D(false); syncViewSwitch(); render(); };
 if ($('#bCad')) $('#bCad').onclick = () => setOutline(true);
-$('#b3d').onclick = () => show3D(true);
+$('#b3d').onclick = () => enter3DBusy();
 elevBindDom();
 $('#s3dFloor').onchange = () => { const v = $('#s3dFloor').value; if (v !== 'custom') v3dOnly(v); sync3DFloors(); if (T3 && T3.walk) walkToFloor(v3dShown(P.floors[T3.walk.fi] || {}) ? T3.walk.fi : walkFloorIdx()); if (T3 && ui.view3d) build3D(true); };
 if ($('#b3dFloors')) $('#b3dFloors').onclick = () => v3dListToggle();
@@ -187,6 +200,9 @@ if ($('#b3dLights')) $('#b3dLights').onclick = () => {
   if (ui.live3d && ui.studio && ui.studio.alt < 6) toast(L('Gece ışıklar otomatik açık · tek tek kapatmak için lambaya tıklayın', 'Lights are automatically on at night · click a lamp to switch it individually'));
   else setDayLights(!ui.dayLights);
 };
+if ($('#b3dCut')) $('#b3dCut').onclick = () => setCut3D(!ui.cut3d);
+if ($('#s3dLowPow')) $('#s3dLowPow').onchange = e => setLowPower3D(e.target.value);
+syncCutUI(); syncLowPowUI();
 syncLiveUI();
 $('#bLang').onclick = () => setLang(isEN() ? 'tr' : 'en');
 $('#bTheme').onclick = () => {
@@ -233,6 +249,12 @@ $('#sGridType').onchange = e => {
 $('#fileOpen').onchange = e => { openPlanFile(e.target.files[0]); e.target.value = ''; };
 /* Plan dosyası aç: .json (kendi biçimimiz) ya da .ifc (Revit / ArchiCAD / BIM dışa aktarımı, IFC-IMPORT bloğu).
    Her ikisi de yeni sekmeye açılır (newTabSlot), mevcut iş korunur. Dosyayı tuvale sürükleyip bırakmak da aynı yoldan geçer. */
+function openPlanInNewTab(o, msg) {
+  freshIdIfTaken(o);
+  newTabSlot();
+  loadProject(o, msg);
+  closeModal();
+}
 function openPlanFile(file) {
   if (!file) return;
   const ifc = /\.ifc$/i.test(file.name), dxf = /\.dxf$/i.test(file.name);
@@ -242,18 +264,20 @@ function openPlanFile(file) {
   if (dxf) { // baytlar okunur: eski DXF'ler UTF-8 değil, $DWGCODEPAGE kod sayfasındadır (dxfDecode)
     toast(L('DXF okunuyor…', 'Reading DXF…'));
     const rb = new FileReader();
-    rb.onload = () => setTimeout(() => { try { importDxfText(dxfDecode(new Uint8Array(rb.result)), file.name); } catch (er) { toast(L('DXF açılamadı: ', 'Could not open DXF: ') + dxfErr(er)); } }, 30);
+    rb.onload = () => withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
+      try { importDxfText(dxfDecode(new Uint8Array(rb.result)), file.name); } catch (er) { toast(L('DXF açılamadı: ', 'Could not open DXF: ') + dxfErr(er)); }
+    });
     rb.onerror = () => toast(L('Dosya okunamadı: ', 'Could not read the file: ') + file.name);
     rb.readAsArrayBuffer(file); return;
   }
   const r = new FileReader();
-  r.onload = () => setTimeout(() => { // toast'un görünmesi için bir kare bekle
+  r.onload = () => withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
     try {
       if (ifc) { importIfcText(r.result, file.name); return; }
       const o = JSON.parse(r.result); if (!o.floors) throw new Error(L('geçersiz dosya', 'invalid file'));
-      freshIdIfTaken(o); newTabSlot(); loadProject(o, L('Dosya açıldı', 'File opened')); closeModal();
+      openPlanInNewTab(o, L('Dosya açıldı', 'File opened'));
     } catch (er) { toast(L('Dosya açılamadı: ', 'Could not open file: ') + er.message); }
-  }, 30);
+  });
   r.onerror = () => toast(L('Dosya okunamadı: ', 'Could not read the file: ') + file.name);
   r.readAsText(file);
 }

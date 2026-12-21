@@ -129,9 +129,10 @@ test('(5) evaluate texIdOf, finishKind, finishPat with stubs (FLOORS, a P with t
   assert.strictEqual(finishPat('water'), 'p-water');
 
   assert.match(fnSrc('roomSvg'), /finishKind\(r\.floor\)/);
-  assert.match(fnSrc('roomSvg'), /finishPat\(/);
+  assert.match(fnSrc('roomSvg'), /finishPolySvg\(/);
+  assert.match(fnSrc('finishPolySvg'), /finishPat\(/);
   assert.match(fnSrc('slabSvg'), /finishKind\(s\.floor\)/);
-  assert.match(fnSrc('slabSvg'), /finishPat\(/);
+  assert.match(fnSrc('slabSvg'), /finishPolySvg\(/);
 });
 
 test('(6) evaluate bundleTextures and absorbTextures with stubbed TEX/cacheTex/dbPut: bundle adds texData only for known textures, absorb removes texData from the object, rejects non data:image values and bad ids', () => {

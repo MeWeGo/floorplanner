@@ -150,7 +150,7 @@ function revitExport(proj = P) {
       }
     });
     { // arsa / dış zeminler (#150): plan çokgeni (fit) + üst kot (toprak / arazi + 2 cm + bordür)
-      const pl0 = groundP(P).plinth, zs = proj.floors.flatMap(f => visFloor(f).zones || []).filter(z => z.pts && z.pts.length > 2);
+      const pl0 = groundP(P).plinth, zs = proj.floors.flatMap(f => visFloor(f).zones || []).filter(z => z.pts && z.pts.length > 2 && z.zt !== 'cut'); // kazı bölgesi IFC'ye gitmez (#243)
       if (zs.length) out.site = zs.map(z => { const c = polyCentroid(z.pts), top = (terrainObj() ? terrainZ(c.x, c.y) : -pl0) + (z.zt === 'parcel' ? 0 : 2 + (+z.curb || 0)); return { id: z.id, zt: z.zt, name: z.name || '', loop: z.pts.map(pt), top: rvFt(top), t: rvFt(2 + (+z.curb || 0)), finish: zoneFinish(z), color: z.color || '' }; });
     }
     const to = terrainObj(); // arazi (#149): üçgenler, gerçek kotlar
@@ -469,10 +469,15 @@ function projCardsHtml(list, loc) {
   return names.map(g => sect(g, esc(g), groupColor(g))).join('') + (by.has('') ? sect('', L('Grupsuz', 'No group'), 'var(--muted)') : '');
 }
 async function projectsModal() {
+  const title = `📁 ${L('Projelerim', 'My Projects')}`;
+  // pencere hemen açılır (iskelet kartlarla); kayıtlar okunup küçük resimler çizilince dolar. Zaten açıksa eski içerik kalır.
+  if (ui.modal !== 'projects') { openModal(`<h2>${title} <button class="btn sm" data-close>✕</button></h2>${skelHtml('card', 3)}`, 'projects'); await afterPaint(); }
+  if (ui.modal !== 'projects') return;
   let list = [];
   try { list = await dbGetAll('projects'); list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); } catch (e) { }
+  if (ui.modal !== 'projects') return; // beklerken kapatıldı
   const loc = isEN() ? 'en-US' : 'tr-TR';
-  openModal(`<h2>📁 ${L('Projelerim', 'My Projects')} <span class="muted" style="font-size:12px;font-weight:400">(IndexedDB + JSON)</span> <button class="btn sm" data-close>✕</button></h2>
+  openModal(`<h2>${title} <span class="muted" style="font-size:12px;font-weight:400">(IndexedDB + JSON)</span> <button class="btn sm" data-close>✕</button></h2>
   <div class="row">
     <button class="btn primary" id="mSave">💾 ${L('Aktif projeyi kaydet', 'Save active project')} (“${esc(P.name)}”)</button>
     <button class="btn" id="mJson">⬇ ${L('JSON indir', 'Download JSON')}</button>
@@ -487,7 +492,9 @@ async function projectsModal() {
   $('#mSync').onclick = syncModal;
   $('#modal').querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
     const it = list[+b.dataset.open];
-    if (it) { newTabSlot(); loadProject(freshIdIfTaken(JSON.parse(JSON.stringify(it.project))), isEN() ? `Opened “${it.name}”` : `“${it.name}” açıldı`); closeModal(); }
+    if (it) withBusy(L('Proje açılıyor…', 'Opening the project…'), () => {
+      newTabSlot(); loadProject(freshIdIfTaken(JSON.parse(JSON.stringify(it.project))), isEN() ? `Opened “${it.name}”` : `“${it.name}” açıldı`); closeModal();
+    }).catch(er => toast(L('Proje açılamadı: ', 'Could not open project: ') + er.message));
   });
   $('#modal').querySelectorAll('[data-dl]').forEach(b => b.onclick = () => {
     const it = list[+b.dataset.dl];
@@ -1135,7 +1142,7 @@ function gdSectionHtml() {
   const st = P && gdState()[P.id], want = P && gdWanted(P.id);
   const stat = !want ? L('bu proje eşitlenmiyor', 'this project is not synced') : gd.status === 'busy' ? L('eşitleniyor…', 'syncing…') : st ? L('bu proje eşitlendi', 'this project is synced') + (gd.last ? ' • ' + new Date(gd.last).toLocaleTimeString(loc, { timeStyle: 'short' }) : '')
     : (P && isPristine(P) ? L('boş proje — çizince kaydedilir', 'empty project — saved once you draw') : L('bu proje henüz Drive’da değil', 'this project is not in Drive yet'));
-  const list = gd.list == null ? `<p class="muted">${L('Yükleniyor…', 'Loading…')}</p>` : gd.list.length ? `<div class="gd-list">${gd.list.map(f => {
+  const list = gd.list == null ? skelHtml('row', 3) : gd.list.length ? `<div class="gd-list">${gd.list.map(f => {
     const open = P && f.appProperties && f.appProperties.fpId === P.id;
     return `<div class="gd-row"><span>📐 ${esc(String(f.name).replace(/\.fp\.json$/i, ''))}</span><span class="muted">${f.modifiedTime ? new Date(f.modifiedTime).toLocaleString(loc, { dateStyle: 'short', timeStyle: 'short' }) : ''}</span>${open ? `<span class="muted">${L('açık', 'open')}</span>` : `<button class="btn sm" data-gdopen="${esc(f.id)}">${L('Aç', 'Open')}</button>`}</div>`;
   }).join('')}</div>` : `<p class="muted">${L('Drive’da henüz proje yok.', 'No projects in Drive yet.')}</p>`;

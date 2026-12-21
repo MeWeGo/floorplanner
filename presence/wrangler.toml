@@ -23,6 +23,7 @@ new_sqlite_classes = ["CollabRoom"]
 
 # Furniture store (community library): Google sign-in audience and admin account ids.
 # Set STORE_ADMINS with `wrangler secret put STORE_ADMINS` or here (comma-separated Google `sub`s).
+# Optional STORE_PER_DAY in [vars]: daily publishes per account (default 50, 0 = no daily cap; admins skip it).
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["FurnStore"]

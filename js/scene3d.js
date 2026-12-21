@@ -73,13 +73,167 @@ function slopedWallPrismGeo(tpP, tpM, botP, botM, L, t) {
   geo.computeVertexNormals();
   return geo;
 }
+// nervür / kaset döşeme alt dişleri (#237): (s.pts, holes) üçgenlerine kırpılmış tek birleşik BufferGeometry
+function slabRibsGeo3D(s, holes, sp) {
+  const axes = slabRibAxes(s.pts, sp);
+  if (!axes.length) return null;
+  const contour = s.pts.map(p => new THREE.Vector2(p.x, p.y));
+  const holeArr = (holes || []).filter(h => h && h.length >= 3).map(h => h.map(q => new THREE.Vector2(q.x, q.y)));
+  const triIdx = THREE.ShapeUtils.triangulateShape(contour, holeArr);
+  if (!triIdx.length) return null;
+  const verts = [...s.pts];
+  const extEdge = new Set();
+  const addLoop = (start, len) => {
+    for (let i = 0; i < len; i++) {
+      const a = start + i, b = start + (i + 1) % len;
+      extEdge.add(a < b ? a + ',' + b : b + ',' + a);
+    }
+  };
+  addLoop(0, s.pts.length);
+  for (const h of holes || []) if (h && h.length >= 3) { const st = verts.length; verts.push(...h); addLoop(st, h.length); }
+  const isExt = (a, b) => extEdge.has(a < b ? a + ',' + b : b + ',' + a);
+
+  const a1 = axes[0], d1 = a1.dir, n1 = a1.n, hw = sp.ribW / 2;
+  const isWaffle = sp.st === 'waffle' && axes.length > 1;
+  const a2 = isWaffle ? axes[1] : null;
+  const uCuts = isWaffle ? a2.vs.map(u => [u - hw, u + hw]) : null;
+  const yTop = -sp.topT, yBot = -(sp.topT + sp.ribH);
+
+  const tris = [];
+  for (const [i0, i1, i2] of triIdx) {
+    let p0 = verts[i0], p1 = verts[i1], p2 = verts[i2], a = i0, b = i1, c = i2;
+    const area = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+    if (Math.abs(area) < 1e-3) continue;
+    if (area < 0) { const tp = p1; p1 = p2; p2 = tp; const ti = b; b = c; c = ti; }
+    const ps = [
+      { x: p0.x, y: p0.y, ext: isExt(a, b) ? 1 : 0 },
+      { x: p1.x, y: p1.y, ext: isExt(b, c) ? 1 : 0 },
+      { x: p2.x, y: p2.y, ext: isExt(c, a) ? 1 : 0 },
+    ];
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const q of ps) {
+      const u = q.x * d1.x + q.y * d1.y, v = q.x * n1.x + q.y * n1.y;
+      if (u < u0) u0 = u; if (u > u1) u1 = u;
+      if (v < v0) v0 = v; if (v > v1) v1 = v;
+    }
+    tris.push({ ps, u0, u1, v0, v1 });
+  }
+  if (!tris.length) return null;
+
+  const clipHalf = (poly, ax, ay, d, clipExt) => {
+    if (!poly.length) return poly;
+    const out = [], n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const A = poly[i], B = poly[(i + 1) % n];
+      const da = A.x * ax + A.y * ay - d, db = B.x * ax + B.y * ay - d;
+      const inA = da >= -1e-6, inB = db >= -1e-6;
+      if (inA && inB) out.push({ x: A.x, y: A.y, ext: A.ext });
+      else if (inA && !inB) {
+        out.push({ x: A.x, y: A.y, ext: A.ext });
+        const t = da / (da - db);
+        out.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, ext: clipExt });
+      } else if (!inA && inB) {
+        const t = da / (da - db);
+        out.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, ext: A.ext });
+      }
+    }
+    return out;
+  };
+
+  const pos = [];
+  const tri = (ax, ay, az, bx, by, bz, cx, cy, cz) => pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  const quad = (ax, ay, bx, by) => {
+    tri(ax, yTop, ay, bx, yTop, by, bx, yBot, by);
+    tri(ax, yTop, ay, bx, yBot, by, ax, yBot, ay);
+  };
+  const emitPoly = poly => {
+    const clean = [];
+    for (let i = 0; i < poly.length; i++) {
+      const A = poly[i], B = poly[(i + 1) % poly.length];
+      if (Math.hypot(B.x - A.x, B.y - A.y) > 1e-3) clean.push(A);
+    }
+    if (clean.length < 3) return;
+    let area = 0;
+    for (let i = 0; i < clean.length; i++) { const A = clean[i], B = clean[(i + 1) % clean.length]; area += A.x * B.y - B.x * A.y; }
+    if (area < 1e-2) return;
+    const p0 = clean[0];
+    for (let i = 1; i + 1 < clean.length; i++) tri(p0.x, yBot, p0.y, clean[i].x, yBot, clean[i].y, clean[i + 1].x, yBot, clean[i + 1].y);
+    for (let i = 0; i < clean.length; i++) {
+      const A = clean[i], B = clean[(i + 1) % clean.length];
+      if (!A.ext) continue;
+      if (A.ext === 2 && uCuts) {
+        const uA = A.x * d1.x + A.y * d1.y, uB = B.x * d1.x + B.y * d1.y, du = uB - uA;
+        if (Math.abs(du) > 1e-3) {
+          const ivs = subIntervals([[Math.min(uA, uB), Math.max(uA, uB)]], uCuts);
+          for (const [s0, s1] of ivs) {
+            const t0 = (du > 0 ? s0 - uA : uA - s1) / Math.abs(du);
+            const t1 = (du > 0 ? s1 - uA : uA - s0) / Math.abs(du);
+            quad(A.x + (B.x - A.x) * t0, A.y + (B.y - A.y) * t0, A.x + (B.x - A.x) * t1, A.y + (B.y - A.y) * t1);
+          }
+          continue;
+        }
+      }
+      quad(A.x, A.y, B.x, B.y);
+    }
+  };
+
+  const vClipFlag = isWaffle ? 2 : 1;
+  for (const vk of a1.vs) {
+    const lo = vk - hw, hi = vk + hw;
+    for (const tr of tris) {
+      if (tr.v1 <= lo + 1e-3 || tr.v0 >= hi - 1e-3) continue;
+      let q = clipHalf(tr.ps, n1.x, n1.y, lo, vClipFlag);
+      q = clipHalf(q, -n1.x, -n1.y, -hi, vClipFlag);
+      if (q.length >= 3) emitPoly(q);
+    }
+  }
+
+  if (isWaffle) {
+    const gaps = [];
+    let prev = a1.v0 - 1;
+    for (const vk of a1.vs) {
+      const g1 = vk - hw;
+      if (g1 - prev > 0.2) gaps.push([prev, g1]);
+      prev = vk + hw;
+    }
+    if (a1.v1 + 1 - prev > 0.2) gaps.push([prev, a1.v1 + 1]);
+    for (const uj of a2.vs) {
+      const uLo = uj - hw, uHi = uj + hw;
+      for (const tr of tris) {
+        if (tr.u1 <= uLo + 1e-3 || tr.u0 >= uHi - 1e-3) continue;
+        let qU = clipHalf(tr.ps, d1.x, d1.y, uLo, 1);
+        qU = clipHalf(qU, -d1.x, -d1.y, -uHi, 1);
+        if (qU.length < 3) continue;
+        for (const [g0, g1] of gaps) {
+          if (tr.v1 <= g0 + 1e-3 || tr.v0 >= g1 - 1e-3) continue;
+          let q = clipHalf(qU, n1.x, n1.y, g0, 0);
+          q = clipHalf(q, -n1.x, -n1.y, -g1, 0);
+          if (q.length >= 3) emitPoly(q);
+        }
+      }
+    }
+  }
+
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+// katmanlı yapı (#236): katman listesi → T kalınlığına oranlı bantlar. t = bant kalınlığı, z = bant ortası (+T/2 = ilk katmanın yüzü,
+// 2B wallCompSvg ile aynı: comp[0] duvar normali / 1. yüz tarafında), top = üstten derinlik (döşemelerde ilk katman en üstte)
+function compBands(comp, T) {
+  const tot = compTotalT(comp) || 1; let acc = 0;
+  return comp.map(l => { const t = T * (+l.t || 0) / tot, b = { t, z: T / 2 - acc - t / 2, top: acc, col: compLayerCol(l) }; acc += t; return b; }).filter(b => b.t > 0.05);
+}
 function build3D(keepCam = false) {
-  req3D();
+  T3.rebuilt = true; req3D();
   sync3DFloors();
   const lt = isLight(), S = T3.scene;
   if (T3.fpPrev) S.remove(T3.fpPrev); // 3B araç önizlemesi de kalıcıdır
   if (T3.ghost) S.remove(T3.ghost); // 3B yerleştirme hayaleti kalıcıdır: sahne temizliğinde dispose edilmesin
   if (T3.avatars) for (const a of T3.avatars.values()) S.remove(a.g); // canlı odadaki yürüyen figürleri de
+  if (typeof clearSecCaps === 'function') clearSecCaps(); // kesit kapakları build sonunda applySecClip ile yeniden kurulur (#240)
   // sahne sınırları (ışık gölge kamerası ve kamera sığdırma için) — çizimden ÖNCE hesaplanır
   let all = null;
   P.floors.forEach(f => {
@@ -89,7 +243,8 @@ function build3D(keepCam = false) {
   });
   if (!all) all = { x0: 0, y0: 0, x1: 1000, y1: 700 };
   const cx = (all.x0 + all.x1) / 2, cz = (all.y0 + all.y1) / 2, sz = Math.max(all.x1 - all.x0, all.y1 - all.y0, 400);
-  // detay seviyesi: çok yoğun planlarda parça kenarları/kasa/gölge detayı otomatik azaltılır
+  // detay seviyesi: çok yoğun planlarda parça kenarları/kasa/gölge detayı otomatik azaltılır.
+  // Dokular det'e bağlı değil (#253): önbellekte paylaşılırlar, kapatmak eşiği aşınca tüm modeli bir anda düz renge çeviriyordu
   let nObj = 0;
   P.floors.forEach(f => { if (!v3dShown(f)) return; nObj += f.walls.length * 5 + f.ops.length * 6 + f.furn.length * 8 + f.rooms.length; });
   const det = det3DFor(nObj);
@@ -100,8 +255,12 @@ function build3D(keepCam = false) {
   // böylece bir düzenleme shader derletmez ve dokuları yeniden yüklemez. Eski sahnenin geri kalanı bırakılır:
   // geometriler hemen, malzemeler bir sonraki kare çizildikten sonra (shader programları yeni malzemelere geçsin).
   const K = cache3D(lt, det), keepGeo = cache3DGeos(K);
+  // değişmeyen eşyanın 3B grubu yeniden kurulmaz (#perf): aynı önbellek (tema / detay) ve aynı eşya metni → eski grup yeniden eklenir.
+  // Adayların geometrileri hemen atılmaz; kullanılmayanlar build sonunda (yeni sahnede yoksa) atılır.
+  const reuse = T3.furnKeep && T3.furnKeep.K === K ? T3.furnKeep.map : null, reuseGeo = new Set(), furnKeep = new Map();
+  if (reuse) for (const e of reuse.values()) e.g.traverse(o => { if (o.geometry) reuseGeo.add(o.geometry); });
   {
-    const geos = new Set(); S.traverse(o => { if (o.geometry && !keepGeo.has(o.geometry)) geos.add(o.geometry); if (o.isInstancedMesh && o.dispose) o.dispose(); });
+    const geos = new Set(); S.traverse(o => { if (o.geometry && !keepGeo.has(o.geometry) && !reuseGeo.has(o.geometry)) geos.add(o.geometry); if (o.isInstancedMesh && o.dispose) o.dispose(); });
     for (const gg of geos) gg.dispose();
     if (T3.mats) dispose3DLater(T3.mats);
     T3.mats = null;
@@ -140,6 +299,8 @@ function build3D(keepCam = false) {
     if (edges && !op) { const l = new THREE.LineSegments(unitEdges, lineMat); l.scale.copy(m.scale); l.position.copy(m.position); l.rotation.y = ry; parent.add(l); }
     return m;
   };
+  // ilk bandı taşıyan döşeme ağının altına kalan katman plakaları (çocuk ağ: seçim / sürükleme üst ağdan gelir)
+  const compPlates = (m, shp, bands) => { for (let i = 1; i < bands.length; i++) { const b = bands[i], lg = new THREE.ExtrudeGeometry(shp, { depth: b.t, bevelEnabled: false }); lg.rotateX(Math.PI / 2); const lm = new THREE.Mesh(lg, mat(b.col)); lm.position.y = -b.top; lm.castShadow = lm.receiveShadow = true; m.add(lm); } };
   const cyl = (parent, r, hh, color, x, y, z, seg = 20, op, rz) => {
     const m = new THREE.Mesh(surfGeo('cyl', 2 * r, hh, 2 * (rz || r), color, sctx) || unitCyl, mat(color, op)); m.scale.set(r, hh, rz || r); m.position.set(x, y, z);
     m.receiveShadow = true; m.castShadow = !op && r * r * hh > 1200; parent.add(m); return m;
@@ -150,7 +311,8 @@ function build3D(keepCam = false) {
   };
   // parçalı mobilya malzemesi: mat (matte | gloss | metal | glass, #93: wood | fabric | stone … | tex:<id>); matCache'te tutulur ki sonraki build'de dispose edilsin
   const pmat = (c, kind) => partMat(c, kind, mat, sctx);
-  const furnCtx = { box, cyl, sph, mat, det, pmat, pgeo: (type, ex, ey, ez, kind) => surfGeo(type, ex, ey, ez, sf(kind, 0), sctx), unit: { box: unitBox, cyl: unitCyl, sph: unitSph } };
+  // merge: parçalı eşyanın parçaları malzeme başına tek ağda birleşir (#perf: 19 bin parça = 19 bin çizim çağrısı); exGeo: aynı ekstrüzyon bir kez üçgenlenir
+  const furnCtx = { merge: true, exGeo: new Map(), box, cyl, sph, mat, det, pmat, pgeo: (type, ex, ey, ez, kind) => surfGeo(type, ex, ey, ez, sf(kind, 0), sctx), unit: { box: unitBox, cyl: unitCyl, sph: unitSph } };
   // aydınlatma (#121): armatür listesi + hale / zemin lekesi (malzemeler renk başına bu kurulumda bir kez, sonraki kurulumda atılır)
   T3.fixList = []; T3.autoLights = [];
   const glowMats = new Map(), glowMat = (col, op, plane) => {
@@ -180,6 +342,8 @@ function build3D(keepCam = false) {
   // mobilya stüdyosunda yapılmış eşyanın ışıklı parçaları (ampul / spot / şerit LED): her biri ayrı bir ışık noktası
   const partGlow3D = (o, fidx, fy, floorY) => { for (const e of partLightSpots(o)) { glowAt(o, fidx, e.q, e.x, e.y, fy + e.z, floorY, e.q.strip ? e : null); T3.fixList[T3.fixList.length - 1].part = true; } };
   let elev = 0;
+  T3.cutWalls = []; T3.cutExtras = []; const cutWallObjs = new Set();
+  const furnBuilt = []; // aynı eşyalar sonra tek InstancedMesh'te çizilir (furnInstances3D)
   P.floors.forEach((f, fidx) => {
     if (!v3dShown(f)) return;
     elev = v3dElev(fidx); // görünen katlar gerçek kotunda; en alttaki görünen kat zeminde (#85)
@@ -192,7 +356,7 @@ function build3D(keepCam = false) {
     if (custom) {
       const sc = f.slabColor || '#cbd5e1';
       let top = mat(sc);
-      if (sKind && det && sKind !== 'glass') {
+      if (sKind && sKind !== 'glass') { // dokular det'ten bağımsız (#253)
         const fm = floorMat(sKind, sc, lt, { floorTex, texs }); extraMats.push(fm);
         if (sKind === 'water') { slabWater = fm; top = mat(waterBed(sc)); } else top = fm;
       }
@@ -241,40 +405,55 @@ function build3D(keepCam = false) {
       if (slabWater) addWater(shp, elev + 0.3, slabWater);
     }
     // serbest döşemeler (issue #22): duvar gerektirmeyen balkon/teras plakası; üst yüz = kat kotu + kot farkı.
-    // +0.2 cm (ve çakışmada katman başına +0.1) otomatik plakayla aynı düzlemde titremesin; odalar +0.6'da kalır
-    const slabs = (f.slabs || []).filter(s => s.pts && s.pts.length >= 3), slabLv = stackLevels(slabs, 'slab');
+    // +0.2 cm otomatik plakayla aynı düzlemde titremesin; çakışan döşemeler birbirini itmez (koyulan kotta kalır)
+    const slabs = (f.slabs || []).filter(s => s.pts && s.pts.length >= 3);
     slabs.forEach((s, si) => {
-      const t = clamp(+s.t || 20, 5, 100), sc = s.color || (lt ? '#c9c3b8' : '#3a4352'), kind = finishKind(s.floor);
-      if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1, Math.min(t, 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
+      const cTop = hasComp(s) ? s.comp[0] : null, cBot = hasComp(s) ? s.comp[s.comp.length - 1] : null;
+      const sp = slabP(s), t = sp.totalT, plateT = sp.st === 'solid' ? clamp(+s.t || 20, 5, 100) : sp.topT, sc = (cTop && cTop.col) || s.color || (lt ? '#c9c3b8' : '#3a4352'), kind = finishKind((cTop && cTop.fin) || s.floor);
+      if (kind === 'glass') { glassFloor(s.pts, elev + (+s.off || 0) + 0.2, Math.min(clamp(+s.t || 20, 5, 100), 8), s.glass === 'frosted', voidHoles(f.voids, s.pts)).userData.slabId = s.id; return; } // cam köprü / balkon (#57)
       let top = mat(sc), water = null;
-      if (kind && det) {
+      if (kind) {
         const fm = floorMat(kind, sc, lt, { floorTex, texs }); extraMats.push(fm);
         if (kind === 'water') { water = fm; top = mat(waterBed(sc)); } else top = fm;
       }
-      const shp = withHoles(new THREE.Shape(s.pts.map(p => new THREE.Vector2(p.x, p.y))), s.pts);
+      const holes = voidHoles([...(f.voids || []), ...glassCuts.filter(r => r !== s)], s.pts);
+      const shp = new THREE.Shape(s.pts.map(p => new THREE.Vector2(p.x, p.y)));
+      for (const h of holes) shp.holes.push(new THREE.Path(h.map(q => new THREE.Vector2(q.x, q.y))));
       const slope = surfSloped(s); // eğimli döşeme: yükseklik noktalarından üçgen ağı (sabit kalınlık)
-      let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: t, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
-      const m = new THREE.Mesh(geo, [top, mat(shade(sc, -0.25))]);
-      m.position.y = elev + (+s.off || 0) + 0.2 + Math.min(slabLv[si], 3) * 0.1;
-      m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id; S.add(m); // 3B'de seçilebilir (#82)
+      const sBands = hasComp(s) && !slope && sp.st === 'solid' ? compBands(s.comp, plateT) : null; // katmanlı döşeme (#236): katmanlar yan yüzde görünür
+      let geo; if (slope) geo = surfGeo3D(s, t, voidHoles(f.voids, s.pts)); else { geo = new THREE.ExtrudeGeometry(shp, { depth: sBands ? sBands[0].t : plateT, bevelEnabled: false }); geo.rotateX(Math.PI / 2); }
+      if (kind) txApplyUV(geo, txOf(s)); // doku yönü (#249)
+      const sideMat = mat(cBot ? compLayerCol(cBot) : shade(sc, -0.25));
+      const m = new THREE.Mesh(geo, [top, sBands ? mat(sBands[0].col) : sideMat]);
+      m.position.y = elev + (+s.off || 0) + 0.2;
+      if (sBands) compPlates(m, shp, sBands);
+      m.receiveShadow = true; m.castShadow = true; m.userData.slabId = s.id;
+      if (!slope && sp.st !== 'solid') {
+        const rGeo = slabRibsGeo3D(s, holes, sp);
+        if (rGeo) { const rm = new THREE.Mesh(rGeo, sideMat); rm.receiveShadow = true; rm.castShadow = true; rm.userData.slabRibs = true; m.add(rm); }
+      }
+      S.add(m); // 3B'de seçilebilir (#82)
       if (water && !slope) addWater(shp, m.position.y + 0.25, water);
     });
-    // mobilya bir serbest döşemenin üstündeyse o döşemenin kotuna oturur (en üstteki döşeme kazanır)
+    // mobilya bir serbest döşemenin üstündeyse en yüksek döşemenin kotuna oturur
     // dış mekân eşyası araziye oturur (#149, P.ground.snap): zemin katta, yapı izinin / odaların dışındaki eşya toprak kotunda
     const tSnap = groundP(P).snap && fidx === groundFloorIdx() ? slabPolys(f) : null;
     const terrainDrop = o => !tSnap || o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || o.mount === 'ceil' || tSnap.some(q => pointInPoly(o, q)) || f.rooms.some(r => pointInPoly(o, r.pts)) ? null : terrainZ(o.x, o.y) + zoneLiftAt(o) - floorElev(fidx);
-    const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
+    const zoneLiftAt = o => { if (!layersVis.site) return 0; let t = 0; for (const f0 of P.floors) if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.zt !== 'parcel' && z.zt !== 'cut' && z.pts && z.pts.length > 2 && pointInPoly(o, z.pts)) t = Math.max(t, 2 + (+z.curb || 0)); return t; }; // patika / teras üstündeki eşya kaplamanın üstünde (zoneTopRel ile aynı)
     const furnOff = o => {
-      for (let i = slabs.length - 1; i >= 0; i--) if (pointInPoly(o, slabs[i].pts)) return (+slabs[i].off || 0) + surfZAt(slabs[i], o.x, o.y);
+      let top = null;
+      for (let i = 0; i < slabs.length; i++) if (pointInPoly(o, slabs[i].pts)) { const z = (+slabs[i].off || 0) + surfZAt(slabs[i], o.x, o.y); if (top === null || z > top) top = z; }
+      if (top !== null) return top;
       for (let i = f.rooms.length - 1; i >= 0; i--) { const r = f.rooms[i]; if (surfSloped(r) && pointInPoly(o, r.pts)) return surfZAt(r, o.x, o.y); } // eğimli oda zemini
       const td = terrainDrop(o); if (td !== null) return td;
       return voidDrop(f, fidx, o);
     }; // boşluktaki eşya boşluğun dibine iner
     // çukur boşluk (v.dep): taban plakası + çevre perdeleri (döşemenin altından tabana)
     for (const v of f.voids || []) {
-      const dep = v.type === 'roof' ? 0 : +v.dep || 0; if (!(dep > 0) || !v.pts || v.pts.length < 3) continue;
+      const dep = v.type === 'roof' ? 0 : +v.dep || 0, gcd = !dep && v.type !== 'roof' && elev < groundDatum3D() + 1 ? +v.gc || 0 : 0; if (!(dep > 0 || gcd > 0) || !v.pts || v.pts.length < 3) continue;
       const shp = new THREE.Shape(v.pts.map(p => new THREE.Vector2(p.x, p.y))), geo = new THREE.ExtrudeGeometry(shp, { depth: 20, bevelEnabled: false });
-      geo.rotateX(Math.PI / 2); const m = new THREE.Mesh(geo, slabMat); m.position.y = elev - dep; m.receiveShadow = true; m.userData.voidId = v.id; S.add(m);
+      geo.rotateX(Math.PI / 2); const m = new THREE.Mesh(geo, slabMat); m.position.y = elev - (dep || gcd); m.receiveShadow = true; m.userData.voidId = v.id; S.add(m);
+      if (!dep) continue; // toprağı delen boşlukta çevre perdesi yok: kazı yüzleri toprak (earthSides3D)
       const c = polyCentroid(v.pts), WT = 15;
       v.pts.forEach((p, i) => {
         const q = v.pts[(i + 1) % v.pts.length], Ln = dist(p, q); if (Ln < 1) return;
@@ -294,32 +473,51 @@ function build3D(keepCam = false) {
       const shp = withHoles(new THREE.Shape(r.pts.map(p => new THREE.Vector2(p.x, p.y))), r.pts, r);
       const slope = surfSloped(r), rHoles = slope ? voidHoles(f.voids, r.pts) : null; // eğimli zemin (SURF-SLOPE)
       const geo = slope ? surfGeo3D(r, 0, rHoles) : new THREE.ShapeGeometry(shp);
+      const cTop = hasComp(r) ? r.comp[0] : null, cBot = hasComp(r) ? r.comp[r.comp.length - 1] : null;
+      const rCol = (cTop && cTop.col) || r.color || '#cbd5e1';
       let m;
-      const kind = finishKind(r.floor);
-      if (kind && det) {
-        const mm = floorMat(kind, r.color || '#cbd5e1', lt, { floorTex, texs }); extraMats.push(mm);
+      const kind = finishKind((cTop && cTop.fin) || r.floor);
+      if (kind) {
+        txApplyUV(geo, txOf(r)); // doku yönü (#249)
+        const mm = floorMat(kind, rCol, lt, { floorTex, texs }); extraMats.push(mm);
         m = new THREE.Mesh(geo, mm);
         if (kind === 'water') { // su odası: altta opak yatak
-          const bed = new THREE.Mesh(new THREE.ShapeGeometry(shp), mat(waterBed(r.color || '#cbd5e1')));
+          const bed = new THREE.Mesh(new THREE.ShapeGeometry(shp), mat(waterBed(rCol)));
           bed.rotation.x = Math.PI / 2; bed.position.y = elev + 0.35 + roomLv[ri] * 0.5; bed.receiveShadow = true; S.add(bed); m.renderOrder = 2;
         }
       } else {
-        m = new THREE.Mesh(geo, mat(r.color, lt ? undefined : 0.78));
+        m = new THREE.Mesh(geo, mat(rCol, lt ? undefined : 0.78));
       }
       // çakışan odalar: 2B'deki sıraya göre kademeli yükseklik → titreme yok, üstteki üstte
       if (!slope) m.rotation.x = Math.PI / 2; m.position.y = elev + 0.6 + roomLv[ri] * 0.5; m.receiveShadow = true; m.userData.roomId = r.id; S.add(m);
       // döşeme kalınlığı (#63): kaplamanın 0.3 cm altında, aşağı doğru dolu plaka; yanları kat döşemesi renginde (balkon / teras alnı)
       const st = roomSlabT(r);
       if (st > 0) {
-        let sg; if (slope) sg = surfGeo3D(r, st, rHoles); else { sg = new THREE.ExtrudeGeometry(shp, { depth: st, bevelEnabled: false }); sg.rotateX(Math.PI / 2); }
-        const sm = new THREE.Mesh(sg, mat(f.slabColor ? shade(f.slabColor, -0.25) : slabCol));
+        const rBands = hasComp(r) && !slope ? compBands(r.comp, st) : null; // katmanlı oda döşemesi (#236)
+        let sg; if (slope) sg = surfGeo3D(r, st, rHoles); else { sg = new THREE.ExtrudeGeometry(shp, { depth: rBands ? rBands[0].t : st, bevelEnabled: false }); sg.rotateX(Math.PI / 2); }
+        const sm = new THREE.Mesh(sg, mat(rBands ? rBands[0].col : cBot ? compLayerCol(cBot) : (f.slabColor ? shade(f.slabColor, -0.25) : slabCol)));
+        if (rBands) compPlates(sm, shp, rBands);
         sm.position.y = m.position.y - 0.3; sm.receiveShadow = true; sm.castShadow = true; sm.userData.roomId = r.id; S.add(sm);
       }
     });
     const belMemC = {}, belMem = c => belMemC[c] || (belMemC[c] = (m => (extraMats.push(m), m))(new THREE.MeshPhongMaterial({ color: c, transparent: true, opacity: BEL_MEM_OP, shininess: 40, specular: 0x444444, depthWrite: false, side: THREE.DoubleSide }))); // #183: yarı saydam körük yanı
-    f.walls.forEach(w => {
+    const cutPolys = [];
+    for (const r of f.rooms || []) if (r.pts && r.pts.length > 2) cutPolys.push(r.pts);
+    for (const s of f.slabs || []) if (s.pts && s.pts.length > 2) cutPolys.push(s.pts);
+    const cutOn = !!ui.cut3d, clusterCentroids = cutOn ? wallClusterCentroids(f.walls) : []; // kesit kapalıyken dizin kurulmaz (oda × duvar maliyeti)
+    const floorCutById = new Map(), wallById = new Map(), wallIdxById = new Map(), sWallStart = S.children.length;
+    f.walls.forEach((w, wi) => { const wid = w.pid || w.id; wallById.set(wid, w); wallIdxById.set(wid, wi); });
+    const regCutWall = (obj, wid, w, cc) => {
+      if (!obj || !cutOn) return;
+      const side = cutNormalSide(w, cutPolys, cc); if (!side) return;
+      const ent = { obj, wallId: wid, nx: side.nx, nz: side.nz, cx: side.cx, cz: side.cz, inner: side.inner };
+      T3.cutWalls.push(ent); cutWallObjs.add(obj);
+      let arr = floorCutById.get(wid); if (!arr) floorCutById.set(wid, arr = []);
+      arr.push(ent);
+    };
+    f.walls.forEach((w, wi) => {
       const L = wLen(w), H = w.h, we = elev + wallElev(w), g = new THREE.Group(); bellows3D(S, w, we, H, mat, box, det, lineMat, lt, belMem);
-      { const fan = accFan(f, w); if (fan) { accFan3D(S, w, fan, we, H, mat, det, lineMat, lt); return; } } /* akordiyon yelpaze dolgusu */ g.userData = { wallId: w.pid || w.id }; g.position.set((w.a.x + w.b.x) / 2, we, (w.a.y + w.b.y) / 2); g.rotation.y = -wAng(w); S.add(g);
+      { const fan = accFan(f, w); if (fan) { accFan3D(S, w, fan, we, H, mat, det, lineMat, lt); return; } } /* akordiyon yelpaze dolgusu */ g.userData = { wallId: w.pid || w.id }; g.position.set((w.a.x + w.b.x) / 2, we, (w.a.y + w.b.y) / 2); g.rotation.y = -wAng(w); S.add(g); regCutWall(g, w.pid || w.id, w, clusterCentroids[wi]);
       const hasPos = Array.isArray(w.angles) && w.angles.length > 0;
       const wCol = w.color || (hasPos ? (lt ? 0xdbeafe : 0xfde68a) : (lt ? 0xfaf8f5 : 0xe2e8f0));
       const curt = w.wt === 'curtain', rail = 5, frameCol = lt ? 0x8fa3b8 : 0x7c8a9c;
@@ -338,14 +536,17 @@ function build3D(keepCam = false) {
         }
       } // alt & üst kuşak
       // ayrı boyanan / kaplanan yüzler: her duvar parçasının iki yanına ince bir "kaplama" yüzeyi (UV = cm, doku gerçek boyda)
+      const wComp = hasComp(w);
+      // katmanlı duvar (#236): her katman kendi kalınlığında ayrı kutu → uçta, üstte ve açıklık kenarlarında katmanlar görünür
+      const wBands = wComp && !curt ? compBands(w.comp, w.t) : null;
       const skins = curt ? [] : [1, 2].map(i => {
-        const fc = wallFace(w, i), fk = det ? finishKind(fc.fin) : null; if (!w['c' + i] && !fk) return null;
+        const fc = wallFace(w, i), fk = finishKind(fc.fin); if (!w['c' + i] && !fk && !(wComp && fc.col)) return null;
         const col = fc.col || (lt ? '#faf8f5' : '#e2e8f0'); let m;
         if (fk) { m = floorMat(fk, col, lt, { floorTex, texs }); extraMats.push(m); } else m = mat(col);
-        return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk) };
+        return { m, z: (i === 1 ? 1 : -1) * (w.t / 2 + 0.15), flipV: !!texIdOf(fk), tx: fk ? wallTx(w, i) : null };
       }).filter(Boolean);
       const skin = (shp, shpM = shp) => { for (const k of skins) {
-        const geo = new THREE.ShapeGeometry(k.z < 0 ? shpM : shp); if (k.flipV) { const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setY(j, -uv.getY(j)); }
+        const geo = new THREE.ShapeGeometry(k.z < 0 ? shpM : shp); if (k.tx) wallTxUV(geo, k.tx, L / 2 + (w.po || 0)); if (k.flipV) { const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setY(j, -uv.getY(j)); }
         const m = new THREE.Mesh(geo, k.m); m.position.z = k.z; m.receiveShadow = true; g.add(m);
       } };
       const V2 = (x, y) => new THREE.Vector2(x, y);
@@ -365,13 +566,21 @@ function build3D(keepCam = false) {
           const shpM = bev ? new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), ...tpM.slice().reverse().map(([d, hh]) => V2(d - L / 2, Math.max(hh, y0)))]) : shp;
           let geo;
           if (bev) geo = slopedWallPrismGeo(tpP, tpM, y0, y0, L, w.t);
+          else if (wBands) {
+            for (const b of wBands) {
+              const lg = new THREE.ExtrudeGeometry(shp, { depth: b.t, bevelEnabled: false }); lg.translate(0, 0, b.z - b.t / 2);
+              const lm = new THREE.Mesh(lg, mat(b.col)); lm.castShadow = lm.receiveShadow = true; g.add(lm);
+              if (det) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(lg), lineMat));
+            }
+            skin(shp); return;
+          }
           else { geo = new THREE.ExtrudeGeometry(shp, { depth: w.t, bevelEnabled: false }); geo.translate(0, 0, -w.t / 2); }
           const m = new THREE.Mesh(geo, mat(wCol)); m.castShadow = m.receiveShadow = true; g.add(m); if (bev) skin(shp, shpM); else skin(shp);
           if (det) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), lineMat));
           return;
         }
         if (curt) { y0 = Math.max(y0, rail); y1 = Math.min(y1, H - rail); if (e - s < 1 || y1 - y0 < 1) return; box(g, e - s, y1 - y0, w.t * 0.3, 0x9fd3ee, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0, 0, lt ? 0.38 : 0.30, false); }
-        else { if (e - s < 0.5 || y1 - y0 < 0.5) return; box(g, e - s, y1 - y0, w.t, wCol, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0); if (skins.length) skin(new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), V2(e - L / 2, y1), V2(s - L / 2, y1)])); }
+        else { if (e - s < 0.5 || y1 - y0 < 0.5) return; if (wBands) { for (const b of wBands) box(g, e - s, y1 - y0, b.t, b.col, (s + e) / 2 - L / 2, (y0 + y1) / 2, b.z); } else box(g, e - s, y1 - y0, w.t, wCol, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0); if (skins.length) skin(new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), V2(e - L / 2, y1), V2(s - L / 2, y1)])); }
       };
       const ops = f.ops.filter(o => o.wall === w.id).sort((a, c) => a.d - c.d); let pos = 0;
       ops.forEach(o => {
@@ -475,7 +684,14 @@ function build3D(keepCam = false) {
           const mh = hx - 2 * rail;
           if (mh > 1) box(g, 6, mh, w.t * 0.55, frameCol, x - L / 2, rail + mh / 2, 0, 0, 0, false);
         }
+        // yatay kayıt / profiller (#250): eğimli üst ve açıklıklar etrafında temizce kesilir
+        for (const y of curtainTransoms(w, H)) {
+          for (const [s0, s1] of curtainTransomRuns(w, L, y, ops, rail)) {
+            box(g, s1 - s0, 5, w.t * 0.55, frameCol, (s0 + s1) / 2 - L / 2, y, 0, 0, 0, false);
+          }
+        }
       }
+      if (!curt && !sloped && typeof vfOn === 'function' && vfOn(w) && !w.arc) vfBuild3D(g, w, L, H, ops, box, det, lt, mat, unitBox); // giydirme cephe (#239)
       pin3();
     });
     // köşe birleşim dolgusu (issue #14, #178): duvar kutuları birleşimde düz biter, dış köşe yarığını bu prizma kapatır
@@ -518,15 +734,33 @@ function build3D(keepCam = false) {
       m.position.y = elev + jb + H; m.castShadow = m.receiveShadow = true; m.userData = { wallId: w0.pid || w0.id };
       S.add(m);
     }
+    for (let k = sWallStart; k < S.children.length; k++) {
+      const ch = S.children[k], wid = ch.userData && ch.userData.wallId;
+      if (!wid || cutWallObjs.has(ch)) continue;
+      const entries = floorCutById.get(wid);
+      if (entries && entries.length) T3.cutExtras.push({ obj: ch, entries });
+      else if (wallById.has(wid)) regCutWall(ch, wid, wallById.get(wid), clusterCentroids[wallIdxById.get(wid)]);
+    }
     furnCtx.roofVoids = (f.voids || []).filter(v => v.type === 'roof' && v.pts && v.pts.length > 2); // çatı açıklıkları (roof3D)
     f.furn.forEach((o, fi3) => {
-      const fy = elev + furnOff(o) + furnElev(o), ry = -o.rot * Math.PI / 180, g = new THREE.Group(); g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
-      // çakışan mobilya (ör. üst üste havuzlar = nehir): katman sırasına göre hafif yükseltilir, aynı yükseklikteki yüzeyler titremez
-      let ig = g; if (furnLv[fi3]) { ig = new THREE.Group(); ig.position.y = furnLv[fi3] * 0.5; g.add(ig); }
-      if (furnTilted(o)) ig = furnTiltGroup(ig, o); // tüm eksenlerde döndürülmüş eşya: en alt noktası zemine oturur
-      furn3D(ig, o, furnCtx);
-      if (isLightFix(o)) { ig.traverse(m => { m.castShadow = false; }); fixGlow3D(o, fidx, fy, elev + furnOff(o)); } // armatür güneş gölgesi düşürmez (ışık kaynağıdır)
-      else if (partLit(o)) { ig.traverse(m => { m.castShadow = false; }); partGlow3D(o, fidx, fy, elev + furnOff(o)); } // ışıklı parçalı eşya (abajur kendi lambasını kapatmasın)
+      const fy = elev + furnOff(o) + furnElev(o), ry = -o.rot * Math.PI / 180;
+      const sig = furnReuseSig(o, furnLv[fi3]), old = sig && reuse && reuse.get(o.id);
+      let g;
+      if (old && old.sig === sig) { // aynı eşya: grup aynen geri gelir (kopya katmanından da çıkar; furnInstances3D yeniden toplar)
+        g = old.g; lodUnwrap3D(g); g.traverse(m => { if (m.isMesh) m.layers.set(0); }); g.scale.set(1, 1, 1);
+      } else g = new THREE.Group();
+      g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
+      if (g !== (old && old.g)) {
+        // çakışan mobilya (ör. üst üste havuzlar = nehir): katman sırasına göre hafif yükseltilir, aynı yükseklikteki yüzeyler titremez
+        let ig = g; if (furnLv[fi3]) { ig = new THREE.Group(); ig.position.y = furnLv[fi3] * 0.5; g.add(ig); }
+        if (furnTilted(o)) ig = furnTiltGroup(ig, o); // tüm eksenlerde döndürülmüş eşya: en alt noktası zemine oturur
+        furn3D(ig, o, furnCtx);
+        if (isLightFix(o) || partLit(o)) ig.traverse(m => { m.castShadow = false; }); // armatür / ışıklı parça güneş gölgesi düşürmez (ışık kaynağıdır)
+      }
+      if (sig) furnKeep.set(o.id, { sig, g });
+      if (isLightFix(o)) fixGlow3D(o, fidx, fy, elev + furnOff(o));
+      else if (partLit(o)) partGlow3D(o, fidx, fy, elev + furnOff(o)); // ışıklı parçalı eşya (abajur kendi lambasını kapatmasın)
+      if (!isLightFix(o)) furnBuilt.push({ o, g }); // ışıklı parçalar (litSwap) tek tek kalır, geri kalan ağlar kopyalanabilir
     });
     (f.sketches || []).forEach(sk => {
       if (!sk.pts || sk.pts.length < 2) return;
@@ -536,6 +770,10 @@ function build3D(keepCam = false) {
       S.add(new THREE.Line(geo, mat(col))); // malzeme matCache ile T3.mats'te dispose edilir
     });
   });
+  furnInstances3D(S, furnBuilt);
+  furnLods3D(furnBuilt, mat, K.unit.box);
+  if (reuseGeo.size) { const live = new Set(); S.traverse(o => { if (o.geometry) live.add(o.geometry); }); for (const gg of reuseGeo) if (!live.has(gg) && !keepGeo.has(gg)) gg.dispose(); }
+  T3.furnKeep = { K, map: furnKeep };
   const gMat = groundMat('cad'); if (gMat) extraMats.push(gMat); // proje zemini (#147); auto = eski tema rengi
   const tObj3 = terrainObj(), gi3 = groundFloorIdx(), gy3 = groundY3D(), gd3 = groundDatum3D();
   // arazide yapı izi de araziden kesilir (tepe zeminin içinden geçmesin), yanları toprakla kapanır (#149)
@@ -555,6 +793,10 @@ function build3D(keepCam = false) {
     if (ground.visible) {
       const em = new THREE.MeshLambertMaterial({ color: lt ? 0x8d7259 : 0x4d3e31, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }); extraMats.push(em);
       const es = earthSides3D(gCuts, tObj3 ? (x, y) => gd3 + terrainZ(x, y) - 1 : gy, em); if (es) S.add(es);
+      for (const z of groundCutZones()) { // kazı bölgesinin tabanı: döşeme değil toprak (#243)
+        const geo = new THREE.ExtrudeGeometry(new THREE.Shape(z.pts.map(p => new THREE.Vector2(p.x, p.y))), { depth: 20, bevelEnabled: false }); geo.rotateX(Math.PI / 2);
+        const m = new THREE.Mesh(geo, em); m.position.y = gy - zoneCutDep(z); m.receiveShadow = true; m.userData.zoneId = z.id; S.add(m);
+      }
     }
   }
   T3.ground = ground;                                 // the render swaps its material for a studio backdrop
@@ -572,6 +814,8 @@ function build3D(keepCam = false) {
   if (T3.fix && T3.fix.pts[0].parent === S) assignFixLights();
   markShadows(); // sahne yeniden kuruldu: durağan gölgeler bir kez çizilir (#128)
   refreshSel3D(); applySecClip(); applyLive3D(); place3DSync(); fp3DPreview(); collabAvatars3D(); mirrors3D(S);
+  if (ui.cut3d) { T3.cutDirty = true; updateCutaway3D(true); }
+  T3.builtFor = P; T3.builtRev = terrRev; // enter3DBusy: bu plan ve içerik için kurulu mu
   markScene3D();
 }
 
@@ -659,10 +903,147 @@ function furnArrowSpots(o, gap) {
   }
   return out;
 }
+// serbest döşemenin 3B'de dikey sürüklenmesi (#235): mode 'top' = üst yüzü, 'bot' = alt yüzü, 'mv' = tüm döşemeyi dy (cm) kaydır.
+// 'top' alt yüzü, 'bot' üst yüzü (off) sabit tutar; kalınlık 5..100, kot ±SLAB_OFF_MAX; st = adım (0 = yuvarlama yok, Shift)
+function slabVDrag(o0, mode, dy, st = 0) {
+  const off0 = +o0.off || 0, t0 = clamp(+o0.t || 20, 5, 100), bot = off0 - t0, q = v => st > 0 ? rnd(v, st) : Math.round(v * 10) / 10;
+  let off = off0, t = t0;
+  if (mode === 'mv') off = clamp(q(off0 + dy), -SLAB_OFF_MAX, SLAB_OFF_MAX);
+  else if (mode === 'top') { t = clamp(clamp(q(off0 + dy), -SLAB_OFF_MAX, SLAB_OFF_MAX) - bot, 5, 100); off = clamp(bot + t, -SLAB_OFF_MAX, SLAB_OFF_MAX); t = clamp(off - bot, 5, 100); }
+  else if (mode === 'bot') t = clamp(off0 - q(bot + dy), 5, 100);
+  return { off: Math.round(off * 10) / 10, t: Math.round(t * 10) / 10 };
+}
+// sürükleme ipucu: kot (üst yüz) ve kalınlık
+function showSlabTip(e, o) {
+  let t = document.getElementById('sizeTip');
+  if (!e) { if (t) t.style.display = 'none'; return; }
+  if (!t) { t = document.createElement('div'); t.id = 'sizeTip'; t.className = 'sizetip'; document.body.appendChild(t); }
+  t.textContent = '↕ ' + L('Kot ', 'Level ') + fmtLen(+o.off || 0) + ' · ' + L('Kalınlık ', 'Thickness ') + fmtLen(+o.t || 20);
+  t.style.left = (e.clientX + 14) + 'px'; t.style.top = (e.clientY + 14) + 'px'; t.style.display = '';
+}
+// serbest döşeme okları (#235): üst yüz oku (üst yüzü çeker), alt yüz oku, ortada elmas = tüm döşemeyi yukarı / aşağı taşır.
+// Yalnızca düz (solid, cam olmayan) döşemede kalınlık okları var; nervür / kaset / cam döşemede yalnızca taşıma elması.
+function slabArrows3D(o) {
+  if (isLocked(o) || !pickable(o.id) || !o.pts || o.pts.length < 3) return;
+  const g = T3.scene.children.find(c => c.isMesh && c.userData && c.userData.slabId === o.id); if (!g) return;
+  const sp = slabP(o), top = g.position.y, stretch = sp.st === 'solid' && finishKind(o.floor) !== 'glass', th = stretch ? clamp(+o.t || 20, 5, 100) : sp.totalT;
+  let c = polyCentroid(o.pts); if (!pointInPoly(c, o.pts)) c = o.pts[0];
+  let bb = 1e9, bx = -1e9; for (const p of o.pts) { bb = Math.min(bb, p.x); bx = Math.max(bx, p.x); }
+  const sz = clamp((bx - bb) / 10, 14, 30), col = isLight() ? 0x2563eb : 0x38bdf8;
+  const geo = new THREE.ConeGeometry(sz * 0.55, sz * 1.5, 14), geo2 = new THREE.OctahedronGeometry(sz * 0.6), mat = new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.95 });
+  const meshes = [], add = (key, gm, y, flip) => {
+    const m = new THREE.Mesh(gm, mat); m.position.set(c.x, y, c.y); if (flip) m.rotation.x = Math.PI;
+    m.renderOrder = 999; m.userData = { arrow: key, slabArrow: o.id }; T3.scene.add(m); meshes.push(m);
+  };
+  if (stretch) { add('top', geo, top + sz * 1.0, false); add('bot', geo, top - th - sz * 1.0, true); }
+  add('mv', geo2, top - th / 2, false);
+  T3.arr = { meshes, geo, geo2, mat }; markScene3D(); req3D();
+}
+/* Aynı eşyalar tek çizimde (#perf): parçaları, ölçüsü, rengi ve eğimi aynı olan eşyalar (yinelenen bahçe modülleri, ağaçlar,
+   sandalyeler) her ağ için bir THREE.InstancedMesh'te toplanır: kopya sayısı kadar değil, ağ sayısı kadar çizim çağrısı.
+   Asıl ağlar grubunda kalır (seçim kutusu, sürükleme, kat / gerçekçi görünüm sınıfı onları okur) ama INST_LAYER'a taşınır:
+   kamera ve gölge onları çizmez, ışın da doğrudan bulmaz. InstancedMesh'e değen ışın, vurulan kopyanın asıl ağını döndürür
+   (instRaycast3D), böylece tıklama / seçim eskisi gibi furnId taşıyan gruba çıkar. Canlı taşınan / boyutlanan eşya
+   unInst3D ile kopyadan çıkar (asıl ağları yeniden çizilir); bırakınca sahne zaten yeniden kurulur. Işık armatürleri,
+   ışık parçaları (litSwap) ve ayna kendi ağında kalır; çizgi / sprite içeren modeller, merdiven / rampa / çatı tek tek kalır. */
+/* Yeniden kullanım imzası: eşyanın tamamı + çakışma katmanı. Bağlama bakan modeller (merdiven / rampa kat yüksekliğine,
+   çatı çatı açıklıklarına, tavan armatürü tavana) ve ayna (yansıma kaplaması) her build'de yeniden kurulur. */
+function furnReuseSig(o, lv) {
+  if (o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || isLightFix(o) || (o.parts || []).some(p => p.mat === 'mirror') || /mirror|vanity/.test(o.type || '')) return '';
+  return JSON.stringify(o) + '|' + (lv || 0);
+}
+/* Uzaktaki eşya tek kutu (#perf): kopyası olmayan, 4+ ağlı eşya bir "yakın" gruba sarılır; kameradan boyuna göre uzaktaysa
+   (en az 25 m, boyunun 12 katı) yerine eşyanın renginde tek kutu çizilir. lod3D her karede çizimden önce seçer; görüntü
+   alırken (ui.shot: render, ekran görüntüsü) hep tam ayrıntı. Kutu grubun içindedir: tıklama / seçim kutusu aynen çalışır.
+   Değişince gölge bir kez yeniden çizilir. Işık parçası, ayna ve kopyalanmış eşya sarılmaz. */
+function furnLods3D(list, mat, unitBox) {
+  T3.lods = [];
+  const inv = new THREE.Matrix4(), M = new THREE.Matrix4(), bb = new THREE.Box3(), mb = new THREE.Box3();
+  for (const { o, g } of list) {
+    if (g.userData.inst) continue;
+    const ms = []; let ok = true;
+    g.traverse(c => { if (c.isMesh) { if (c.userData.fpMirror || c.userData.litSwap) ok = false; ms.push(c); } else if (c.isSprite || c.isLight) ok = false; });
+    if (!ok || ms.length < 4) continue;
+    g.updateMatrixWorld(true); inv.copy(g.matrixWorld).invert(); bb.makeEmpty();
+    for (const m of ms) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); mb.copy(m.geometry.boundingBox).applyMatrix4(M.multiplyMatrices(inv, m.matrixWorld)); bb.union(mb); }
+    if (bb.isEmpty()) continue;
+    const hi = new THREE.Group(); hi.userData.lodHi = true;
+    while (g.children.length) hi.add(g.children[0]);
+    g.add(hi);
+    const sz = bb.getSize(new THREE.Vector3()), lo = new THREE.Mesh(unitBox, mat(o.color || '#cbd5e1'));
+    lo.scale.set(Math.max(sz.x, 1), Math.max(sz.y, 1), Math.max(sz.z, 1)); bb.getCenter(lo.position); lo.castShadow = lo.receiveShadow = true; lo.visible = false; lo.userData.lodLo = true;
+    g.add(lo); g.updateMatrixWorld(true);
+    const d = Math.max(2500, 12 * Math.max(o.w || 0, o.d || 0, o.h || 0));
+    T3.lods.push({ hi, lo, c: lo.getWorldPosition(new THREE.Vector3()), d2: d * d, far: false });
+  }
+}
+function lodUnwrap3D(g) {
+  const hi = g.children.find(c => c.userData && c.userData.lodHi); if (!hi) return;
+  for (const c of g.children.slice()) if (c.userData && c.userData.lodLo) g.remove(c);
+  g.remove(hi); while (hi.children.length) g.add(hi.children[0]);
+}
+function lod3D(full) {
+  const L = T3 && T3.lods; if (!L || !L.length) return;
+  const cp = T3.cam.position; let chg = false;
+  for (const e of L) {
+    const far = !full && cp.distanceToSquared(e.c) > e.d2;
+    if (far !== e.far) { e.far = far; e.hi.visible = !far; e.lo.visible = far; chg = true; }
+  }
+  if (chg) markShadows();
+}
+const INST_LAYER = 31, INST_SKIP = new Set(['id', 'x', 'y', 'rot', 'label', 'name', 'icon', 'layer']);
+function furnInstSig(o) {
+  if (o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof') return '';
+  return JSON.stringify(o, (k, v) => INST_SKIP.has(k) ? undefined : v);
+}
+function instRaycast3D(raycaster, intersects) {
+  const n0 = intersects.length;
+  THREE.InstancedMesh.prototype.raycast.call(this, raycaster, intersects);
+  for (let i = n0; i < intersects.length; i++) { const h = intersects[i], src = this.userData.instSrc[h.instanceId]; if (src) h.object = src; }
+}
+function furnInstances3D(S, list) {
+  const sets = new Map();
+  for (const e of list) { const k = furnInstSig(e.o); if (!k) continue; let a = sets.get(k); if (!a) sets.set(k, a = []); a.push(e); }
+  for (const set of sets.values()) {
+    if (set.length < 2) continue;
+    const rows = [];
+    for (const e of set) {
+      e.g.updateMatrixWorld(true);
+      const ms = []; let ok = true;
+      e.g.traverse(c => {
+        if (c === e.g || !ok) return;
+        if (!c.visible) ok = false;
+        else if (c.isMesh) { if (c.isInstancedMesh) ok = false; else ms.push(c); }
+        else if (c.isLine || c.isPoints || c.isSprite || c.isLight) ok = false;
+      });
+      if (!ok || !ms.length) continue;
+      if (rows.length && (ms.length !== rows[0].ms.length || ms.some((m, j) => m.geometry.attributes.position.count !== rows[0].ms[j].geometry.attributes.position.count))) continue;
+      rows.push({ g: e.g, ms });
+    }
+    if (rows.length < 2) continue;
+    for (let j = 0; j < rows[0].ms.length; j++) {
+      const m0 = rows[0].ms[j]; if (m0.userData.fpMirror || m0.userData.litSwap) continue; // ayna ve ışık parçası kendi ağında kalır
+      const im = new THREE.InstancedMesh(m0.geometry, m0.material, rows.length);
+      rows.forEach((r, k) => im.setMatrixAt(k, r.ms[j].matrixWorld));
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = m0.castShadow; im.receiveShadow = m0.receiveShadow; im.frustumCulled = false; // tek sınır küresi yok: kopyalar sahneye yayılır
+      im.userData = { furnInst: rows[0].g.userData.furnId, instSrc: rows.map(r => r.ms[j]) }; im.raycast = instRaycast3D;
+      S.add(im);
+      rows.forEach((r, k) => { r.ms[j].layers.set(INST_LAYER); (r.g.userData.inst || (r.g.userData.inst = [])).push({ im, k, src: r.ms[j] }); });
+    }
+  }
+}
+let _instZero = null; // THREE çevrimdışıyken yüklenmemiş olabilir: ilk kullanımda kurulur
+function unInst3D(g) {
+  const L = g && g.userData && g.userData.inst; if (!L) return;
+  _instZero = _instZero || new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const e of L) { e.im.setMatrixAt(e.k, _instZero); e.im.instanceMatrix.needsUpdate = true; e.src.layers.set(0); }
+  g.userData.inst = null; markShadows();
+}
 function arrows3D() {
-  if (T3.arr) { for (const m of T3.arr.meshes) T3.scene.remove(m); T3.arr.geo.dispose(); T3.arr.mat.dispose(); T3.arr = null; }
+  if (T3.arr) { for (const m of T3.arr.meshes) T3.scene.remove(m); T3.arr.geo.dispose(); if (T3.arr.geo2) T3.arr.geo2.dispose(); T3.arr.mat.dispose(); T3.arr = null; }
   if (!ui.view3d || T3.walk || sel.length !== 1 || tool !== 'select') return;
-  const fd = findAnyFloor(sel[0]); if (!fd || fd.kind !== 'furn') return;
+  const fd = findAnyFloor(sel[0]); if (fd && fd.kind === 'slab') { slabArrows3D(fd.o); return; } if (!fd || fd.kind !== 'furn') return;
   const o = fd.o; if (isLocked(o) || furnTilted(o) || !pickable(o.id)) return;
   const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id); if (!g) return;
   const sz = clamp(Math.min(o.w, o.d) / 5, 14, 30), ay = (g.userData.elev || 0) + clamp((+o.h || 0) / 2, 5, 150); // seçim kutusunun yan yüzlerinde (orta yükseklik)
@@ -687,13 +1068,18 @@ function furnTiltGroup(parent, o) {
 function moveFurn3D(o) {
   if (!T3 || !ui.view3d) return;
   const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id);
+  unInst3D(g);
   if (g) { g.position.set(o.x, g.userData.elev || 0, o.y); g.rotation.y = -(o.rot || 0) * Math.PI / 180; g.updateMatrixWorld(true); }
   for (const h of h3) h.update();
   markScene3D(); markShadows();
 }
-function schedBuild3D() {
+function schedBuild3D(busy = false) {
   if (!T3 || !ui.view3d) return;
-  clearTimeout(b3t); b3t = setTimeout(() => { if (T3 && ui.view3d) build3D(true); }, 90);
+  clearTimeout(b3t); b3t = setTimeout(() => {
+    if (!T3 || !ui.view3d) return;
+    if (busy) withBusy(L('3B model hazırlanıyor…', 'Preparing the 3D model…'), () => { if (T3 && ui.view3d) build3D(true); });
+    else build3D(true);
+  }, 90);
 }
 
 /* ---------- 3B yerleştirme (kütüphaneden mobilya / kapı / pencere, 2B'ye dönmeden) ----------
@@ -713,7 +1099,7 @@ function place3DMove(e) {
   const rc = camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
   const elev = place3DFloor(); let p = null;
   if (placing.type === 'op') {
-    const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && !x.object.userData.ghost);
+    const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && isShown3D(x.object) && !x.object.userData.ghost);
     if (h && h.point.y >= elev - 1 && h.point.y <= elev + floorH(F()) + 1) p = { x: h.point.x, y: h.point.z };
   }
   if (!p) { const v = new THREE.Vector3(); if (rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -elev), v)) p = { x: v.x, y: v.z }; }
@@ -781,7 +1167,7 @@ function fp3DEvent(e, keep) {
   const rect = T3.r.domElement.getBoundingClientRect();
   T3.cam.updateMatrixWorld(); T3.scene.updateMatrixWorld();
   const rc = camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
-  const hits = rc.intersectObjects(T3.scene.children, true).filter(h => h.object.isMesh && h.object.visible && !h.object.userData.ghost && !h.object.userData.fpDecal && !(h.object.material && h.object.material.isShaderMaterial));
+  const hits = rc.intersectObjects(T3.scene.children, true).filter(h => h.object.isMesh && isShown3D(h.object) && !h.object.userData.ghost && !h.object.userData.fpDecal && !(h.object.material && h.object.material.isShaderMaterial));
   const floorOf = h => { const id = fp3DIdOf(h.object), fd = id && findAnyFloor(id); return fd && fd.floorIdx != null ? fd.floorIdx : fp3DFloorAtY(h.point.y); };
   if (!fp3DBusy()) { // yarım çizim yokken etkin kat imlecin altındaki katı izler
     let h0 = hits[0];

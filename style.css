@@ -598,6 +598,17 @@ main {
   background: var(--cv-bg);
 }
 
+/* Sürükleme katmanı (dragLive, #perf): taşınan eşyalar planın üstünde kendi katmanında boyanır; tıklamalar #cv'ye geçer */
+#cvLive {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  will-change: transform;
+}
+
 #v3d {
   position: absolute;
   inset: 0;
@@ -717,6 +728,14 @@ main {
   padding: 0 6px;
   font-size: 13px;
   line-height: 1;
+}
+
+.ctl3dCam select {
+  height: 24px;
+}
+
+#s3dLowPow.on {
+  border-color: var(--accent);
 }
 
 /* 3B yürüme modu ipucu (#46) */
@@ -1417,6 +1436,68 @@ footer input#iGridCustom {
 
 /* uygulama içi soru penceresi (#196): her katmanın (pencere, mobilya stüdyosu) üstünde */
 #askbg { position: fixed; inset: 0; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(5, 8, 12, 0.55); }
+
+/* ---------- Busy overlay ---------- */
+#busy {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 12, 0.35);
+  pointer-events: auto;
+  will-change: opacity;
+}
+[data-theme=light] #busy {
+  background: rgba(21, 25, 33, 0.18);
+}
+#busy.on {
+  display: flex;
+  animation: busyFade 0.16s ease-out 0.15s both;
+}
+.busy-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+  font-size: 13px;
+  font-weight: 600;
+}
+.busy-spin {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: busySpin 0.8s linear infinite;
+  will-change: transform;
+}
+@keyframes busyFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes busyShow { from { opacity: 0; } to { opacity: 1; } }
+@keyframes busySpin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #busy.on { animation: busyShow 0s linear 0.15s both; } /* solma yok, gecikme kalır */
+  .busy-spin {
+    animation: none;
+    border: none;
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+  }
+}
 #ask { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-top: 3px solid var(--accent); border-radius: 6px; width: min(440px, calc(100vw - 32px)); padding: 16px 18px; box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45); }
 #ask h3 { margin: 0 0 8px; font-size: 15px; }
 #ask p { margin: 0 0 10px; color: var(--muted); white-space: pre-line; line-height: 1.45; }
@@ -2215,4 +2296,108 @@ body.intro-enter #stage { animation: enterStage 0.8s cubic-bezier(0.2, 0.8, 0.2,
 
 @media (prefers-reduced-motion: reduce) {
   #intro { display: none; }
+}
+
+/* ---------- AI modal: chatbot photo-to-plan & dry-run check ---------- */
+.ai-sec + .ai-sec {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ai-sec h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+}
+.ai-plan-ta {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font: 12px/1.45 var(--font-mono);
+  color: var(--text);
+  margin: 0 0 8px;
+}
+.ai-plan-ta:focus {
+  border-color: var(--accent);
+  outline: none;
+  background: var(--bg);
+}
+.ai-check-res { margin-top: 8px; }
+.ai-check-sum { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+.ai-check-sum.ok { color: var(--ok); }
+.ai-check-sum.err { color: var(--danger); }
+.ai-check-sum.warn { color: var(--muted); }
+.ai-check-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-check-list li {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
+.ai-check-err {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+}
+.ai-check-warn { color: var(--muted); }
+.ai-check-path {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  margin-right: 6px;
+  opacity: 0.9;
+}
+
+/* ---------- Skeleton loading (skelHtml) ---------- */
+/* Veri gelene dek gerçek kartların biçiminde gri yer tutucular. Parıltı transform ile kayar (sayfa meşgulken de
+   akar); kısa yüklemelerde yanıp sönmesin diye 120 ms sonra belirir; hareket azaltılmışsa durağandır. */
+.skel-wrap { animation: skelIn 0.2s ease-out 0.12s both; }
+.skel-items { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.skel-item, .skel-card { pointer-events: none; }
+.skel-item:hover, .skel-card:hover { background: var(--panel2); border-color: var(--line); }
+.skel {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--line);
+  border-radius: 4px;
+}
+.skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.07), transparent);
+  animation: skelSweep 1.3s ease-in-out infinite;
+  will-change: transform;
+}
+[data-theme=light] .skel::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent); }
+.skel-th { width: 100%; height: 56px; margin-bottom: 4px; }
+.skel-card .skel-th { height: 100px; margin-bottom: 10px; }
+.skel-ln { height: 9px; margin: 3px auto; max-width: 100%; }
+.skel-card .skel-ln, .gd-row .skel-ln, .st-detail .skel-ln { margin: 0 0 7px; }
+.gd-row .skel-ln { margin: 5px 0; }
+.skel-ln.skel-sm { height: 7px; }
+.skel-ln.skel-b { height: 12px; }
+#modal h2 .skel-ln { display: inline-block; margin: 0; }
+.skel-btns { display: flex; gap: 6px; margin-top: 4px; }
+.skel-btns .skel { width: 48px; height: 22px; }
+.st-detail .skel.st-big { padding: 0; }
+@keyframes skelIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes skelSweep { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .skel-wrap { animation: none; }
+  .skel::after { display: none; }
 }

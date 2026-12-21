@@ -20,6 +20,7 @@ function shot3DScale(w, h, maxSide = 3840, maxPixels = 12e6) {
 function render3DDataUrl(scale) {
   if (!ui.view3d || !T3 || !T3.r) return '';
   resetNavDpr3D();
+  restoreCutaway3D();
   const { r, scene, cam, ctl } = T3, el = $('#v3d');
   const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
   const k = scale || shot3DScale(w, h);
@@ -37,6 +38,7 @@ function render3DDataUrl(scale) {
     r.setPixelRatio(oldRatio);
     resize3D();                                           // back to the on-screen size + aspect
     markScene3D();
+    if (ui.cut3d) { T3.cutDirty = true; req3D(); }
     if (ui.view3d && T3.run) r.render(scene, cam);
   }
   return url;
@@ -291,6 +293,7 @@ async function render3DHQ(opts) {
   opts = opts || {};
   if (!ui.view3d || !T3 || !T3.r) return '';
   resetNavDpr3D();
+  restoreCutaway3D();
   const { r, scene, cam, ctl } = T3, el = $('#v3d');
   const gl = r.getContext && r.getContext();
   if (!gl || typeof gl.readPixels !== 'function') return '';      // caller falls back to a capture
@@ -510,6 +513,7 @@ async function render3DHQ(opts) {
     resize3D();
     scene.updateMatrixWorld(true); markScene3D();
     T3.run = oldRun;
+    if (ui.cut3d) { T3.cutDirty = true; req3D(); }
     if (ui.view3d && T3.run) { r.render(scene, cam); T3.lastT = 0; loop3D(); }
     updateTools();                                    // restores the HUD hint text
   }
@@ -589,7 +593,7 @@ function sharpenCanvas(ctx, w, h, amount) {
 function export3DRender(quick, opts) {
   if (!ui.view3d || !T3) return toast(L('Önce 3B görünüme geçin', 'Switch to the 3D view first'));
   if (ui.shot) return;                                    // guard against a double click
-  ui.shot = true;
+  ui.shot = true; lod3D(true); // uzaktaki eşya da tam ayrıntıyla
   const fast = () => render3DDataUrl();
   return (async () => {
     try {
@@ -609,7 +613,7 @@ function export3DRender(quick, opts) {
         : L('🎬 Render kaydedildi (yüksek kalite)', '🎬 Render saved (high quality)'));
     } catch (e) {
       toast(L('Render alınamadı: ', 'Could not capture the render: ') + (e && e.message || e));
-    } finally { ui.shot = false; }
+    } finally { ui.shot = false; if (ui.view3d && T3 && ui.cut3d) { T3.cutDirty = true; req3D(); } }
   })();
 }
 
@@ -997,8 +1001,8 @@ $('#modal').addEventListener('drop', e => {
   txLoadFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
 });
 function openRenderStudio(preview) {
-  if (!ui.view3d) show3D(true);
-  if (!ui.view3d) return;
+  if (!ui.view3d) { with3D(() => openRenderStudio(preview)); return; } // ilk giriş perdeyle
+  if (ui.cut3d && T3) { restoreCutaway3D(); req3D(); }
   openModal(studioHtml(preview), 'studio');
 }
 $('#modal').addEventListener('input', e => {
@@ -1050,7 +1054,7 @@ $('#modal').addEventListener('click', async e => {
   }
   const g = e.target.closest('[data-rs-go]'); if (!g || ui.shot) return;
   if (g.dataset.rsGo === 'render') { closeModal(); export3DRender(false, studioOpts()); return; }
-  ui.shot = true; g.disabled = true;
+  ui.shot = true; g.disabled = true; lod3D(true);
   try { const url = await render3DHQ({ ...studioOpts(), longSide: 720, supersample: 1, frames: 1, format: 'jpeg' }); if (ui.modal === 'studio') openRenderStudio(url || null); }
   finally { ui.shot = false; }
 });

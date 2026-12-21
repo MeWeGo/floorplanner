@@ -25,6 +25,11 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const waitBusyJs = (cond = 'true', ms = 5000) => `await (async () => { const t0 = Date.now(); while (Date.now() - t0 < ${ms}) { const b = document.getElementById('busy'); if ((!b || !b.classList.contains('on')) && (${cond})) return true; await new Promise(r => setTimeout(r, 20)); } return false; })()`;
+const wait3dJs = (ms = 5000) => waitBusyJs(`(typeof ui !== 'undefined' && ui.view3d && typeof T3 !== 'undefined' && T3 && T3.run) || !window.THREE || !THREE.OrbitControls || (typeof ui !== 'undefined' && ui.view3d && !T3)`, ms);
+async function waitFor3D(page, ms = 5000) {
+  await page.evaluate(`(async () => { ${wait3dJs(ms)}; })()`);
+}
 
 /* ---------- browser discovery ---------- */
 function findBrowser() {
@@ -281,6 +286,50 @@ check('the AI modal opens and offers the agent prompt', async page => {
   await page.evaluate(`(() => { closeModal(); return true; })()`);
 });
 
+check('AI modal chatbot prompt, dry-run check and new-tab import work', async page => {
+  const info = await page.evaluate(`(async () => {
+    addRectWalls(0, 0, 100, 100); commit();
+    const prevTabs = tabs.length;
+    document.getElementById('bAi').click();
+    const ta = document.getElementById('aiPlanInput');
+    const chk = document.getElementById('aiPlanCheck');
+    const imp = document.getElementById('aiPlanImport');
+    const res = document.getElementById('aiPlanResult');
+    if (!ta || !chk || !imp || !res || !document.getElementById('aiPlanCopy')) return { err: 'missing chatbot UI elements' };
+    const initDisabled = imp.disabled;
+
+    ta.value = '{"floors":[{"walls":[{"id":"w1","a":{"x":0,"y":0},"b":{"x":0,"y":0},"t":20,"h":270}]}]}';
+    ta.dispatchEvent(new Event('input'));
+    chk.click();
+    const errDisabled = imp.disabled;
+    const errItems = res.querySelectorAll('.ai-check-err').length;
+
+    const worked = aiPlanPrompt().match(/\`\`\`json[\\s\\S]*?\`\`\`/)[0];
+    const workedRes = checkPlanJson(worked);
+    ta.value = 'Here is your plan:\\n' + worked;
+    ta.dispatchEvent(new Event('input'));
+    chk.click();
+    const okEnabled = !imp.disabled;
+    imp.click();
+    const afterOpen = document.getElementById('modalbg').style.display;
+    const afterTabs = tabs.length;
+    const f = F();
+    const snap = { walls: f.walls.length, ops: f.ops.length, rooms: f.rooms.length, furn: f.furn.length, furnH: f.furn[0] && f.furn[0].h, roomCol: f.rooms[0] && f.rooms[0].color };
+    const answer = async () => { for (let i = 0; i < 60 && !document.querySelector('#ask'); i++) await new Promise(r => setTimeout(r, 10)); if (!document.querySelector('#ask')) return false; document.querySelector('#ask [data-ask="ok"]').click(); await new Promise(r => setTimeout(r, 0)); return true; };
+    if (tabs.length > prevTabs) { const closing = closeTab(tabIdx); await answer(); await closing; }
+    return { initDisabled, errDisabled, errItems, workedErrs: workedRes.errors.length, workedWarns: workedRes.warnings.length, okEnabled, afterOpen, prevTabs, afterTabs, closedTabs: tabs.length, snap };
+  })()`);
+  if (info.err) throw new Error(info.err);
+  if (!info.initDisabled || !info.errDisabled || info.errItems < 1) throw new Error('bad plan did not keep import disabled: ' + JSON.stringify(info));
+  if (info.workedErrs !== 0 || info.workedWarns !== 0) throw new Error('worked example failed checkPlanJson against real BYID: ' + JSON.stringify(info));
+  if (!info.okEnabled) throw new Error('valid plan did not enable import');
+  if (info.afterOpen !== 'none') throw new Error('modal did not close after import');
+  if (info.afterTabs !== info.prevTabs + 1 || info.closedTabs !== info.prevTabs) throw new Error('expected new tab then clean closeTab: ' + JSON.stringify(info));
+  if (info.snap.walls !== 4 || info.snap.ops !== 2 || info.snap.rooms !== 1 || info.snap.furn !== 1 || !(info.snap.furnH > 0) || !info.snap.roomCol) {
+    throw new Error('imported plan not hydrated cleanly: ' + JSON.stringify(info.snap));
+  }
+});
+
 check('help modal opens with the shortcut table', async page => {
   const info = await page.evaluate(`(() => {
     document.getElementById('bHelp').click();
@@ -309,8 +358,9 @@ check('light theme re-renders without errors', async page => {
 });
 
 check('3D view builds, or degrades cleanly without WebGL', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     const toast = document.getElementById('toast');
     return {
       canvas: !!document.querySelector('#v3d canvas'),
@@ -327,7 +377,7 @@ check('3D view builds, or degrades cleanly without WebGL', async page => {
 });
 
 check('wall paint and slab / room materials render in 2D and 3D (issue #12)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     const f = F();
     addRectWalls(0, 0, 400, 300);
@@ -341,6 +391,7 @@ check('wall paint and slab / room materials render in 2D and 3D (issue #12)', as
     sel = []; refresh();
     const painted = document.querySelectorAll('#gWalls line[stroke="#b7c4a8"]').length;
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     const r = { painted, color: f.walls[0].color, view3d: !!ui.view3d };
     if (ui.view3d) {
       let wallHit = false, slabTex = false;
@@ -375,9 +426,11 @@ check('project tabs keep separate plans and undo, and paste across (issue #17)',
     r.pasted = F().walls.length - before;
     r.bar = document.querySelectorAll('#ptabs .ptab').length;
     document.querySelector('#ptabs [data-tab="0"]').click();
+    ${waitBusyJs('tabIdx === 0')};
     r.aName = P.name; r.aWalls = F().walls.length; r.aHi = hi === histA;
     undo(); r.aAfterUndo = F().walls.length;
     document.querySelector('#ptabs [data-tab="1"]').click();
+    ${waitBusyJs('tabIdx === 1')};
     r.bStill = F().walls.length;
     r.state = tabsState().tabs.length;
     const answer = async v => { for (let i = 0; i < 60 && !document.querySelector('#ask'); i++) await new Promise(r => setTimeout(r, 10)); if (!document.querySelector('#ask')) return false; const f = document.querySelector('#askI'); if (f && v != null) f.value = v; document.querySelector('#ask [data-ask="ok"]').click(); await new Promise(r => setTimeout(r, 0)); return true; };
@@ -725,7 +778,7 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
     loadProject(newProject()); addRectWalls(0, 0, 600, 400);
-    const o = mkFurn(BYID.sofa3, 300, 200, 0); F().furn.push(o); commit(); refresh(); fit();
+    const o = mkFurn(BYID.sofa3, 300, 200, 0), o2 = mkFurn(BYID.sofa3, 300, 320, 0); F().furn.push(o, o2); commit(); refresh(); fit();
     const raf = () => new Promise(r => requestAnimationFrame(r)), out = {};
     await new Promise(r => setTimeout(r, 200)); await raf(); await raf(); // let redraws queued by the setup land first
     const wall0 = document.querySelector('#gWalls').firstElementChild, furn0 = document.querySelector('#gFurn').firstElementChild, defs0 = document.getElementById('defs').innerHTML;
@@ -737,11 +790,12 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
     await new Promise(r => setTimeout(r, 600)); await raf();
     out.settled = document.getElementById('defs').innerHTML !== defs0; // stroke widths follow the new zoom
     // a furniture drag frame re-writes only the furniture layer
-    const w1 = document.querySelector('#gWalls').firstElementChild, f1 = document.querySelector('#gFurn').firstElementChild;
+    const w1 = document.querySelector('#gWalls').firstElementChild, f1 = document.querySelector('#gFurn').firstElementChild, f2 = f1 && f1.nextElementSibling;
     o.x += 40; render();
     out.wallsKept = document.querySelector('#gWalls').firstElementChild === w1;
     out.furnRebuilt = document.querySelector('#gFurn').firstElementChild !== f1;
     out.furnMoved = document.querySelector('#gFurn').innerHTML.includes('340');
+    out.otherKept = document.querySelector('#gFurn').children[1] === f2 && !!f2; // setLayerItems: the item that did not move is not re-parsed
     o.x -= 40; commit();
     // grid 4 m zoomed in: no pattern tile wider than GRID_TILE_MAX
     P.grid = 400; syncGridUI(); view.z = 4; render();
@@ -753,12 +807,57 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
   if (!r.zoomed || !r.transform) throw new Error('zoom did not move the view: ' + JSON.stringify(r));
   if (!r.previewKept) throw new Error('a wheel step rebuilt the layers instead of previewing: ' + JSON.stringify(r));
   if (!r.settled) throw new Error('the drawing was not sharpened after the zoom stopped: ' + JSON.stringify(r));
-  if (!r.wallsKept || !r.furnRebuilt || !r.furnMoved) throw new Error('a furniture drag re-parsed unchanged layers or missed the move: ' + JSON.stringify(r));
+  if (!r.wallsKept || !r.furnRebuilt || !r.furnMoved || !r.otherKept) throw new Error('a furniture drag re-parsed unchanged layers or missed the move: ' + JSON.stringify(r));
   if (r.gridPatterns !== 0 || !(r.gridTiles > 0 && r.gridTiles < 60)) throw new Error('a 4 m grid zoomed in still used giant pattern tiles: ' + JSON.stringify(r));
 });
 
+check('2D drag layer: a dragged item, its handles and guides move to #cvLive while the plan stays untouched, and everything returns on release', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); closeModal();
+    loadProject(newProject()); addRectWalls(0, 0, 600, 400);
+    const o = mkFurn(BYID.sofa3, 300, 200, 0), o2 = mkFurn(BYID.sofa3, 300, 320, 0); F().furn.push(o, o2); commit(); refresh(); fit();
+    const raf = () => new Promise(r => requestAnimationFrame(r)), out = {};
+    await new Promise(r => setTimeout(r, 200)); await raf(); await raf();
+    const gF = document.getElementById('gFurn'), el = gF.querySelector('[data-id="' + o.id + '"]'), rc = cv.getBoundingClientRect(), s0 = w2s(o);
+    const x0 = rc.left + s0.x, y0 = rc.top + s0.y, hist0 = hi;
+    const pe = (t, x, y, b, tg) => (tg || cv).dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: b, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
+    pe('pointerdown', x0, y0, 1, el); await raf();
+    const sel0 = gF.querySelector('[data-id="' + o.id + '"]'), wall0 = document.getElementById('gWalls').firstElementChild, other0 = gF.querySelector('[data-id="' + o2.id + '"]'), kids0 = [...gF.childNodes], html0 = gF.innerHTML; // selecting redraws the item once
+    for (let i = 1; i <= 6; i++) { pe('pointermove', x0 + i * 12, y0 + i * 3, 1); await raf(); }
+    const live = document.getElementById('gLive');
+    out.during = {
+      on: dragLive.on, liveHasItem: !!live.querySelector('[data-id="' + o.id + '"]'),
+      origHidden: sel0.isConnected && sel0.style.visibility === 'hidden', planSame: gF.childNodes.length === kids0.length && kids0.every((k, i) => gF.childNodes[i] === k) && gF.innerHTML.length - html0.length < 40,
+      wallsSame: document.getElementById('gWalls').firstElementChild === wall0, otherSame: gF.querySelector('[data-id="' + o2.id + '"]') === other0,
+      selUp: document.getElementById('gSel').parentNode.id === 'worldLive', pvUp: document.getElementById('gPv').parentNode.id === 'worldLive',
+      handles: document.getElementById('gSel').children.length > 0, tf: document.getElementById('worldLive').getAttribute('transform') === document.getElementById('world').getAttribute('transform'),
+    };
+    pe('pointerup', x0 + 72, y0 + 18, 0); await raf(); await raf();
+    const w = document.getElementById('world'), n = w.children.length, ne = gF.querySelector('[data-id="' + o.id + '"]');
+    out.after = {
+      off: !dragLive.on, liveEmpty: live.innerHTML === '', selBack: w.children[n - 2] && w.children[n - 2].id === 'gSel' && w.children[n - 1].id === 'gPv',
+      noHidden: !gF.querySelector('[style*="visibility"]'), moved: o.x !== 300, committed: hi === hist0 + 1, redrawn: !!ne && ne !== sel0,
+    };
+    // a wall drag keeps the normal path (the walls layer itself changes)
+    sel = []; refresh(); await raf();
+    const wl = F().walls[0], wEl = document.getElementById('gWalls').querySelector('[data-id="' + wl.id + '"]'), m = w2s({ x: (wl.a.x + wl.b.x) / 2, y: (wl.a.y + wl.b.y) / 2 });
+    pe('pointerdown', rc.left + m.x, rc.top + m.y, 1, wEl); await raf();
+    for (let i = 1; i <= 3; i++) { pe('pointermove', rc.left + m.x, rc.top + m.y + i * 10, 1); await raf(); }
+    out.wallDrag = { kind: ui.drag && ui.drag.type, overlay: dragLive.on };
+    pe('pointerup', rc.left + m.x, rc.top + m.y + 30, 0); await raf();
+    undo(); undo();
+    return out;
+  })()`);
+  const d = r.during, a = r.after;
+  if (!d.on || !d.liveHasItem || !d.origHidden || !d.selUp || !d.pvUp || !d.handles || !d.tf) throw new Error('the dragged item did not move to the drag layer: ' + JSON.stringify(r));
+  if (!d.planSame || !d.wallsSame || !d.otherSame) throw new Error('the plan under the drag layer changed while dragging: ' + JSON.stringify(r));
+  if (!a.off || !a.liveEmpty || !a.selBack || !a.noHidden || !a.moved || !a.committed || !a.redrawn) throw new Error('the drag layer did not hand everything back on release: ' + JSON.stringify(r));
+  if (r.wallDrag.kind !== 'move' || r.wallDrag.overlay) throw new Error('a wall drag used the furniture drag layer: ' + JSON.stringify(r));
+  return 'item, handles and guides on #cvLive during the drag; plan untouched; restored on release';
+});
+
 check('overlapping objects: Ctrl+click cycles, right-click lists, layers reorder, 3D lifts', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     const f = F(), p1 = mkFurn(BYID.pool, 200, 200), p2 = mkFurn(BYID.pool, 400, 200);
     f.furn.push(p1, p2); commit(); view.z = 0.5; view.x = 100; view.y = 50; setTool('select'); render();
@@ -776,8 +875,9 @@ check('overlapping objects: Ctrl+click cycles, right-click lists, layers reorder
     out.order = F().furn.map(o => o.id === p1.id ? 'p1' : 'p2').join(',');
     out.menuClosed = !document.getElementById('ctxMenu');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
-      const ys = F().furn.map(o => { const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id); const ig = g && g.children[0]; return ig && ig.isGroup ? ig.position.y : 0; });
+      const ys = F().furn.map(o => { const g = T3.scene.children.find(c => c.userData && c.userData.furnId === o.id); let y = 0; if (g) g.traverse(c => { if (c !== g && c.isGroup && !c.userData.lodHi) y = Math.max(y, c.position.y); }); return y; }); // the overlap lift group may sit inside the distance-box wrapper (lodHi)
       out.lift = ys; show3D(false);
     }
     out.ids = { p1: p1.id, p2: p2.id };
@@ -941,6 +1041,7 @@ check('right-click empty space (#218): paste at cursor, select all, fit, show hi
 
     // 4. 3D short right-click vs right-drag + walk/placing exclusions
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     let d3d = { skipped: true };
     if (ui.view3d) {
       set3DCam('fit'); await new Promise(res => setTimeout(res, 150));
@@ -1163,7 +1264,7 @@ check('stair types: winder L / U, curved and spiral picked in the panel draw pol
 });
 
 check('slab tool draws a wall-less balcony, void tool cuts the slab in 3D (issues #22, #23)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 600, 400); commit(); view.z = 0.5; view.x = 100; view.y = 50; render();
     const r = cv.getBoundingClientRect();
@@ -1183,6 +1284,7 @@ check('slab tool draws a wall-less balcony, void tool cuts the slab in 3D (issue
     out.svgX = document.querySelectorAll('#gRooms g[clip-path] line').length;
     F().furn.push(mkFurn(BYID.sofa3, 300, 470)); F().slabs[0].off = -5; commit();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       let plain = 0, holed = 0, balcony = null;
       T3.scene.traverse(o => {
@@ -1215,6 +1317,7 @@ check('3D: walls and windows are selectable, a window drags along its wall (issu
     loadProject(newProject()); addRectWalls(0, 0, 600, 400);
     const f = F(); f.ops.push(mkOp(OPDEF.window, f.walls[0], 300)); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { skipped: true };
     set3DCam('fit'); await new Promise(r => setTimeout(r, 150));
     const cnv = T3.r.domElement, rect = cnv.getBoundingClientRect();
@@ -1247,6 +1350,7 @@ check('3D: furniture and doors are placed from the library without leaving 3D', 
   const info = await page.evaluate(`(async () => {
     loadProject(newProject()); addRectWalls(0, 0, 600, 400); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { skipped: true };
     set3DCam('top'); await new Promise(r => setTimeout(r, 150));
     const cnv = T3.r.domElement, rect = cnv.getBoundingClientRect();
@@ -1282,6 +1386,7 @@ check('3D: left-toolbar drawing tools work without leaving 3D; attach to surface
   const info = await page.evaluate(`(async () => {
     loadProject(newProject()); addRectWalls(0, 0, 600, 400); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { skipped: true };
     set3DCam('top'); await new Promise(r => setTimeout(r, 150));
     const cnv = T3.r.domElement, wait = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 20)));
@@ -1348,22 +1453,30 @@ check('section tool, 2D section / elevation drawings and the 3D cutaway (issues 
     const sec = F().sections[0], out = { sec: !!sec, name: sec && sec.name, drawn2d: sec ? document.querySelectorAll('#gDims [data-id="' + sec.id + '"]').length : 0 };
     if (!sec) return out;
     document.querySelector('#props [data-act="secdraw"]').click();
-    const svg = document.querySelector('#modal .archview svg');
-    out.modal = ui.modal; out.sectionSvg = !!svg; out.cutRects = svg ? svg.querySelectorAll('rect').length : 0; out.levels = svg ? /±0\\.00/.test(svg.textContent) && /\\+2\\.90/.test(svg.textContent) : false;
-    document.querySelector('#modal [data-arch="elev:north"]').click();
-    out.elev = !!document.querySelector('#modal .archview svg') && ui.archDraw && /North|Kuzey/.test(ui.archDraw.title);
-    closeModal(); sel = [sec.id]; refresh();
+    const svg = document.querySelector('#elevGeo');
+    out.modal = ui.viewElev ? 'arch' : ui.modal; out.tabs = [...document.querySelectorAll('#elevTabs [data-elevk]')].map(b => b.dataset.elevk); out.sectionSvg = !!svg && svg.children.length > 0; out.cutRects = svg ? svg.querySelectorAll('rect').length : 0; out.levels = svg ? /±0\\.00/.test(svg.textContent) && /\\+2\\.90/.test(svg.textContent) : false;
+    document.querySelector('#elevTabs [data-elevk="elev:north"]').click();
+    out.elev = !!document.querySelector('#elevGeo').children.length && ui.archDraw && /North|Kuzey/.test(ui.archDraw.title);
+    document.querySelector('#elevTabs [data-elevk="plan"]').click(); out.backToPlan = !ui.viewElev; sel = [sec.id]; refresh();
     document.querySelector('#props [data-act="sec3d"]').click(); await new Promise(r => setTimeout(r, 150));
     out.clip = ui.view3d ? T3.r.clippingPlanes.length : -1;
-    if (ui.view3d) { set3DCam('south'); out.camSouth = T3.cam.position.z > T3.ctl.target.z; ui.secCut = null; applySecClip(); out.unclip = T3.r.clippingPlanes.length; show3D(false); }
+    if (ui.view3d) {
+      out.capMeshes = T3.secCaps ? T3.secCaps.children.filter(c => c.isMesh).length : 0;
+      out.capKinds = T3.secCaps ? T3.secCaps.children.filter(c => c.isMesh).map(c => c.userData.secCapKind).sort() : [];
+      set3DCam('south'); out.camSouth = T3.cam.position.z > T3.ctl.target.z;
+      ui.secCut = null; applySecClip();
+      out.unclip = T3.r.clippingPlanes.length;
+      out.capsCleared = T3.secCaps === null && !T3.scene.children.some(c => c.userData && c.userData.secCap);
+      show3D(false);
+    }
     sel = []; refresh();
     return out;
   })()`);
   if (!info.sec || info.name !== 'A' || info.drawn2d !== 1) throw new Error('the section tool did not create section A on the plan: ' + JSON.stringify(info));
-  if (info.modal !== 'arch' || !info.sectionSvg || info.cutRects < 6 || !info.levels) throw new Error('the 2D section drawing is missing parts: ' + JSON.stringify(info));
+  if (info.modal !== 'arch' || !info.tabs.includes('plan') || !info.tabs.some(t => t.startsWith('sec:')) || !info.backToPlan || !info.sectionSvg || info.cutRects < 6 || !info.levels) throw new Error('the 2D section drawing is missing parts: ' + JSON.stringify(info));
   if (!info.elev) throw new Error('the north elevation did not render');
-  if (info.clip !== -1 && (info.clip !== 1 || info.unclip !== 0 || !info.camSouth)) throw new Error('3D cutaway / facade camera broken: ' + JSON.stringify(info));
-  return info.clip === -1 ? 'section + drawings (3D unavailable)' : 'section A drawn, section + elevation sheets, 3D cutaway on/off, south facade camera';
+  if (info.clip !== -1 && (info.clip !== 1 || info.unclip !== 0 || !info.camSouth || info.capMeshes < 2 || !info.capKinds.includes('wall') || !info.capKinds.includes('slab') || !info.capsCleared)) throw new Error('3D cutaway / solid caps / facade camera broken: ' + JSON.stringify(info));
+  return info.clip === -1 ? 'section + drawings (3D unavailable)' : 'section A drawn, section + elevation sheets, 3D cutaway solid caps on/off, south facade camera';
 });
 
 check('drawing layers: active layer stamps, hide removes from 2D/3D/export, lock blocks selection (issue #32)', async page => {
@@ -1378,6 +1491,7 @@ check('drawing layers: active layer stamps, hide removes from 2D/3D/export, lock
     out.hidden2D = !document.querySelector('#gFurn [data-id="' + sofa.id + '"]');
     out.hiddenExport = !exportSvg().svg.includes('translate(300 200)');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) { out.hidden3D = !T3.scene.children.some(c => c.userData && c.userData.furnId === sofa.id); show3D(false); }
     document.querySelector('#props [data-act="lyrvis"][data-lid="' + L1 + '"]').click();
     document.querySelector('#props [data-act="lyrlock"][data-lid="' + L1 + '"]').click();
@@ -1403,6 +1517,7 @@ check('parametric stairs: 2D and 3D draw the same treads for every type (issue #
     sel = [F().furn[0].id]; refresh();
     out.panel = !!document.querySelector('#props [data-p="stepN"]') && !!document.querySelector('#props [data-act="stairfit"]');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) { out.built = T3.scene.children.filter(c => c.userData && c.userData.furnId).length; show3D(false); }
     sel = []; refresh();
     return out;
@@ -1414,7 +1529,7 @@ check('parametric stairs: 2D and 3D draw the same treads for every type (issue #
 });
 
 check('ramp: slope badge, 2D arrow + label, 3D wedge with rails (issue #58)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     const r = mkFurn(BYID.ramp, 300, 300, 0); r.d = 600; r.h = 40; F().furn.push(r); commit(); sel = [r.id]; refresh();
     const g = document.querySelector('#gFurn [data-id="' + r.id + '"]');
@@ -1424,6 +1539,7 @@ check('ramp: slope badge, 2D arrow + label, 3D wedge with rails (issue #58)', as
     document.querySelector('#props [data-act="rampfit"]').click(); out.fitD = r.d;
     out.svg = exportSvg().svg.includes(pctTxt(8));
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       const grp = T3.scene.children.find(c => c.userData && c.userData.furnId === r.id), box = new THREE.Box3().setFromObject(grp);
       out.meshes = 0; grp.traverse(o => { if (o.isMesh) out.meshes++; });
@@ -1441,7 +1557,7 @@ check('ramp: slope badge, 2D arrow + label, 3D wedge with rails (issue #58)', as
 });
 
 check('height above floor: wall items hang, dashed + tagged in 2D, panel edit and undo, TV unit model (issue #61)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     const f = F(); f.walls.push(mkWall({ x: 0, y: 0 }, { x: 400, y: 0 }));
     const tvw = mkFurn(BYID.tvw, 150, 10, 0), tv = mkFurn(BYID.tv, 150, 120, 0), sofa = mkFurn(BYID.sofa3, 150, 300, 0);
@@ -1454,6 +1570,7 @@ check('height above floor: wall items hang, dashed + tagged in 2D, panel edit an
     undo(); out.undone = F().furn.find(o => o.id === tvw.id).elev;
     out.svg = exportSvg().svg.includes('▲ +80');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       const bot = id => { const grp = T3.scene.children.find(c => c.userData && c.userData.furnId === id); return grp ? Math.round(new THREE.Box3().setFromObject(grp).min.y) : null; };
       out.tvwBottom = bot(tvw.id); out.sofaBottom = bot(sofa.id);
@@ -1473,7 +1590,7 @@ check('height above floor: wall items hang, dashed + tagged in 2D, panel edit an
 });
 
 check('glass floor: 2D pattern, slab hole under it and transparent panel in 3D (issue #57)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 600, 400);
     P.floors.push(newFloor('1')); fi = 1; addRectWalls(0, 0, 600, 400);
@@ -1484,6 +1601,7 @@ check('glass floor: 2D pattern, slab hole under it and transparent panel in 3D (
       field: !!document.querySelector('#props [data-p="glass"]'), opt: !!document.querySelector('#props [data-p="floor"] option[value="glass"]') };
     v3dOnly('all');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       const gl = []; T3.scene.traverse(o => { if (o.userData && o.userData.glassFloor) gl.push(o); });
       out.glass = gl.length; out.transparent = gl.length ? gl[0].material.transparent && gl[0].material.opacity < 0.5 : false;
@@ -1502,7 +1620,7 @@ check('glass floor: 2D pattern, slab hole under it and transparent panel in 3D (
 });
 
 check('room slab thickness and room layouts: finish per layout, click body in 2D / floor in 3D cycles (issues #63, #66)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject()); setTool('select');
     const r = { id: uid(), name: 'Terrace', color: '#bfdbfe', floor: 'tile', pts: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }] };
     F().rooms.push(r); commit(); sel = [r.id]; refresh();
@@ -1519,6 +1637,7 @@ check('room slab thickness and room layouts: finish per layout, click body in 2D
     out.b = { floor: r.floor, color: r.color, x: r.pts[1].x, idx: r.vIdx };
     r.slabT = 30; commit();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       const ms = []; T3.scene.traverse(o => { if (o.isMesh && o.userData.roomId === r.id) ms.push(o); });
       out.meshes = ms.length; out.depth = (ms.find(m => m.geometry.type === 'ExtrudeGeometry') || { geometry: { parameters: { options: {} } } }).geometry.parameters.options.depth;
@@ -1639,7 +1758,7 @@ check('DXF import: an AutoCAD plan opens in a new tab with walls, openings, laye
 });
 
 check('multi-part furniture: the billiards table is one item, drawn from its parts in 2D and 3D', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     const old = { id: 'oldbox1', type: 'custom', name: 'Old box', icon: '▭', k: 'rect', w: 80, d: 40, h: 70, color: '#888888', x: 600, y: 200, rot: 0, label: '' };
     const p = newProject(); p.floors[0].furn.push(JSON.parse(JSON.stringify(old)));
     loadProject(p);
@@ -1649,21 +1768,29 @@ check('multi-part furniture: the billiards table is one item, drawn from its par
     const out = { oldSame, parts: t.parts.length, shapes2d: g ? g.querySelectorAll('rect,ellipse,polygon').length : -1, valid: validateParts(t).ok };
     const svg = exportSvg().svg; out.exportHasFelt = svg.includes('#1f7a4a');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       const grp = T3.scene.children.find(c => c.userData && c.userData.furnId === t.id);
       const meshes = []; grp.traverse(o => { if (o.isMesh) meshes.push(o); });
       grp.updateMatrixWorld(true);
-      const top = m => new THREE.Box3().setFromObject(m).max.y, bot = m => new THREE.Box3().setFromObject(m).min.y;
-      const felt = meshes[t.parts.findIndex(q => q.name === 'felt bed')], ball = meshes[t.parts.findIndex(q => q.name === 'cue ball')], leg = meshes[t.parts.findIndex(q => q.name === 'leg')];
-      out.meshes = meshes.length; out.feltTop = Math.round(top(felt)); out.ballBottom = Math.round(bot(ball)); out.legBottom = Math.round(bot(leg));
+      // the plan merges parts per material (partsMerge): each part's box comes from an unmerged build (the studio path) in the same place
+      const partBoxes = () => {
+        const g2 = T3.scene.children.find(c => c.userData && c.userData.furnId === t.id); let m0 = null; g2.traverse(o => { if (!m0 && o.isMesh) m0 = o; });
+        const G = m0.parent.parent, n0 = G.children.length, uC = { pmat: c => new THREE.MeshBasicMaterial({ color: c }), unit: { box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(1, 1, 1, 24), sph: new THREE.SphereGeometry(1, 16, 12) } };
+        parts3D(G, F().furn.find(o => o.id === t.id), uC); const R = G.children[n0]; G.updateMatrixWorld(true);
+        const bx = R.children.map(m => new THREE.Box3().setFromObject(m)); G.remove(R); return bx;
+      };
+      const bx = partBoxes(), at = n => bx[t.parts.findIndex(q => q.name === n)];
+      out.meshes = meshes.length; out.unmerged = bx.length; out.feltTop = Math.round(at('felt bed').max.y); out.ballBottom = Math.round(at('cue ball').min.y); out.legBottom = Math.round(at('leg').min.y);
       out.height = Math.round(new THREE.Box3().setFromObject(grp).max.y);
-      const cueSize = () => { const g2 = T3.scene.children.find(c => c.userData && c.userData.furnId === t.id), ms = []; g2.updateMatrixWorld(true); g2.traverse(o => { if (o.isMesh) ms.push(o); }); return new THREE.Box3().setFromObject(ms[t.parts.findIndex(q => q.name === 'cue')]).getSize(new THREE.Vector3()); };
+      out.sameBox = Math.abs(bx.reduce((b, x) => b.union(x), new THREE.Box3()).max.y - new THREE.Box3().setFromObject(grp).max.y) < 0.01; // merging moves nothing
+      const cueSize = () => partBoxes()[t.parts.findIndex(q => q.name === 'cue')].getSize(new THREE.Vector3());
       const c0 = cueSize(); out.cueLying = c0.x > 100 && c0.y < 5 && c0.z < 15; // axis 'x' cylinder lies along the table
       show3D(false);
       // swap W/D turns the parts 90°: the cue now runs along the plan y (Three z) and everything stays inside the box
       sel = [t.id]; refresh(); document.querySelector('#props [data-act="swapwd"]').click();
       const t2 = F().furn.find(o => o.id === t.id); out.swapValid = validateParts(t2).ok && t2.w === 155 && t2.d === 280;
-      document.getElementById('b3d').click(); const c1 = cueSize(); out.cueSwapped = c1.z > 100 && c1.x < 15 && c1.y < 5; show3D(false);
+      document.getElementById('b3d').click(); ${wait3dJs()}; const c1 = cueSize(); out.cueSwapped = c1.z > 100 && c1.x < 15 && c1.y < 5; show3D(false);
       undo();
     }
     // mirror keeps the parts inside the item box
@@ -1676,11 +1803,38 @@ check('multi-part furniture: the billiards table is one item, drawn from its par
   if (!info.exportHasFelt) throw new Error('the SVG export lost the felt');
   if (!info.mirrorValid) throw new Error('mirroring pushed parts out of the item box');
   if (info.meshes !== undefined) {
-    if (info.meshes !== info.parts) throw new Error('3D built ' + info.meshes + ' meshes for ' + info.parts + ' parts');
+    if (info.unmerged !== info.parts) throw new Error('the unmerged 3D build made ' + info.unmerged + ' meshes for ' + info.parts + ' parts');
+    if (!(info.meshes > 0 && info.meshes < info.parts) || !info.sameBox) throw new Error('the plan 3D did not merge the parts per material (' + info.meshes + ' meshes for ' + info.parts + ' parts) or moved them: ' + JSON.stringify(info));
     if (info.feltTop !== 79 || info.ballBottom !== 79 || info.legBottom !== 0 || info.height !== 85) throw new Error('3D heights wrong: ' + JSON.stringify(info));
     if (!info.cueLying || !info.cueSwapped || !info.swapValid) throw new Error('lying cue / swap W/D wrong: ' + JSON.stringify(info));
   }
   return info.parts + ' parts, ' + info.shapes2d + ' 2D shapes' + (info.meshes ? ', felt at ' + info.feltTop + ' cm in 3D' : '');
+});
+
+check('3D instancing: identical items share one InstancedMesh, a click still selects the copy, moving one leaves the instance', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); loadProject(newProject());
+    const ts = [0, 1, 2].map(i => mkFurn(BYID.billiard, 200 + i * 400, 300, 0)); F().furn.push(...ts); commit(); sel = []; refresh();
+    document.getElementById('b3d').click();
+    ${wait3dJs()};
+    if (!ui.view3d || !T3) return { skipped: true };
+    const ims = []; T3.scene.traverse(o => { if (o.isInstancedMesh && o.userData.instSrc) ims.push(o); });
+    const out = { ims: ims.length, counts: [...new Set(ims.map(m => m.count))] };
+    const g = T3.scene.children.find(c => c.userData && c.userData.furnId === ts[1].id); g.updateMatrixWorld(true);
+    const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3());
+    const pick = () => { const h = new THREE.Raycaster(new THREE.Vector3(c.x, c.y + 3000, c.z), new THREE.Vector3(0, -1, 0)).intersectObjects(T3.scene.children, true).filter(x => x.object.isMesh && isShown3D(x.object)); let cur = h[0] && h[0].object; while (cur && !(cur.userData && cur.userData.furnId)) cur = cur.parent; return cur ? cur.userData.furnId : null; };
+    out.picked = pick() === ts[1].id;
+    ts[1].x += 1000; moveFurn3D(ts[1]);
+    out.left = !g.userData.inst; let drawn = 0; g.traverse(m => { if (m.isMesh && m.layers.mask === 1) drawn++; }); out.drawn = drawn > 0;
+    out.oldSpotEmpty = pick() !== ts[1].id;
+    ts[1].x -= 1000; show3D(false);
+    return out;
+  })()`);
+  if (r.skipped) return '3D skipped (WebGL/Three.js unavailable)';
+  if (!(r.ims > 0) || r.counts.length !== 1 || r.counts[0] !== 3) throw new Error('three identical tables were not drawn as instances of 3: ' + JSON.stringify(r));
+  if (!r.picked) throw new Error('a click on an instanced copy did not select that item: ' + JSON.stringify(r));
+  if (!r.left || !r.drawn || !r.oldSpotEmpty) throw new Error('moving a copy in 3D did not take it out of the instance: ' + JSON.stringify(r));
+  return r.ims + ' instanced meshes for 3 tables, pick and move work';
 });
 
 check('furniture studio: drop, drag, resize, keys, undo, templates, place in plan (2D + 3D)', async page => {
@@ -2020,6 +2174,7 @@ check('render studio: every style renders and restores the scene (issue #34)', a
   const info = await page.evaluate(`(async () => {
     loadProject(newProject()); addRectWalls(0, 0, 600, 400); F().ops.push(mkOp(OPDEF.window, F().walls[0], 300)); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { skipped: true };
     document.getElementById('b3dStudio').click();
     const out = { modal: ui.modal, styles: document.querySelectorAll('#modal [data-rs-style]').length, sizes: {} };
@@ -2047,6 +2202,7 @@ check('sky backdrop and toon style render and leave the 3D scene untouched (issu
   const info = await page.evaluate(`(async () => {
     loadProject(newProject()); addRectWalls(0, 0, 600, 400); F().ops.push(mkOp(OPDEF.window, F().walls[0], 300)); F().furn.push(mkFurn(BYID.sofa3, 300, 200)); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { skipped: true };
     const S = T3.scene, snap = () => { const m = []; S.traverse(o => { if (o.material) m.push(o.uuid + ':' + (Array.isArray(o.material) ? o.material.map(x => x.uuid).join('|') : o.material.uuid)); }); return { bg: S.background && S.background.getHex(), fog: S.fog, n: S.children.length, mats: m.join(',') }; };
     const tg = T3.ctl.target.clone(); T3.cam.position.set(tg.x - 900, 170, tg.z + 1400); T3.ctl.target.set(tg.x, 250, tg.z); T3.ctl.update(); // eye level: sky at the top
@@ -2087,14 +2243,20 @@ check('print opens the plot dialog: paper, true scale, overflow warning, window 
     const r = cv.getBoundingClientRect(), at = (q, t) => { const p = w2s(q); cv.dispatchEvent(new PointerEvent(t, { clientX: r.left + p.x, clientY: r.top + p.y, bubbles: true, pointerId: 1, button: 0 })); };
     at({ x: 0, y: 0 }, 'pointerdown'); at({ x: 600, y: 400 }, 'pointermove'); at({ x: 600, y: 400 }, 'pointerup');
     out.win = ui.plot.area === 'window' && ui.plot.win && ui.plot.win.x1 === 600; out.back = ui.modal;
-    closeModal(); Object.assign(ui.plot, { scale: '100', area: 'all', win: null });
+    // custom paper beyond A0 + custom 1:N scale (#246)
+    const setP = (k, v) => { const el = document.querySelector('#modal [data-plot="' + k + '"]'); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    setP('area', 'all'); setP('paper', 'custom'); setP('customW', '1800'); setP('customH', '900'); setP('scale', 'custom'); setP('customScale', '250');
+    const csh = plotSheetSvg();
+    out.custom = /width="1800mm" height="900mm"/.test(csh.svg) && csh.t.k === 0.04 && /1:250/.test(csh.svg) && /1800×900 mm/.test(csh.svg);
+    closeModal(); Object.assign(ui.plot, { paper: 'a4', orient: 'landscape', scale: '100', area: 'all', win: null });
     return out;
   })()`);
   if (info.modal !== 'plot' || !info.preview) throw new Error('#bPrint did not open the plot dialog: ' + JSON.stringify(info));
   if (info.k !== 0.1 || !info.mm || !info.fits) throw new Error('1:100 on A4 is not 0.1 mm/cm on a 297×210 mm sheet: ' + JSON.stringify(info));
   if (!info.warn) throw new Error('no overflow warning at 1:50 on A4');
   if (info.tool !== 'plotwin' || !info.win || info.back !== 'plot') throw new Error('window picking broken: ' + JSON.stringify(info));
-  return 'dialog, 1:100 = 0.1 mm/cm on A4, overflow warning, window picked';
+  if (!info.custom) throw new Error('custom paper / scale broken (#246): ' + JSON.stringify(info));
+  return 'dialog, 1:100 = 0.1 mm/cm on A4, overflow warning, window picked, custom 1800×900 @ 1:250';
 });
 
 check('numeric wall length: typed on a selected wall, inline label, typed during an end drag (issue #36)', async page => {
@@ -2345,6 +2507,7 @@ check('site-plan zoom: the grid steps up and never disappears (issue #38)', asyn
 check('3D: a real render is produced, and PNG follows the active view', async page => {
   const info = await page.evaluate(`(async () => {
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     const toast = document.getElementById('toast');
     if (!(typeof ui !== 'undefined' && ui.view3d && typeof T3 !== 'undefined' && T3)) {
       return { view3d: false, toast: toast ? toast.textContent : '' };
@@ -2530,7 +2693,9 @@ check('3D: Ctrl+Z / Ctrl+Y undo the plan without leaving the 3D view', async pag
   const before = await page.evaluate(`(() => ({ walls: F().walls.length, hi, hist: hist.length }))()`);
 
   await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
+  await waitFor3D(page);
   const in3d = await page.evaluate(`!!ui.view3d`);
 
   await pressKey(page, { key: 'z', code: 'KeyZ', vk: 90, ctrl: true });
@@ -2572,7 +2737,7 @@ check('3D: Ctrl+Z / Ctrl+Y undo the plan without leaving the 3D view', async pag
 });
 
 check('a room drawn in a stairwell void leaves the hole open in 3D (a named "Stair void" room must not plug it)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 600, 400);
     const rc = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
@@ -2580,6 +2745,7 @@ check('a room drawn in a stairwell void leaves the hole open in 3D (a named "Sta
     F().rooms.push(hall, well); F().voids.push(v); commit(); refresh();
     const out = { label: [...document.querySelectorAll('#gRooms text, #gTexts text')].some(t => /Stair void/.test(t.textContent)) };
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       let well3d = 0, hallHoles = 0, slabHoles = 0;
       T3.scene.traverse(o => {
@@ -2602,7 +2768,7 @@ check('a room drawn in a stairwell void leaves the hole open in 3D (a named "Sta
 });
 
 check('roof openings and round voids: a "Roof opening" void cuts the roof but not the slab, the Shape tool makes a circular void', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 600, 400);
     const rf = mkFurn(BYID.roof, 300, 200, 0); rf.roofType = 'flat'; rf.w = 600; rf.d = 400; rf.elev = curFloorH(); cleanRoof(rf); F().furn.push(rf);
@@ -2620,6 +2786,7 @@ check('roof openings and round voids: a "Roof opening" void cuts the roof but no
     out.depHidden = !document.querySelector('#props [data-k="void"][data-p="dep"]');
     out.svgOverRoof = (() => { const g = document.getElementById('gFurn'); return !!g.querySelector('[data-id="' + sky.id + '"]'); })();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d) {
       const ray = new THREE.Raycaster(new THREE.Vector3(300, 2000, 200), new THREE.Vector3(0, -1, 0)), side = new THREE.Raycaster(new THREE.Vector3(500, 2000, 350), new THREE.Vector3(0, -1, 0));
       const owner = o => { for (let p = o; p; p = p.parent) if (p.userData && p.userData.furnId) return 'roof'; return o.userData && o.userData.slab ? 'slab' : 'other'; };
@@ -2675,6 +2842,7 @@ check('3D walk mode: climb a stair to the upper floor and walk back down through
     fi = 0; commit(); refresh();
     document.getElementById('b3d').click(); return true;
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!ok || !in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2745,6 +2913,7 @@ check('3D ground surface (#147): panel picks the surface, undo restores it, hidd
     loadProject(newProject()); addRectWalls(0, 0, 600, 400); commit(); sel = []; refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2788,6 +2957,7 @@ check('ground datum (#148): plinth skirt, merged basement excavation with earth 
     fi = 1; P.ground = { plinth: 100 }; commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2813,6 +2983,48 @@ check('ground datum (#148): plinth skirt, merged basement excavation with earth 
   return 'one L cut to -310, skirt + earth sides, outside -101 / inside 0, section hatch';
 });
 
+check('ground cutouts (#243): cut zone digs the ground in 3D, sections and walking; clip to the parcel; undo', async page => {
+  await page.evaluate(`(() => {
+    show3D(false); closeModal();
+    loadProject(newProject()); addRectWalls(0, 0, 600, 500); commit();
+    F().zones.push(mkZone([{ x: 900, y: 0 }, { x: 1300, y: 0 }, { x: 1300, y: 400 }, { x: 900, y: 400 }], 'cut')); commit(); refresh();
+    document.getElementById('b3d').click();
+  })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
+  await sleep(1200);
+  if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
+  const r = await page.evaluate(`(() => {
+    const out = {}, hasPlate = () => { let n = 0; T3.scene.traverse(o => { if (o.isMesh && o.userData.zoneId && !o.userData.terrain) n++; }); return n; };
+    out.cuts = groundCuts(true).map(c => ({ n: c.pts.length, bot: c.bot }));
+    out.plate = hasPlate();
+    enterWalk({ i: 0, x: 1100, y: 200 }); out.walkIn = T3.walk.gz; exitWalk(false);
+    enterWalk({ i: 0, x: 1600, y: 200 }); out.walkOut = T3.walk.gz; exitWalk(false);
+    show3D(false);
+    F().sections = [{ id: 'sC', name: 'A', a: { x: -100, y: 200 }, b: { x: 1500, y: 200 }, dir: 1 }];
+    const sv = archSvg(sectionSpec(F().sections[0]), 'A'); out.hatch = !!sv && sv.svg.includes('url(#earthH)');
+    out.svg = exportSvg().svg.includes('zcut');
+    F().zones.push(mkZone([{ x: -200, y: -200 }, { x: 800, y: -200 }, { x: 800, y: 700 }, { x: -200, y: 700 }], 'parcel'));
+    P.ground = { clip: true }; cleanGround(P); commit(); refresh();
+    show3D(false); document.getElementById('b3d').click();
+    return out;
+  })()`);
+  await sleep(900);
+  await waitFor3D(page);
+  const r2 = await page.evaluate(`(() => {
+    const out = { clip: !!groundClipPolys() };
+    out.vis = T3.ground.visible; out.verts = T3.ground.geometry.attributes.position.count;
+    let w = 0; T3.ground.geometry.computeBoundingBox(); const b = T3.ground.geometry.boundingBox; out.w = Math.round(b.max.x - b.min.x);
+    undo(); out.undone = !groundP(P).clip; show3D(false);
+    return out;
+  })()`);
+  if (r.cuts.length !== 1 || r.cuts[0].bot !== -141) throw new Error('a 100 cm cut zone should open the ground down to -141: ' + JSON.stringify(r));
+  if (r.plate < 1) throw new Error('no earth plate under the cut zone: ' + JSON.stringify(r));
+  if (r.walkIn !== -121 || r.walkOut !== -21) throw new Error('walking in the pit should stand 100 cm lower: ' + JSON.stringify(r));
+  if (!r.hatch || !r.svg) throw new Error('section earth hatch / 2D symbol missing: ' + JSON.stringify(r));
+  if (!r2.clip || r2.w > 1100 || r2.w < 900 || !r2.undone) throw new Error('clip to the parcel did not shrink the ground to the parcel / undo: ' + JSON.stringify(r2));
+  return 'cut to -141, plate, walk -121 / -21, section hatch, clipped ground ' + r2.w + ' cm wide, undo';
+});
+
 check('terrain (#149): hillside preset, contours in the export, point add / drag / delete with the mouse, 3D terrain, tree on the terrain, walk on the hill, IFC terrain', async page => {
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
@@ -2831,7 +3043,7 @@ check('terrain (#149): hillside preset, contours in the export, point add / drag
     const tpEl = document.querySelector('#props [data-k="tp"][data-i="' + i + '"]'); if (tpEl) { tpEl.value = '300'; tpEl.dispatchEvent(new Event('input', { bubbles: true })); tpEl.dispatchEvent(new Event('change', { bubbles: true })); } out.typed = groundP(P).tp[i].z; // typed height reaches the point
     deleteSel(); out.afterDel = groundP(P).tp.length - n0; undo(); out.undo = groundP(P).tp.length - n0;
     setTool('select'); out.ok3d = false;
-    document.getElementById('b3d').click(); await wait(1200);
+    document.getElementById('b3d').click(); ${wait3dJs()}; await wait(1200);
     if (ui.view3d && T3 && T3.fit) {
       out.ok3d = true; let t = 0; T3.scene.traverse(o => { if (o.userData.terrain) t++; }); out.terr = t;
       let y = null; T3.scene.traverse(o => { if (o.userData.furnId && F().furn.some(x => x.id === o.userData.furnId && x.type === 'tree')) y = Math.round(new THREE.Box3().setFromObject(o).min.y); });
@@ -2869,7 +3081,7 @@ check('site zones (#150): draw a zone with the mouse, panel type + curb, parcel 
     fi = 1; refresh(); out.ctx = exportSvg().svg.includes('opacity="0.35"'); fi = 0; refresh();
     undo(); out.undo = F().zones.length === 1; redo();
     sel = [F().zones[1].id]; renderProps(); const e0 = document.querySelector('#props [data-k="zsb"][data-i="0"]'); if (e0) { e0.value = '0'; e0.dispatchEvent(new Event('change', { bubbles: true })); } const sb2 = zoneSetback(F().zones[1]); out.edge0 = !!sb2 && sb2[0].x === -200 && sb2[0].y === -500; sel = []; refresh(); // edge field typed, 0 = on the boundary
-    out.ok3d = false; document.getElementById('b3d').click(); await wait(1200);
+    out.ok3d = false; document.getElementById('b3d').click(); ${wait3dJs()}; await wait(1200);
     if (ui.view3d && T3 && T3.fit) {
       out.ok3d = true; let n = 0; T3.scene.traverse(o => { if (o.userData.zoneId) n++; }); out.z3d = n;
       enterWalk({ i: 0, x: 1400, y: 350 }); out.walk = Math.round(T3.walk.gz); exitWalk(false); show3D(false);
@@ -2907,7 +3119,7 @@ check('draw roof + layer height: a roof drawn by hand where there are no walls, 
     const zi = document.querySelector('#props [data-k="lyr"][data-p="z"][data-lid="' + lid + '"]');
     if (zi) { zi.value = '120'; zi.dispatchEvent(new Event('change', { bubbles: true })); }
     out.lz = layerById(lid).z === 120 && furnElev(F().furn[0]) === 0;
-    out.ok3d = false; document.getElementById('b3d').click(); await wait(1200);
+    out.ok3d = false; document.getElementById('b3d').click(); ${wait3dJs()}; await wait(1200);
     if (ui.view3d && T3 && T3.fit) { out.ok3d = true; let y = null; T3.scene.traverse(m => { if (m.userData.furnId === F().furn[0].id && y == null) y = m.position.y; }); out.y3d = y; show3D(false); }
     return out;
   })()`);
@@ -2926,6 +3138,7 @@ check('lights in 3D: a lamp brightens the floor, click toggles it, fixed light p
     const o = mkFurn(BYID.floorLamp, 300, 200, 0); F().furn.push(o); commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -2984,6 +3197,7 @@ check('daytime lights off by default, #b3dLights toggle, Night->Day revert, and 
     commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3063,6 +3277,7 @@ check('light parts: studio bulb / spot / LED strip blocks, a custom lamp lights 
     commit(); refresh(); sel = [F().furn[0].id]; renderProps();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   const panel = await page.evaluate(`!!document.querySelector('#props input[data-p="lon"]')`);
@@ -3097,7 +3312,7 @@ check('light parts: studio bulb / spot / LED strip blocks, a custom lamp lights 
 });
 
 check('basement & floor levels: ＋ Basement keeps the ground floor at ±0.00, levels typed in metres, pit / open voids hold furniture at their bottom, ground opens over the basement', async page => {
-  const r = await page.evaluate(`(() => {
+  const r = await page.evaluate(`(async () => {
     show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); commit(); refresh();
     const out = {};
     document.querySelector('#floors [data-fa="addb"]').click();
@@ -3118,6 +3333,7 @@ check('basement & floor levels: ＋ Basement keeps the ground floor at ±0.00, l
     sel = [pit.id]; renderProps(); out.depField = !!document.querySelector('#props input[data-p="dep"]'); sel = []; renderProps();
     const svg = archSvg(elevationSpec('south'), 'S'); out.sect = !!svg && /−3\\.50/.test(typeof svg === 'string' ? svg : svg.svg || '');
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     return out;
   })()`);
   if (r.n !== 2 || r.fi !== 0) throw new Error('＋ Basement did not add a floor at the bottom: ' + JSON.stringify(r));
@@ -3151,6 +3367,7 @@ check('night mode: 🌙 turns on the live view, night sky, moon, auto room light
     F().rooms.push(mkRoom([{ x: 0, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 400 }, { x: 0, y: 400 }], 'Salon')); // no fixtures: the auto room light covers it
     commit(); refresh(); document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3190,6 +3407,7 @@ check('lamp pool while walking: low lamps keep lighting upward, slots stay put, 
     commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3239,6 +3457,7 @@ check('lamp shadows: a wall blocks the lamp light, shadow maps are drawn only wh
     F().furn.push(mkFurn(BYID.floorLamp, 330, 200, 0)); commit(); refresh();
     document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3281,6 +3500,7 @@ check('mirror reflections: a wall mirror shows the room behind the camera, at mo
     for (let i = 0; i < 3; i++) F().furn.push(mkFurn(BYID.wmirror, 80 + i * 60, 388, 180)); // three more mirrors on the far wall
     commit(); refresh(); document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3363,6 +3583,7 @@ check('furniture studio mirrors: custom round, arched, floor & tinted mirrors re
   if (!(r.newW === 80 && r.ptsSpan === 80 && r.oldW !== 80)) throw new Error('extrude width resize did not scale pts cleanly: ' + JSON.stringify(r));
 
   await page.evaluate(`document.getElementById('b3d').click()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'studio round-trip ok (skipped 3D: WebGL unavailable)'; }
@@ -3405,8 +3626,53 @@ check('furniture studio mirrors: custom round, arched, floor & tinted mirrors re
   return '4 studio mirrors (' + r3.geos.join(', ') + '), round + arch reflect red, 0 shaders/textures';
 });
 
-check('garden fence styles (#215): every style draws in 2D, 3D and the elevation, the panel switches size, a gate stays open', async page => {
+check('compound layers and ventilated facade (#236, #239): panel fields, 2D, section, 3D and undo', async page => {
   const r = await page.evaluate(`(() => {
+    show3D(false); closeModal(); loadProject(newProject());
+    const f = F(), out = {};
+    const w = mkWall({ x: 0, y: 0 }, { x: 600, y: 0 }); f.walls.push(w);
+    const win = mkOp(OPDEF[OPENINGS.find(o => opType(o.id) === 'window').id], w, 300); f.ops.push(win);
+    const sl = { id: uid(), name: 'S', floor: 'concrete', color: null, t: 20, off: 0, pts: [{ x: 0, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 400 }, { x: 0, y: 400 }] }; f.slabs.push(sl);
+    commit(); sel = [w.id]; refresh();
+    out.fields = !!document.querySelector('#props [data-p="preset"]') && !!document.querySelector('#props [data-act="compadd"]') && !!document.querySelector('#props [data-p="on"][data-k="vf"]');
+    const pre = document.querySelector('#props [data-p="preset"]'); pre.value = 'wall_brick_insul'; pre.dispatchEvent(new Event('change', { bubbles: true }));
+    out.comp = { n: (w.comp || []).length, t: w.t };
+    const on = document.querySelector('#props [data-p="on"][data-k="vf"][data-i="1"]'); on.checked = true; on.dispatchEvent(new Event('change', { bubbles: true }));
+    out.vf = JSON.stringify(w.vf);
+    const pw = document.querySelector('#props [data-k="vf"][data-p="pw"]'); if (pw) { pw.value = '90'; pw.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.pw = w.vf && w.vf[1] && w.vf[1].pw;
+    sel = [sl.id]; refresh(); const sp = document.querySelector('#props [data-p="preset"]'); sp.value = 'slab_terrace'; sp.dispatchEvent(new Event('change', { bubbles: true })); out.slab = { n: (sl.comp || []).length, t: sl.t };
+    sel = []; refresh();
+    const m = wallSvg(w, true, f); out.plan = { bad: /undefined|NaN/.test(m), poly: (m.match(/<polygon/g) || []).length };
+    const sec = { a: { x: 150, y: -100 }, b: { x: 150, y: 500 }, dir: 1 }, sp2 = sectionSpec ? sectionSpec(sec) : null;
+    const sv = sp2 && archSvg(sp2, 'Sec'); const sg = typeof sv === 'string' ? sv : sv && sv.svg; out.sec = { len: sg ? sg.length : 0, bad: !!sg && /undefined|NaN/.test(sg), bands: sg ? (sg.match(/comp-insul/g) || []).length : 0 };
+    const ex = exportSvg ? null : null;
+    document.getElementById('b3d').click();
+    return out;
+  })()`);
+  await new Promise(res => setTimeout(res, 1200));
+  await waitFor3D(page);
+  const r3 = await page.evaluate(`(() => {
+    const w = F().walls[0], out = { inst: 0, all: 0 };
+    if (ui.view3d && T3) T3.scene.traverse(o => { if (o.parent && o.parent.userData && o.parent.userData.wallId === w.id) { out.all++; if (o.isInstancedMesh) out.inst++; } });
+    show3D(false);
+    undo(); out.undone = (F().slabs[0].comp || []).length !== 6 && !!F().walls[0].vf; // last commit = the slab preset
+    return out;
+  })()`);
+  r.mesh3d = r3.all; r.inst = r3.inst;
+  if (r3.all > 0 && r3.inst < 1) throw new Error('the cladded wall built no instanced panels / insulation in 3D: ' + JSON.stringify(r3));
+  if (!r3.undone) throw new Error('undo did not step back the last layer / facade edit');
+  if (!r.fields) throw new Error('the layered build-up / facade panel fields are missing: ' + JSON.stringify(r));
+  if (r.comp.n !== 4 || r.comp.t !== 29) throw new Error('the preset did not set 4 layers / 29 cm: ' + JSON.stringify(r.comp));
+  if (!r.vf || !r.vf.includes('ceramic') || r.pw !== 90) throw new Error('facade toggle / panel width did not write: ' + r.vf + ' pw=' + r.pw);
+  if (r.slab.n !== 6 || r.slab.t !== 32) throw new Error('slab preset failed: ' + JSON.stringify(r.slab));
+  if (r.plan.bad || r.plan.poly < 3) throw new Error('2D plan of the layered cladded wall is broken: ' + JSON.stringify(r.plan));
+  if (r.sec.bad || !(r.sec.len > 500) || r.sec.bands < 1) throw new Error('section of the layered cladded wall is broken: ' + JSON.stringify(r.sec));
+  return 'panel presets + toggle, 2D polygons ' + r.plan.poly + ', section ' + r.sec.len + ' bytes, 3D meshes ' + r.mesh3d;
+});
+
+check('garden fence styles (#215): every style draws in 2D, 3D and the elevation, the panel switches size, a gate stays open', async page => {
+  const r = await page.evaluate(`(async () => {
     show3D(false); loadProject(newProject());
     const keys = Object.keys(FENCE_STYLES), f = F(), out = { svg: {}, mesh: {}, elev: {} };
     keys.forEach((k, i) => { const w = mkWall({ x: 0, y: i * 150 }, { x: 600, y: i * 150 }); setWallType(w, 'fence'); setFenceStyle(w, k); f.walls.push(w); });
@@ -3423,6 +3689,7 @@ check('garden fence styles (#215): every style draws in 2D, 3D and the elevation
     sel = []; refresh();
     const e0 = archSvg(elevationSpec('south'), 'S'), el = typeof e0 === 'string' ? e0 : e0 && e0.svg; out.fenceElev = !!el && (el.match(/<rect /g) || []).length; out.elevLen = el ? el.length : 0; out.elevBad = !!el && /undefined|NaN/.test(el);
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (ui.view3d && T3) {
       for (const w of f.walls) { let n = 0; T3.scene.traverse(o => { if (o.isMesh && o.parent && (o.parent.userData.wallId === w.id || (o.parent.parent && o.parent.parent.userData && o.parent.parent.userData.wallId === w.id))) n++; }); out.mesh[fenceStyle(w)] = n; }
     }
@@ -3440,7 +3707,7 @@ check('garden fence styles (#215): every style draws in 2D, 3D and the elevation
 });
 
 check('garden gates: swing, double and sliding gates on fences and railings open and close in 2D, 3D and walk mode', async page => {
-  const r = await page.evaluate(`(() => {
+  const r = await page.evaluate(`(async () => {
     show3D(false); closeModal(); loadProject(newProject());
     const f = F(), out = {};
     const fence = (y, fs, wt = 'fence') => { const w = mkWall({ x: 0, y }, { x: 900, y }); setWallType(w, wt); if (wt === 'fence') setFenceStyle(w, fs); else if (fs) w.rs = fs; f.walls.push(w); return w; };
@@ -3458,6 +3725,7 @@ check('garden gates: swing, double and sliding gates on fences and railings open
     const rx = revitExport(P); out.rv = { gates: rx.openings.filter(o => o.gate && o.faces.length).length, runs: (rx.walls.find(w => w.id === wP.id) || {}).runs };
     out.rvRuns = out.rv.runs ? out.rv.runs.length : 0; delete out.rv.runs;
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!(ui.view3d && T3 && T3.scene)) return out;
     const grp = id => { let g = null; T3.scene.traverse(o => { if (o.userData && o.userData.opId === id) g = o; }); return g; };
     const meshes = g => { let n = 0; if (g) g.traverse(o => { if (o.isMesh) n++; }); return n; };
@@ -3511,7 +3779,7 @@ check('garden gate cards: styled gates and a fence gap from Structure & Outdoor,
   if (!want.every(id => setup.outdoor.includes(id)) || setup.doors.some(id => /^gate|^gap$/.test(id))) throw new Error('gate cards should be in Structure & Outdoor, not Doors & Windows: ' + JSON.stringify(setup));
   if (JSON.stringify(r.ops) !== JSON.stringify(['door:iron:fence', 'door:picket:fence', 'arch:-:fence'])) throw new Error('cards did not place an iron gate on the fence, a picket gate on its own fence and a gap: ' + JSON.stringify(r));
   if (r.walls.length !== 2 || r.walls[1] !== 'fence:picket:150') throw new Error('a picket gate placed away from fences should bring a 150 cm picket fence: ' + JSON.stringify(r.walls));
-  await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`); await sleep(1200);
+  await page.evaluate(`(() => { document.getElementById('b3d').click(); return true; })()`); await waitFor3D(page); await sleep(1200);
   const m = await page.evaluate(`(() => { if (!(ui.view3d && T3 && T3.scene)) return null; const n = []; for (const o of F().ops) { let k = 0; T3.scene.traverse(g => { if (g.userData && g.userData.opId === o.id) g.traverse(x => { if (x.isMesh) k++; }); }); n.push(k); } return n; })()`);
   await page.evaluate(`show3D(false)`);
   if (m && !(m[0] > 4 && m[1] > 4 && m[2] === 0)) throw new Error('3D gate leaves missing or the gap got a leaf: ' + JSON.stringify(m));
@@ -3525,6 +3793,7 @@ check('night render: more lights and spot shadows during the render, glow on the
     for (let i = 0; i < 14; i++) F().furn.push(mkFurn(BYID[i % 2 ? 'downlight' : 'lampCeil'], 60 + (i % 7) * 80, i < 7 ? 120 : 280, 0));
     commit(); refresh(); document.getElementById('b3d').click();
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3577,6 +3846,7 @@ check('stairs line up between walls, open a stairwell above that follows them, r
   if (!r.void || !r.follows) throw new Error('stairwell above missing or not following the stair: ' + JSON.stringify(r));
 
   await page.evaluate(`(() => { const o = F().furn.find(x => x.k === 'stairs'); sel = [o.id]; document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'placed and linked (3D skipped: WebGL unavailable)'; }
@@ -3609,8 +3879,36 @@ check('stairs line up between walls, open a stairwell above that follows them, r
   return 'fit 180 cm between the walls, stairwell follows, length ' + a.d0 + ' → ' + a.d1 + ' cm with the 3D arrow, continued upward';
 });
 
+check('3D: selected free slab shows vertical handles; dragging them changes off / t with one undo step (#235)', async page => {
+  await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); const s = mkSlab([{x:700,y:0},{x:1000,y:0},{x:1000,y:300},{x:700,y:300}]); F().slabs.push(s); commit(); sel = [s.id]; refresh(); document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
+  await sleep(1200);
+  if (!(await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`))) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL unavailable'; }
+  const r = await page.evaluate(`(() => {
+    refreshSel3D();
+    const s = F().slabs[0], n = T3.arr && T3.arr.meshes.map(m => m.userData.arrow).sort().join();
+    if (n !== 'bot,mv,top') return { err: 'handles missing: ' + n };
+    const cv = T3.r.domElement, rect = cv.getBoundingClientRect(), h0 = hist.length;
+    const scr = p => { T3.cam.updateMatrixWorld(); const v = p.clone().project(T3.cam); return { x: rect.left + (v.x + 1) / 2 * rect.width, y: rect.top + (1 - v.y) / 2 * rect.height }; };
+    const ev = (t, p, el) => el.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, shiftKey: true, bubbles: true, pointerId: 1, isPrimary: true }));
+    const m = T3.arr.meshes.find(x => x.userData.arrow === 'top'), p0 = m.position.clone();
+    T3.scene.updateMatrixWorld(true);
+    const a = scr(p0), b = scr(new THREE.Vector3(p0.x, p0.y + 40, p0.z));
+    ev('pointerdown', a, cv); ev('pointermove', b, window); ev('pointerup', b, window);
+    const out = { off: s.off, t: s.t, bottom: s.off - s.t, commits: hist.length - h0 };
+    undo(); out.undone = F().slabs[0].off === 0 && F().slabs[0].t === 20;
+    show3D(false);
+    return out;
+  })()`);
+  if (r.err) throw new Error(r.err);
+  if (!(r.off > 20 && Math.abs(r.bottom + 20) < 0.6 && r.t > 30)) throw new Error('top handle did not stretch the slab upward with the bottom fixed: ' + JSON.stringify(r));
+  if (r.commits !== 1 || !r.undone) throw new Error('drag was not exactly one undo step: ' + JSON.stringify(r));
+  return 'top handle stretched the slab to off ' + r.off + ' / t ' + r.t + ', one undo step';
+});
+
 check('3D wheel zoom keeps moving toward the cursor instead of stalling at the orbit target', async page => {
   await page.evaluate(`(() => { show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 800, 600); commit(); refresh(); document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const r = await page.evaluate(`(() => {
     if (!(ui.view3d && T3 && T3.fit) || !T3.cam.isPerspectiveCamera) return null;
@@ -3644,6 +3942,7 @@ check('3D walk mode: W stops at a wall, passes an open door, Esc restores the or
     document.getElementById('b3d').click();
     return { door: door.id };
   })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
   await sleep(1200);
   const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
   if (!in3d) { await page.evaluate(`show3D(false)`); return 'skipped: WebGL/Three.js unavailable'; }
@@ -3699,9 +3998,10 @@ check('3D walk mode: W stops at a wall, passes an open door, Esc restores the or
 });
 
 check('2D drafting: line, rectangle, circle and arc; styled in the panel, undo / redo, exported, never in 3D (#83)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     let empty = 0; if (ui.view3d) T3.scene.traverse(o => { if (o.isMesh) empty++; });
     show3D(false);
     setTool('draft');
@@ -3721,6 +4021,7 @@ check('2D drafting: line, rectangle, circle and arc; styled in the panel, undo /
     redo(); const redone = (F().drafts.find(d => d.id === circ.id) || {}).dash || 'solid';
     const svg = exportSvg().svg, bb = bboxOf('draft', F().drafts.find(d => d.id === circ.id));
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     let meshes = 0; if (ui.view3d) T3.scene.traverse(o => { if (o.isMesh) meshes++; });
     const view3d = !!ui.view3d; show3D(false);
     return { bar, n, paths, handles, dashed, undone, redone, exp: /stroke-dasharray/.test(svg) && / A| a|A\\d|a\\d/.test(svg), bbw: bb.x1 - bb.x0, view3d, empty, meshes };
@@ -3738,13 +4039,14 @@ check('2D drafting: line, rectangle, circle and arc; styled in the panel, undo /
 });
 
 check('3D selection on another floor fills the side panel; free slabs are pickable (#82)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 400, 300);
     P.floors.push(newFloor('Ust Kat')); fi = 1; addRectWalls(0, 0, 400, 300);
     const up = F(), w = up.walls[0], sl = mkSlab([{ x: 400, y: 0 }, { x: 650, y: 0 }, { x: 650, y: 300 }, { x: 400, y: 300 }]);
     up.slabs.push(sl); fi = 0; sel = []; commit(); refresh();
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { err: '3D did not open' };
     const g = T3.scene.children.find(c => c.userData && c.userData.wallId === w.id && !c.isMesh);
     if (!g) return { err: 'upper-floor wall is not in the scene' };
@@ -3773,11 +4075,12 @@ check('3D selection on another floor fills the side panel; free slabs are pickab
 });
 
 check('live realistic 3D view: sky on, CAD edges hidden, walk mode works, CAD view restored (#81)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 500, 400); sel = []; commit(); refresh();
     if (ui.live3d) setLive3D(false);
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { err: '3D did not open' };
     const edges = () => { let n = 0; T3.scene.traverse(o => { if (o.isLineSegments && o.type !== 'BoxHelper' && o.visible) n++; }); return n; };
     const r = { e0: edges(), bg0: T3.scene.background.getHex(), g0: T3.ground.material.color.getHex(), gm0: !!T3.ground.material.map };
@@ -3846,13 +4149,14 @@ check('furniture labels and icons toggle separately, without touching the plan (
 });
 
 check('3D: floors toggle individually and keep their relative heights (#85)', async page => {
-  const info = await page.evaluate(`(() => {
+  const info = await page.evaluate(`(async () => {
     loadProject(newProject());
     addRectWalls(0, 0, 400, 300);
     for (const n of ['Kat 1', 'Kat 2']) { P.floors.push(newFloor(n)); fi = P.floors.length - 1; addRectWalls(0, 0, 400, 300); }
     fi = 0; sel = []; commit(); refresh();
     const ids = P.floors.map(f => f.id), hi0 = hi, json0 = JSON.stringify(P);
     document.getElementById('b3d').click();
+    ${wait3dJs()};
     if (!ui.view3d) return { err: '3D did not open' };
     const ys = () => ids.map(id => { const w = P.floors.find(f => f.id === id).walls[0], g = T3.scene.children.find(c => c.userData && c.userData.wallId === w.id && !c.isMesh); return g ? Math.round(g.position.y) : null; });
     const r = { all: ys(), pitch: floorElev(1) };
@@ -4322,6 +4626,50 @@ check('furniture store: Community tab lists items from the store, a card places 
   for (const k of ['offMsg', 'signChip', 'tab', 'card', 'thumb', 'noImg', 'placing', 'used', 'modalNoImg', 'saved', 'hostile', 'hostileDraws', 'catThumb', 'pub', 'pubModal']) if (!info[k]) throw new Error('furniture store: ' + k + ' failed ' + JSON.stringify(info));
 });
 
+check('skeleton loading: the store, its details, My Projects and the Drive list show placeholder cards until their data arrives', async page => {
+  const info = await page.evaluate(`(async () => {
+    const out = {}, realFetch = window.fetch, wait = ms => new Promise(r => setTimeout(r, ms));
+    let release; const gate = new Promise(r => { release = r; });
+    const item = { id: 'skelitem01', name: 'Skel desk', desc: '', cat: 4, tags: [], thumb: '', w: 120, d: 60, author: 'Ada', uses: 0 };
+    window.fetch = async (u, o = {}) => {
+      if (!String(u).startsWith('http://store.test')) return realFetch(u, o);
+      await gate;
+      const j = String(u).includes('/store/items/skelitem01') ? { item: { ...item, preset: { kind: 'furn', type: 'custom', k: 'rect', w: 120, d: 60, h: 75 } } } : { items: [item], next: null };
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      store.url = 'http://store.test'; store.key = null; store.full.clear(); store.items = null;
+      ui.cat = LIB_COMM; ui.q = ''; buildLib();
+      const items = document.getElementById('items');
+      out.storeSkel = items.querySelectorAll('.skel-item').length === 6 && !!items.querySelector('.skel-wrap[role="status"][aria-label]') && !/Loading…|Yükleniyor…/.test(items.textContent);
+      release(); for (let i = 0; i < 40 && !items.querySelector('[data-type="store"]'); i++) await wait(25);
+      out.storeFilled = !!items.querySelector('[data-type="store"]') && !items.querySelector('.skel');
+      // details opened without a cached card: whole detail skeleton, then the real text
+      store.items = []; let rel2; const g2 = new Promise(r => { rel2 = r; });
+      const f1 = window.fetch; window.fetch = async (u, o) => { await g2; return f1(u, o); };
+      storeInfoModal('skelitem01');
+      out.detailSkel = !!document.querySelector('#modal .st-detail .skel.st-big');
+      rel2(); for (let i = 0; i < 40 && document.querySelector('#modal .skel'); i++) await wait(25);
+      out.detailFilled = !document.querySelector('#modal .skel') && /Skel desk/.test(document.querySelector('#modal').textContent);
+      closeModal();
+      // My Projects opens at once with skeleton cards, then the real list
+      const pending = projectsModal();
+      out.projSkel = ui.modal === 'projects' && document.querySelectorAll('#modal .skel-card').length === 3;
+      await pending;
+      out.projFilled = ui.modal === 'projects' && !document.querySelector('#modal .skel') && !!document.getElementById('mSave');
+      closeModal();
+      // closing My Projects while it loads leaves it closed
+      const p2 = projectsModal(); closeModal(); await p2; out.projClosed = ui.modal !== 'projects';
+      // Drive list before it arrives
+      const keepTok = gd.token, keepList = gd.list; gd.token = 'test'; gd.list = null;
+      const h = gdSectionHtml(); gd.token = keepTok; gd.list = keepList;
+      out.driveSkel = /skel-wrap gd-list/.test(h) && (h.match(/class="gd-row"/g) || []).length === 3;
+    } catch (e) { out.err = String(e && e.stack || e).slice(0, 400); } finally { window.fetch = realFetch; store.url = ''; store.key = null; store.items = null; ui.cat = 0; buildLib(); if (ui.modal) closeModal(); }
+    return out;
+  })()`);
+  for (const k of ['storeSkel', 'storeFilled', 'detailSkel', 'detailFilled', 'projSkel', 'projFilled', 'projClosed', 'driveSkel']) if (!info[k]) throw new Error('skeleton loading: ' + k + ' failed ' + JSON.stringify(info));
+});
+
 check('one Download menu: opens under its button, runs the export, closes on Esc / outside click', async page => {
   const info = await page.evaluate(`(() => {
     const b = document.getElementById('bDl'), m = document.getElementById('dlMenu'), out = {};
@@ -4713,7 +5061,7 @@ check('Hexagonal Draw Roof, beveled & curtain wall attach, one-sided resize (#17
 check('render studio sun sliders stay light while dragging in the live view (#191)', async page => {
   const r = await page.evaluate(`(async () => {
     loadProject(newProject()); addRectWalls(0, 0, 500, 400); sel = []; commit(); refresh();
-    document.getElementById('b3d').click(); if (!ui.view3d) return { err: '3D did not open' };
+    document.getElementById('b3d').click(); ${wait3dJs()}; if (!ui.view3d) return { err: '3D did not open' };
     if (!ui.live3d) setLive3D(true);
     openRenderStudio();
     const az = document.querySelector('[data-rs="az"]'); if (!az) return { err: 'no azimuth slider' };
@@ -4741,7 +5089,7 @@ check('render studio sun sliders stay light while dragging in the live view (#19
 check('sun from location, date and time in the render studio (#205)', async page => {
   const r = await page.evaluate(`(async () => {
     loadProject(newProject()); addRectWalls(0, 0, 500, 400); sel = []; commit(); refresh();
-    document.getElementById('b3d').click(); if (!ui.view3d) return { err: '3D did not open' };
+    document.getElementById('b3d').click(); ${wait3dJs()}; if (!ui.view3d) return { err: '3D did not open' };
     ui.studio.date = '2026-06-21'; ui.studio.hour = 12; ui.studio.siteOpen = true;
     openRenderStudio();
     const q = s => document.querySelector('#modal ' + s), fire = (el, ev) => el.dispatchEvent(new Event(ev, { bubbles: true }));
@@ -5096,7 +5444,7 @@ check('first-run guided tour: highlight, advance on action, skip remembered, res
     F().ops.push(mkOp(OPDEF.door, ws[0], 200)); commit(); await wait(350); out.steps.push(step());
     F().furn.push(mkFurn(BYID.sofa3, 200, 150, 0)); commit(); await wait(350); out.steps.push(step());
     out.ring3d = ringOn('#b3d');
-    document.querySelector('#b3d').click(); await wait(400); out.steps.push(step());
+    document.querySelector('#b3d').click(); ${wait3dJs()}; await wait(350); out.steps.push(step());
     out.done = localStorage.getItem('fp_tour'); out.doneText = document.querySelector('#tourBox').textContent;
     show3D(false); document.querySelector('#tourBox [data-tour="end"]').click(); out.closed = !document.querySelector('#tourBox');
     // skip is remembered; Help restarts it anyway
@@ -5188,6 +5536,75 @@ check('boots and edits with browser storage blocked (#188)', async page => {
     await boot();
   }
 });
+
+check('structural profiles and roof framing: rafters + purlins under a gable roof, 2D / export / 3D, undo (#238)', async page => {
+  const r = await page.evaluate(`(async () => {
+    show3D(false); closeModal(); loadProject(newProject()); addRectWalls(0, 0, 800, 600);
+    const f = F(), roof = mkFurn(BYID.roof, 400, 300, 0); roof.w = 800; roof.d = 600; roof.elev = 270; cleanRoof(roof); f.furn.push(roof);
+    for (const [t, p] of [['u', 100], ['c', 200], ['i', 300], ['l', 400], ['box', 500]]) { const o = mkFurn(BYID.profile, p, 50, 0); o.prof = t; cleanProf(o); f.furn.push(o); }
+    commit(); refresh();
+    const nBefore = f.furn.length;
+    sel = [roof.id]; const act = OBJ_ACTIONS.find(a => a.id === 'roofframe'); act.run({ k: 'furn', n: 1, o: roof, os: [{ o: roof }] });
+    const members = f.furn.filter(x => x.fr === roof.id), nAfter = f.furn.length;
+    render(); const svg = exportSvg().svg;
+    act.run({ k: 'furn', n: 1, o: roof, os: [{ o: roof }] }); const again = f.furn.filter(x => x.fr === roof.id).length;
+    undo(); const afterUndo = F().furn.filter(x => x.fr === roof.id).length;
+    redo();
+    return { nBefore, members: members.length, again, afterUndo, rafters: members.filter(x => x.type === 'rafter').length, purlins: members.filter(x => x.type === 'purlin').length, svgOk: svg.includes('<svg') && svg.length > 1000 };
+  })()`);
+  if (!(r.rafters > 10 && r.purlins > 3 && r.again === r.members && r.svgOk)) throw new Error('roof framing: ' + JSON.stringify(r));
+  await page.evaluate(`(() => { document.getElementById('b3d').click(); })()`);
+  await waitFor3D(page); // 3B girişi perdeli ve eşzamansız: önce açılsın, sonra eski bekleme
+  await sleep(1200);
+  await waitFor3D(page);
+  const in3d = await page.evaluate(`!!(ui.view3d && T3 && T3.fit)`);
+  if (!in3d) { await page.evaluate(`show3D(false)`); return r.rafters + ' rafters + ' + r.purlins + ' purlins (3D skipped: WebGL unavailable)'; }
+  const m = await page.evaluate(`(() => { let n = 0; T3.scene.traverse(x => { if (x.isMesh) n++; }); return n; })()`);
+  const bb = await page.evaluate(`(() => { const ids = new Set(F().furn.filter(x => x.type === 'rafter').map(x => x.id)), b = new THREE.Box3(); T3.scene.updateMatrixWorld(true); for (const g of T3.scene.children) if (g.userData && ids.has(g.userData.furnId)) b.expandByObject(g); return { top: b.max.y, low: b.min.y }; })()`);
+  await page.evaluate(`show3D(false)`);
+  if (m < 50) throw new Error('3D built too few meshes: ' + m);
+  return r.rafters + ' rafters + ' + r.purlins + ' purlins, 5 profile shapes, regenerate keeps the count, undo, export, 3D ' + m + ' meshes';
+});
+
+check('busy overlay appears for a cold 3D entry and is gone afterwards', async page => {
+  const r = await page.evaluate(`(async () => {
+    if (ui.view3d) show3D(false);
+    closeModal();
+    templatesModal();
+    const card = document.querySelector('[data-tpl="2"]');
+    if (!card) return { err: 'no template card' };
+    card.click(); // fresh project P: T3.builtFor !== P (cold 3D entry)
+    const seen = [];
+    const obs = new MutationObserver(recs => {
+      for (const rec of recs) {
+        if (rec.type === 'attributes' && rec.target.id === 'busy') seen.push(rec.target.classList.contains('on'));
+        if (rec.type === 'childList') for (const n of rec.addedNodes) if (n.id === 'busy') seen.push(n.classList.contains('on'));
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    document.getElementById('b3d').click();
+    ${wait3dJs()};
+    obs.disconnect();
+    const el = document.getElementById('busy');
+    const out = {
+      seen,
+      stillOn: el ? el.classList.contains('on') : null,
+      display: el ? getComputedStyle(el).display : null,
+      view3d: !!ui.view3d,
+      toast: document.getElementById('toast') ? document.getElementById('toast').textContent : '',
+    };
+    if (ui.view3d) show3D(false);
+    if (tabs.length > 1) { tabs.splice(tabIdx, 1); activateTab(Math.max(0, tabIdx - 1)); }
+    return out;
+  })()`);
+  if (r.err) throw new Error(r.err);
+  if (!r.seen.includes(true)) throw new Error('busy overlay was never shown on cold 3D entry: ' + JSON.stringify(r));
+  if (r.stillOn !== false || r.display !== 'none') throw new Error('busy overlay stayed visible after 3D entry: ' + JSON.stringify(r));
+  if (!r.view3d && /3B|3D/i.test(r.toast)) return 'busy overlay shown/hidden (3D skipped: WebGL/Three.js unavailable)';
+  if (!r.view3d) throw new Error('ui.view3d was false after cold 3D entry: ' + JSON.stringify(r));
+  return 'busy overlay shown during cold 3D entry, hidden afterwards';
+});
+
 
 /* ---------- main ---------- */(async () => {
   const browserPath = findBrowser();

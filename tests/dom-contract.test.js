@@ -54,3 +54,10 @@ test('every id inside index.html is unique', () => {
   const dupes = all.filter((id, i) => all.indexOf(id) !== i);
   assert.deepStrictEqual([...new Set(dupes)], [], 'duplicate ids in index.html');
 });
+
+test('user-facing 3D cutaway and battery saver controls exist in index.html', () => {
+  const ids = htmlIds(html);
+  for (const id of ['b3dCut', 's3dLowPow']) {
+    assert.ok(ids.has(id), `index.html is missing #${id}`);
+  }
+});

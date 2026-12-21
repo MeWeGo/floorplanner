@@ -86,6 +86,27 @@ function groupBtnHtml(gs) {
     : ng >= 2 ? L('Seçili gruplar tek grupta birleşir', 'The selected groups become one group') : '';
   return `<div class="row"><button class="btn sm primary" data-act="group" title="${tip} (Ctrl+G)">📦 ${lbl}</button></div>`;
 }
+// Grup dikey kotu (#265): duvar, mobilya/kolon/kiriş/çatı ve döşemeler arası yükseklik farkı korunarak topluca kaydırılır
+const grpElevOf = ({ kind, o }) => kind === 'wall' ? wallElev(o) : kind === 'furn' ? furnElev(o) : kind === 'slab' ? (+o.off || 0) : null;
+function grpElevTarget(os) {
+  const gs = (os || []).filter(x => x.o && x.o.grp && grpElevOf(x) !== null);
+  return gs.length && (os.length > 1 || gs.length > 1) && new Set(os.filter(x => x.o && x.o.grp).map(x => x.o.grp)).size === 1 ? gs : [];
+}
+function grpBaseElev(os) {
+  const gs = grpElevTarget(os);
+  return gs.length ? Math.round(Math.min(...gs.map(grpElevOf))) : 0;
+}
+function applyGroupElev(os, targetBase) {
+  const gs = grpElevTarget(os); if (!gs.length) return false;
+  const dz = Math.round((+targetBase || 0) - grpBaseElev(os));
+  if (!dz) return false;
+  for (const { kind, o } of gs) {
+    if (kind === 'wall') { const nv = clamp(Math.round(wallElev(o) + dz), -WALL_ELEV_MAX, WALL_ELEV_MAX); if (nv) o.elev = nv; else delete o.elev; }
+    else if (kind === 'furn') { const nv = clamp(Math.round(furnElev(o) + dz), -FURN_ELEV_MAX, FURN_ELEV_MAX); o.elev = nv; delete o.mount; }
+    else if (kind === 'slab') { o.off = clamp(Math.round((+o.off || 0) + dz), -SLAB_OFF_MAX, SLAB_OFF_MAX); }
+  }
+  return true;
+}
 /* ---------- Grup üyelerini düzenleme (gruba duvar/nesne ekle, düzene göre tek tek konumla) ---------- */
 function joinGroup(rec, objs) {
   // var olan gruba nesne ekle: her düzen yeni üyenin mevcut pozunu alır, sonra düzen başına ayrı konumlanabilir
@@ -646,7 +667,26 @@ function variantBodyHtml() {
   <div class="row"><button class="btn sm" data-act="varSave" title="${L('Mevcut konumu/boyutu bu düzene kaydet', 'Save current position/size to this layout')}">💾 ${L('Kaydet', 'Save')}</button><button class="btn sm primary" data-act="varNew">➕ ${L('Yeni', 'New')}</button>${vars.length >= 2 ? `<button class="btn sm" data-act="varNext" title="${L('Sıradaki düzene geç', 'Cycle to next layout')}">↻</button>` : ''}<button class="btn sm" data-act="varDel" style="color:var(--danger)" title="${L('Bu düzeni sil', 'Delete this layout')}">🗑</button></div>
   <p class="muted" style="margin:4px 0 6px">${L('Aktif düzendeki konum ve boyut değişiklikleri otomatik kaydedilir. Tuvalde "👆 Tıkla" göstergesine tıklayarak düzenler arasında geçin.', 'Position & size changes in the active layout are auto-saved. Click the "👆 Click me" badge on canvas to cycle layouts.')}</p>`;
 }
-function copySel() { ui.clip = selObjs().map(({ kind, o }) => { const c = JSON.parse(JSON.stringify(o)); delete c.lock; return { kind, o: c }; }); pasteN = 0; if (ui.clip.length) toast(ui.clip.length + L(' nesne kopyalandı · başka bir sekmede de yapıştırılabilir', ' object(s) copied · can be pasted in another tab too')); syncTouchBar(); }
+function copySel() {
+  const f = F(), seen = new Set(), clip = [];
+  const add = (kind, o) => {
+    if (!o || seen.has(o.id)) return;
+    seen.add(o.id);
+    const c = JSON.parse(JSON.stringify(o));
+    delete c.lock;
+    clip.push({ kind, o: c });
+  };
+  const os = selObjs();
+  for (const { kind, o } of os) add(kind, o);
+  const wIds = new Set(os.filter(x => x.kind === 'wall').map(x => x.o.id));
+  if (wIds.size && f && f.ops) for (const op of f.ops) if (!op.hidden && wIds.has(op.wall)) add('op', op);
+  ui.clip = clip;
+  ui.clipFloor = f ? f.id : null;
+  ui.clipPasted = {};
+  pasteN = 0;
+  if (ui.clip.length) toast(ui.clip.length + L(' nesne kopyalandı · başka bir sekmede de yapıştırılabilir', ' object(s) copied · can be pasted in another tab too'));
+  syncTouchBar();
+}
 function clipCenter(items) {
   const bb = selectionBounds((items || []).filter(x => x.kind !== 'op'));
   return bb ? { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 } : null;
@@ -654,13 +694,25 @@ function clipCenter(items) {
 function paste(fromSel, at = null) {
   if (fromSel) copySel();
   const items = ui.clip; if (!items || !items.length) return;
+  const f = F();
+  const isPlace = at === 'place';
   const isPt = !!(at && typeof at === 'object' && isFinite(at.x) && isFinite(at.y));
-  if (at == null) pasteN++;
   let dx = 0, dy = 0;
-  if (at == null) { dx = dy = 40 * pasteN; }
-  else if (isPt) { const c = clipCenter(items); if (c) { dx = Math.round((at.x - c.x) * 100) / 100; dy = Math.round((at.y - c.y) * 100) / 100; } }
+  if (isPlace) {
+    dx = dy = 0;
+    if (f && f.id) (ui.clipPasted = ui.clipPasted || {})[f.id] = Math.max(1, (ui.clipPasted[f.id] || 0));
+  } else if (at == null) {
+    if (f && f.id && ui.clipFloor && ui.clipFloor !== f.id) {
+      const n = (ui.clipPasted && ui.clipPasted[f.id]) || 0;
+      (ui.clipPasted = ui.clipPasted || {})[f.id] = n + 1;
+      dx = dy = 40 * n;
+    } else {
+      pasteN++;
+      dx = dy = 40 * pasteN;
+    }
+  } else if (isPt) { const c = clipCenter(items); if (c) { dx = Math.round((at.x - c.x) * 100) / 100; dy = Math.round((at.y - c.y) * 100) / 100; } }
   else { dx = dy = at; }
-  const f = F(), idm = {}, gmap = {}, ids = [];
+  const idm = {}, gmap = {}, ids = [];
   const mv = p => ({ x: p.x + dx, y: p.y + dy });
   for (const { kind, o } of items) {
     if (kind === 'op') continue;
@@ -812,6 +864,7 @@ function syncTouchBar() {
 
 /* Esc (2B) ve yerleştirirken R / S: klavye ve dokunmatik eylem çubuğu aynı yolu kullanır */
 function escTool() {
+  if (ui.txPick) { ui.txPick = null; return; } // doku kenarı seçimi iptal (#249)
   if (ui.hpAdd) { ui.hpAdd = null; renderProps(); return; } // eğim noktası ekleme biter
   if (tool === 'attach') { ui.attRef = null; setTool('select'); return; } // yüzeye bağla (#96): Esc bitirir
   if (ui.draw || ui.polyPts || ui.dimStart || ui.calib || ui.pen || ui.mAxis || ui.secStart || ui.dr) { ui.dr = null; ui.draw = null; ui.polyPts = null; ui.dimStart = null; ui.calib = null; ui.pen = null; ui.mAxis = null; ui.secStart = null; ui.typed = ''; render(); }
@@ -847,15 +900,15 @@ function cmdList() {
     act('history', '🕘', 'Değişiklik geçmişi', 'Changes history', '', () => setTimeout(() => histMenuOpen(true), 0), true, 'history undo list geçmiş geri al liste adım step'),
     act('2d', '▭', '2B katı görünüm', '2D solid view', '', () => { ui.outline = false; show3D(false); syncViewSwitch(); render(); }, true, 'plan'),
     act('outline', '⌗', '2B çizgisel / CAD görünümü', '2D outline / CAD view', 'J', () => setOutline(!ui.outline), true, 'cad wireframe çizgi outline'),
-    act('3d', '🧊', '3B görünüm', '3D view', '', () => show3D(true), true, 'model'),
+    act('3d', '🧊', '3B görünüm', '3D view', '', () => enter3DBusy(), true, 'model'),
     act('roof', '🏠', 'Çatı ekle', 'Add a roof', '', () => startPlace('furn', BYID.roof), true, 'roof çatı gable hip shed flat beşik kırma tek eğim düz'),
     act('light', '💡', 'Tavan lambası ekle', 'Add a ceiling light', '', () => startPlace('furn', BYID.lampCeil), true, 'light lamp lighting ışık lamba aydınlatma armatür avize spot'),
-    act('night', '🌙', 'Gece / gündüz (3B)', 'Night / day (3D)', '', () => { if (!ui.view3d) show3D(true); setNight3D(!isNight3D()); }, true, 'night day gece gündüz ay moon dark karanlık'),
-    act('daylights', '💡', 'Gündüz ışıkları aç / kapat (3B)', 'Daytime lights on / off (3D)', '', () => { if (!ui.view3d) show3D(true); setDayLights(!ui.dayLights); }, true, 'day lights daytime gunduz isik lamba'),
+    act('night', '🌙', 'Gece / gündüz (3B)', 'Night / day (3D)', '', () => with3D(() => { setNight3D(!isNight3D()); }), true, 'night day gece gündüz ay moon dark karanlık'),
+    act('daylights', '💡', 'Gündüz ışıkları aç / kapat (3B)', 'Daytime lights on / off (3D)', '', () => with3D(() => { setDayLights(!ui.dayLights); }), true, 'day lights daytime gunduz isik lamba'),
     act('autoroom', '💡', 'Gece otomatik oda ışıkları aç / kapat', 'Automatic room lights at night on / off', '', () => { ui.autoRoomLight = ui.autoRoomLight === false; try { localStorage.setItem('fp_autoroom', ui.autoRoomLight ? '1' : '0'); } catch (_) { } assignFixLights && T3 && T3.fix && assignFixLights(); req3D(); toast(ui.autoRoomLight ? L('Otomatik oda ışıkları açık', 'Automatic room lights on') : L('Otomatik oda ışıkları kapalı', 'Automatic room lights off')); }, true, 'auto room light night otomatik oda ışık gece'),
     act('lightsall', '💡', 'Bu kattaki ışıkları aç / kapat', 'Turn the lights on this floor on / off', '', () => toggleFloorLights(), true, 'lights on off ışıklar aç kapat'),
-    act('iso', '◇', 'İzometrik görünüş (3B)', 'Isometric view (3D)', '', () => { if (!ui.view3d) show3D(true); set3DCam('iso'); }, true, 'axonometric aksonometrik isometric parallel paralel'),
-    act('proj', '▱', 'Perspektif / paralel izdüşüm (3B)', 'Perspective / parallel projection (3D)', '', () => { if (!ui.view3d) show3D(true); if (T3) setProjection(!(T3.ortho || T3.orthoAfterWalk)); }, true, 'orthographic ortografik perspective camera kamera'),
+    act('iso', '◇', 'İzometrik görünüş (3B)', 'Isometric view (3D)', '', () => with3D(() => { set3DCam('iso'); }), true, 'axonometric aksonometrik isometric parallel paralel'),
+    act('proj', '▱', 'Perspektif / paralel izdüşüm (3B)', 'Perspective / parallel projection (3D)', '', () => with3D(() => { if (T3) setProjection(!(T3.ortho || T3.orthoAfterWalk)); }), true, 'orthographic ortografik perspective camera kamera'),
     act('save', '💾', 'Kaydet', 'Save project', 'Ctrl+S', saveBrowser, true),
     act('sync', '☁', 'Eşitle ve paylaş (Google Drive)', 'Sync & share (Google Drive)', '', () => syncModal(), true, 'drive google cloud bulut senkron sync eşitle'),
     act('share', '📲', 'Başka cihaza gönder (link / QR)', 'Send to another device (link / QR)', '', () => { syncModal(); shareShow('link'); }, true, 'share link qr telefon phone tablet paylaş gönder'),
@@ -872,21 +925,23 @@ function cmdList() {
     act('revit', '⬇', 'Revit için dışa aktar', 'Export for Revit', '', () => exportBim('revit'), true, 'revit bim pyrevit autodesk export dışa aktar family aile'),
     act('bimhelp', 'ℹ', 'IFC mi Revit mi? (dışa aktarma bilgisi)', 'IFC or Revit? (export info)', '', () => exportBim('ifc', true), true, 'ifc revit bim hangisi which format bilgi info help yardım'),
     act('open', '📂', 'Dosya aç (JSON / IFC / DXF)', 'Open file (JSON / IFC / DXF)', '', () => $('#fileOpen').click(), true, 'import ifc revit archicad bim dxf dwg autocad cad içe aktar'),
+    act('ai', '🤖', 'Yapay zekâ ile plan (fotoğraf / ajan)', 'Plan with AI (photo / agent)', '', () => aiModal(), true, 'ai yapay zeka chatgpt gemini claude foto photo plan import'),
     act('new', '＋', 'Yeni proje', 'New project', '', templatesModal, true, 'template şablon'),
     act('texture', '🎨', 'Doku oluştur / yükle', 'Create / upload texture', '', () => openTexDialog(), true, 'texture pattern tile parquet brick image ai doku desen karo parke tuğla görsel'),
     act('terrain', '⛰', 'Araziyi düzenle (kot noktaları)', 'Edit terrain (height points)', '', () => { ui.tpSel = null; setTool('terrain'); renderProps(); }, false, 'terrain site contour slope hill topography height arazi eğim kot eşyükselti tepe yamaç topografya'),
     act('furnstudio', '🧩', 'Mobilya stüdyosu: yeni mobilya', 'Furniture studio: new furniture', '', () => fsNew(), false, 'create furniture builder editor parts mobilya oluştur parça'),
     act('autodims', '📐', 'Otomatik ölçülendir (odalar + dış zincirler)', 'Auto-dimension (rooms + outer chains)', '', () => autoDimsRun(), false, 'dimension dimensions ölçü ölçülendirme otomatik auto chain zincir'),
     act('units', '📏', 'Birim: metre ↔ fit-inç', 'Units: metric ↔ feet & inches', '', () => setUnits(isImp() ? 'metric' : 'imperial'), true, 'units imperial metric feet inches ft in birim fit inç metre'),
-    act('elev', '📐', 'Görünüşler ve kesitler', 'Elevations & sections', '', () => archModal('elev:south'), true, 'facade cephe drawing çizim'),
+    act('elev', '📐', 'Görünüşler ve kesitler', 'Elevations & sections', '', () => showElev(true, 'elev:south'), true, 'facade cephe drawing çizim'),
     act('elevmain', '📐', 'Ana tuvalde görünüş / kesit', 'Elevation / section on main canvas', '', () => showElev(!ui.viewElev), true, 'facade cephe elevation section görünüş kesit'),
     act('furnLabel', '🔤', 'Mobilya yazılarını göster / gizle', 'Show / hide furniture labels', '', () => { layersVis.furnLabel = !layersVis.furnLabel; refresh(); }, false, 'etiket label text yazı tefriş'),
     act('furnIcon', '🙂', 'Mobilya simgelerini (emoji) göster / gizle', 'Show / hide furniture icons (emoji)', '', () => { layersVis.furnIcon = !layersVis.furnIcon; refresh(); }, false, 'emoji icon simge ikon tefriş'),
     act('layers', '🗂', 'Katmanlar', 'Layers', '', () => { sel = []; refresh(); const h = [...document.querySelectorAll('#props h4')].find(x => /Çizim katmanları|Drawing layers/.test(x.textContent)); if (h) h.scrollIntoView({ block: 'start' }); }, false, 'layer'),
     act('addlayer', '🗂', 'Katman ekle', 'Add layer', '', () => layerAct('lyradd'), false, 'new layer yeni'),
     act('studio', '🎨', 'Render stüdyosu', 'Render studio', '', () => openRenderStudio(), true, '3d image'),
-    act('floors3d', '☰', '3B: katları ayrı ayrı göster / gizle', '3D: show / hide individual floors', '', () => { if (!ui.view3d) show3D(true); if (ui.view3d) v3dListToggle(true); }, true, 'kat floor storey gizle hide roof çatı'),
-    act('live3d', '🌤', 'Canlı gerçekçi 3B görünüm (aç / kapat)', 'Live realistic 3D view (on / off)', '', () => { if (!ui.view3d) show3D(true); if (ui.view3d) setLive3D(!ui.live3d); }, true, 'render sky gökyüzü walk yürü realistic gerçekçi cad'),
+    act('floors3d', '☰', '3B: katları ayrı ayrı göster / gizle', '3D: show / hide individual floors', '', () => with3D(() => { v3dListToggle(true); }), true, 'kat floor storey gizle hide roof çatı'),
+    act('live3d', '🌤', 'Canlı gerçekçi 3B görünüm (aç / kapat)', 'Live realistic 3D view (on / off)', '', () => with3D(() => { setLive3D(!ui.live3d); }), true, 'render sky gökyüzü walk yürü realistic gerçekçi cad'),
+    act('cutaway', '✂️', 'Duvar kesiti (3B yörünge görünümü)', 'Cutaway walls (3D orbit view)', '', () => with3D(() => { setCut3D(!ui.cut3d); }), true, 'cutaway kesit gizle hide front wall duvar'),
     act('snap', '🧲', 'Yakalama aç/kapa', 'Toggle snap', 'G', () => $('#cSnap').click(), true, 'osnap'),
     act('theme', '🌓', 'Tema değiştir', 'Toggle theme', '', () => $('#bTheme').click(), true, 'dark light koyu açık'),
     act('lang', '🌐', 'Dil değiştir', 'Switch language', '', () => $('#bLang').click(), true, 'turkish english türkçe ingilizce'),
@@ -986,7 +1041,7 @@ window.addEventListener('keydown', e => {
       }
       if (k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); return; }
       if (k === 'c') { copySel(); return; }
-      if (k === 'v') { paste(false); return; }
+      if (k === 'v') { e.preventDefault(); paste(false, e.shiftKey ? 'place' : null); return; }
       if (k === 'd') { e.preventDefault(); paste(true); return; }
       return;                                   // never feed Ctrl+… to the walk keys
     }
@@ -1001,7 +1056,7 @@ window.addEventListener('keydown', e => {
     if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (k === 'y') { e.preventDefault(); redo(); }
     else if (k === 'c') copySel();
-    else if (k === 'v') paste(false);
+    else if (k === 'v') { e.preventDefault(); paste(false, e.shiftKey ? 'place' : null); }
     else if (k === 'd') { e.preventDefault(); paste(true); }
     else if (k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSel() : groupSel(); }
     else if (k === 'a') { e.preventDefault(); sel = allPickableIds(); refresh(); }

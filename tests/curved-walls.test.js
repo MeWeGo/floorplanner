@@ -200,6 +200,7 @@ test('expandCurved never loses an opening: slice points keep 1 cm clear of its e
 test('splitArcAt: two halves stay on the same circle and openings move along the arc', () => {
   const E = new Function(`
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const splitWallTx = () => {};
     const wLen = w => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
     let n = 0; const uid = () => 'n' + (++n);
     const mkWall = (a, b) => ({ id: uid(), a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } });

@@ -23,8 +23,15 @@ function groundCuts(world, extra) {
   P.floors.forEach((f0, i) => {
     if (!world && !v3dShown(f0)) return;
     const f = visFloor(f0, world), e = world ? floorElev(i) : v3dElev(i);
+    for (const z of f.zones || []) if (z.zt === 'cut' && z.pts && z.pts.length > 2) cand.push({ pts: z.pts, bot: datum - groundP(P).plinth - 1 - zoneCutDep(z) - 20, zone: z.id }); // kazı bölgesi (#243): doğal topraktan dep kadar aşağı
     if (e < datum - 0.5) for (const pts of slabPolys(f)) cand.push({ pts, bot: e - 20 });
-    else for (const v of f.voids || []) if (+v.dep > 0 && v.type !== 'roof' && v.pts && v.pts.length > 2 && e - v.dep < datum - 0.5) cand.push({ pts: v.pts, bot: e - v.dep - 20 });
+    else {
+      for (const v of f.voids || []) { // çukur (dep) ya da toprağı delen açık boşluk (gc, #243)
+        const d = +v.dep > 0 ? +v.dep : e < datum + 1 ? +v.gc || 0 : 0;
+        if (d > 0 && v.type !== 'roof' && v.pts && v.pts.length > 2 && e - d < datum - 0.5) cand.push({ pts: v.pts, bot: e - d - 20 });
+      }
+      for (const s of f.slabs || []) if (+s.off < 0 && s.pts && s.pts.length > 2 && e + s.off < datum - 0.5) cand.push({ pts: s.pts, bot: e + s.off - (typeof slabP === 'function' ? slabP(s).totalT : (+s.t || 20)) }); // gömme döşeme toprağı deler (#243)
+    }
   });
   const touch = (a, b) => a.pts.some(p => pointInPoly(p, b.pts)) || b.pts.some(p => pointInPoly(p, a.pts)) || a.pts.some((p, i) => { const q = a.pts[(i + 1) % a.pts.length]; return b.pts.some((r, j) => segX(p, q, r, b.pts[(j + 1) % b.pts.length])); });
   const groups = [];
@@ -54,12 +61,26 @@ function polyUnion(polys) {
   const loops = traceMaskLoops(mask, cw, ch, x0 - M * res, y0 - M * res, res).map(l => simplifyLoop(l, res * 1.5)).filter(l => l.length >= 3 && Math.abs(polyArea(l)) > 100);
   return loops.filter(l => !loops.some(o => o !== l && Math.abs(polyArea(o)) > Math.abs(polyArea(l)) && pointInPoly(l[0], o))).map(l => l.map(q => ({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 })));
 }
+// kazı tabanı (plakanın üstü): bölgenin kesilmiş çokgeni ya da kazı bölgesinin kendisi için 3B kotu
+function zoneCutDep(z) { const d = +z.dep; return Number.isFinite(d) && d > 0 ? Math.min(ZONE_CUT_MAX, d) : ZONE_CUT_DEF; }
+// zemini arsa sınırına kırp (#243, P.ground.clip): varsa arsa çokgenleri, yoksa null (zemin her yöne uzanır)
+function groundClipPolys() {
+  if (!groundP(P).clip) return null;
+  const out = []; for (const f of P.floors) for (const z of f.zones || []) if (z.zt === 'parcel' && z.pts && z.pts.length > 2 && !z.hidden) out.push(z.pts);
+  return out.length ? out : null;
+}
+function mergeShapeGeos3D(gs) { // THREE r128'de BufferGeometryUtils yok: ShapeGeometry'leri (konum + uv + indeks) tek geometride birleştirir
+  const pos = [], uv = [], idx = []; let off = 0;
+  for (const g of gs) { const p = g.attributes.position, u = g.attributes.uv; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); uv.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0); } for (const k of g.index.array) idx.push(k + off); off += p.count; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals(); return geo;
+}
+function groundCutZones() { return P.floors.filter(v3dShown).flatMap(g => (visFloor(g).zones || []).filter(z => z.zt === 'cut' && z.pts && z.pts.length > 2)); } // 3B'de görünen katların kazı bölgeleri (#243)
 function groundHoles3D() { return groundCuts(false).map(c => c.pts); }
 // dış zeminler (#150): her katın zeminleri toprakta (arazi varsa onun üstünde, köşeler + iç ızgara noktaları araziden), 2 cm + bordür;
 // arsa sınırı toprağa ince bir çizgi. Yüzeyler userData.zoneId taşır (seçilir); toprakla aynı düzlemde titremesinler diye 2 cm yukarıda.
 function zoneTopRel(o, x, y, X) { const t = X.tObj ? terrainZ(x, y) - (-groundP(P).plinth) : 0; return t + 2 + (+o.curb || 0); } // doğal topraktan yükseklik
 function zones3D(S, X) {
-  const all = []; P.floors.forEach(f0 => { if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.pts && z.pts.length > 2) all.push(z); });
+  const all = []; P.floors.forEach(f0 => { if (v3dShown(f0)) for (const z of visFloor(f0).zones || []) if (z.pts && z.pts.length > 2 && z.zt !== 'cut') all.push(z); }); // kazı bölgesi yüzey değil, zemin deliği (groundCuts)
   if (!all.length || !layersVis.site) return;
   const base = X.gy;
   for (const o of all) {
@@ -79,7 +100,7 @@ function zones3D(S, X) {
     const geo = surfGeo3D(so, t, null), kind = finishKind(zoneFinish(o)), col = o.color || (X.lt ? '#c9c3b8' : '#4b5563');
     let top;
     if (kind === 'water') { top = new THREE.MeshPhongMaterial({ color: o.color || '#3f86ae', shininess: 90, specular: 0x6f9fc0, side: THREE.DoubleSide }); X.extraMats.push(top); }
-    else if (kind && X.det) { top = floorMat(kind, col, X.lt, { floorTex: X.floorTex, texs: X.texs }); X.extraMats.push(top); }
+    else if (kind) { top = floorMat(kind, col, X.lt, { floorTex: X.floorTex, texs: X.texs }); X.extraMats.push(top); txApplyUV(geo, txOf(o)); } // doku yönü (#249)
     else top = X.mat(col);
     const side = X.mat(X.lt ? 0xb8b2a6 : 0x5b6270);
     const m = new THREE.Mesh(geo, [top, side]); m.position.y = base; m.receiveShadow = true; m.castShadow = !!o.curb; m.userData.zoneId = o.id; S.add(m);
@@ -126,7 +147,7 @@ function terrainZ(x, y) {
 // kalan üçgen atlanır. Konum yatay zeminin yerel çerçevesinde (y = doğal topraktan yükseklik), UV düzlemle aynı → doku dikişsiz.
 let _terrTin = { key: null, tin: null };
 function terrainMesh3D(o, cuts) {
-  const key = JSON.stringify([o.pts, o.hp, cuts.map(c => c.pts)]);
+  const clip = groundClipPolys(), key = JSON.stringify([o.pts, o.hp, cuts.map(c => c.pts)]);
   if (_terrTin.key !== key) {
     const extra = [];
     for (const c of cuts) for (let i = 0; i < c.pts.length; i++) {
@@ -139,7 +160,7 @@ function terrainMesh3D(o, cuts) {
   for (const v of V) { pos.push(v.x, v.z, v.y); uv.push((v.x + R) / (2 * R), (R - v.y) / (2 * R)); }
   for (const t of T) {
     const a = V[t[0]], b = V[t[1]], c = V[t[2]], m = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
-    if (cuts.some(k => pointInPoly(m, k.pts))) continue;
+    if (cuts.some(k => pointInPoly(m, k.pts)) || (clip && !clip.some(q => pointInPoly(m, q)))) continue; // arsa sınırı dışı (#243)
     const up = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0; // normal +y
     idx.push(t[0], up ? t[1] : t[2], up ? t[2] : t[1]);
   }
@@ -165,10 +186,15 @@ function earthSides3D(cuts, top, material) { // top(x, y) = toprağın 3B kotu (
 }
 function groundMesh3D(material, cuts) {
   cuts = cuts || groundCuts(false);
-  const tObj = terrainObj(), R = 20000, tb = tObj && tObj.box;
+  const tObj = terrainObj(), R = 20000, tb = tObj && tObj.box, clip = groundClipPolys();
   const holes = tb ? [[{ x: tb.x0, y: tb.y0 }, { x: tb.x1, y: tb.y0 }, { x: tb.x1, y: tb.y1 }, { x: tb.x0, y: tb.y1 }]] : cuts.map(c => c.pts); // arazi (#149): kapsamı düzlemden çıkar
   let geo;
-  if (!holes.length) { geo = new THREE.PlaneGeometry(2 * R, 2 * R); geo.rotateX(-Math.PI / 2); } // eskisiyle aynı
+  if (clip) { // arsa sınırına kırpılmış zemin (#243): arsa çokgenleri (içlerine tümüyle düşen kazılar delik); arazi varsa zemin düzlemi yok, arazi ağı arsayla kırpılır
+    const parts = [];
+    if (!tb) for (const q of clip) { const shp = new THREE.Shape(q.map(p => new THREE.Vector2(p.x, -p.y))); for (const c of cuts) if (c.pts.every(p => pointInPoly(p, q))) shp.holes.push(new THREE.Path(c.pts.map(p => new THREE.Vector2(p.x, -p.y)))); parts.push(new THREE.ShapeGeometry(shp)); }
+    if (parts.length) { geo = parts.length === 1 ? parts[0] : mergeShapeGeos3D(parts); geo.rotateX(-Math.PI / 2); const pos = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + R) / (2 * R), (R - pos.getZ(i)) / (2 * R)); }
+    else { geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(9).fill(0), 3)); } // yalnız arazi: boş kap
+  } else if (!holes.length) { geo = new THREE.PlaneGeometry(2 * R, 2 * R); geo.rotateX(-Math.PI / 2); } // eskisiyle aynı
   else {
     const shp = new THREE.Shape([[-R, -R], [R, -R], [R, R], [-R, R]].map(([x, y]) => new THREE.Vector2(x, y)));
     for (const h of holes) shp.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(p.x, -p.y))));
@@ -308,6 +334,7 @@ function show3D(on) {
   $('#zoomctl').style.display = on ? 'none' : ''; updateTools(); syncExportTitles();
   if (on) {
     init3D();
+    watchBattery3D(); applyLowPower3D();
     const focus = view3DFocus(), c = view2DCenter(), selKey = sel.slice().sort().join(',');
     const keep = keepCam3D(T3, c, focus, selKey);
     T3.selKey = selKey;
@@ -321,6 +348,7 @@ function show3D(on) {
     T3.center2d = c;
     T3.lastT = 0; T3.run = true; loop3D();
   } else if (T3) {
+    restoreCutaway3D();
     resetNavDpr3D();
     exitWalk(true); // yürüme modundan çıkılır: saklanan kamera yörünge kamerasıdır
     // 2B'ye dönerken bırakılan kamera: bir sonraki girişte aynen geri gelir
@@ -329,6 +357,20 @@ function show3D(on) {
     fp3DPreview(); render(); // 3B araç önizlemesi gizlenir; 2B tuval 3B'de değişen planı ve ölçeği yeniden çizer
   }
   if (on && ui.view3d) tourCheck(); // #197
+}
+let enter3DWait = null;
+// 3B'ye kullanıcı girişi: sıcak ve bu plan için kurulmuşsa hemen, değilse "hazırlanıyor" perdesiyle (çift tık iki kez kurmaz)
+function enter3DBusy() {
+  if (ui.view3d) return Promise.resolve();
+  if (enter3DWait) return enter3DWait; // çift tık: aynı bekleyen giriş
+  // sıcak + bu plan + bu içerik sürümü için kurulmuşsa yeniden kurma ucuz (GPU önbelleği): perdesiz
+  if (T3 && T3.warm && T3.builtFor === P && T3.builtRev === terrRev) { show3D(true); return Promise.resolve(); }
+  return (enter3DWait = withBusy(L('3B model hazırlanıyor…', 'Preparing the 3D model…'), () => { if (!ui.view3d) show3D(true); }).finally(() => { enter3DWait = null; }));
+}
+// Kullanıcı eylemi 3B gerektiriyorsa: önce (gerekirse perdeyle) 3B'ye gir, sonra eylemi çalıştır
+function with3D(fn) {
+  if (ui.view3d) return fn();
+  return enter3DBusy().then(() => { if (ui.view3d) return fn(); });
 }
 const RCLICK_3D_MAX_DIST = 5;
 function can3DRightClick(st) {
@@ -343,8 +385,9 @@ function is3DShortRightClick(down, up, maxDist = RCLICK_3D_MAX_DIST) {
 }
 function init3D() {
   if (T3) { resize3D(); return; }
+  const initLow = lowPower3D();
   const el = $('#v3d'), r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  r.setPixelRatio(baseDpr3D()); el.appendChild(r.domElement);
+  r.setPixelRatio(Math.min(initLow ? 1 : 2, window.devicePixelRatio || 1)); el.appendChild(r.domElement);
   // sahneyi değiştirebilecek her girdi bir sonraki kareyi çizdirir (boşta fare gezdirme gereksiz çizim yapmaz)
   for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'wheel', 'keydown', 'keyup', 'input', 'change']) window.addEventListener(ev, req3D, { capture: true, passive: true });
   window.addEventListener('pointermove', e => { if (e.buttons || (T3 && T3.walk && T3.walk.drag) || place3DOn() || fp3DOn() || ui.walkPick) req3D(); }, { capture: true, passive: true });
@@ -364,6 +407,7 @@ function init3D() {
     const rect = r.domElement.getBoundingClientRect();
     return camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
   };
+  const hit3m = rc => rc.intersectObjects(scene.children, true).filter(h => h.object.isMesh && isShown3D(h.object));
   const floorPlane = elev => new THREE.Plane(new THREE.Vector3(0, 1, 0), -elev);
   r.domElement.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !ui.view3d) return;
@@ -371,6 +415,16 @@ function init3D() {
     if (fp3DOn()) { e.stopImmediatePropagation(); e.preventDefault(); fp3DDown(e); return; } // sol çubuk aracı: tık / sürükle araca gider, yörünge başlamaz
     if (place3DOn()) return; // 3B yerleştirme: sürükle = yörünge, tık (pointerup) = yerleştir
     const rc = ray3(e);
+    if (T3.arr && tool === 'select' && T3.arr.meshes[0] && T3.arr.meshes[0].userData.slabArrow) { // döşeme okları (#235): üst / alt yüzü ya da tüm döşemeyi dikey sürükle
+      const ah = rc.intersectObjects(T3.arr.meshes, false)[0], fd = ah && findAnyFloor(ah.object.userData.slabArrow);
+      if (fd && fd.kind === 'slab') {
+        e.stopImmediatePropagation(); e.preventDefault();
+        const n = new THREE.Vector3(); T3.cam.getWorldDirection(n); n.y = 0; if (n.lengthSq() < 1e-4) n.set(0, 0, 1); n.normalize(); // kameraya bakan düşey düzlem
+        const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, ah.point);
+        d3 = { slab: true, mode: ah.object.userData.arrow, id: fd.o.id, pl, y0: ah.point.y, sx: e.clientX, sy: e.clientY, moved: false, locked: 0, o0: { off: +fd.o.off || 0, t: +fd.o.t || 20, hadT: fd.o.t != null }, bt: 0 };
+        return;
+      }
+    }
     if (T3.arr && tool === 'select') { // boyut oku: o kenarı sürükle, karşı kenar yerinde kalır
       const ah = rc.intersectObjects(T3.arr.meshes, false)[0], fd = ah && findAnyFloor(ah.object.userData.furnArrow);
       const p0 = new THREE.Vector3(), elev = ah ? ah.object.position.y : 0; // sürükleme düzlemi okun yüksekliğinde
@@ -382,7 +436,7 @@ function init3D() {
         return;
       }
     }
-    const hits = rc.intersectObjects(scene.children, true).filter(h => h.object.isMesh);
+    const hits = hit3m(rc);
     if (!hits.length) return;
     // en yakın mesh kazanır: duvar/döşeme arkasındaki mobilya seçilmez (örtücüye saygı)
     let cur = hits[0].object;
@@ -442,6 +496,20 @@ function init3D() {
     if (!d3.moved && Math.hypot(e.clientX - d3.sx, e.clientY - d3.sy) < 4) return;
     if (d3.locked) { if (!d3.moved) lockToast(+d3.locked); d3.moved = true; return; } // kilitli: seçili kalır, taşınmaz
     d3.moved = true;
+    if (d3.slab) { // döşeme dikey sürükleme (#235): yerinde önizleme, sahne en çok ~150 ms'de bir yeniden kurulur (üstündeki eşya izlesin)
+      const fo = findAnyFloor(d3.id)?.o, p = new THREE.Vector3(); if (!fo || !ray3(e).ray.intersectPlane(d3.pl, p)) return;
+      const r2 = slabVDrag(d3.o0, d3.mode, p.y - d3.y0, ui.snap && !e.shiftKey ? 5 : 0);
+      fo.off = r2.off; fo.t = r2.t;
+      const m = T3.scene.children.find(c => c.isMesh && c.userData && c.userData.slabId === fo.id);
+      if (m && m.geometry && m.geometry.type === 'ExtrudeGeometry' && slabP(fo).st === 'solid') {
+        if (d3.base == null) d3.base = m.position.y - d3.o0.off; m.position.y = d3.base + r2.off; m.scale.y = r2.t / (d3.built || clamp(d3.o0.t, 5, 100)); m.updateMatrixWorld(true);
+        if (T3.arr) { const top = m.position.y, th = r2.t; for (const a of T3.arr.meshes) { const k = a.userData.arrow; a.position.y = k === 'top' ? top + (a.geometry.parameters.height || 20) * 0.67 : k === 'bot' ? top - th - (a.geometry.parameters.height || 20) * 0.67 : top - th / 2; } }
+        for (const h of h3) h.update(); markScene3D(); markShadows();
+      }
+      showSlabTip(e, fo);
+      if (!d3.bt) d3.bt = setTimeout(() => { if (d3) { d3.bt = 0; d3.built = clamp(+fo.t || 20, 5, 100); } if (T3 && ui.view3d) build3D(true); }, 150);
+      return;
+    }
     if (d3.op) {
       const fo = findAnyFloor(d3.id), w = fo && fo.floor.walls.find(x => x.id === d3.wallId); if (!w || d3.t0 == null) return;
       const p = opDragHit(ray3(e).ray, w, d3.elev); if (!p) return;
@@ -454,7 +522,7 @@ function init3D() {
       const fo = findAnyFloor(d3.id)?.o, o0 = d3.orig.get(d3.id), p = new THREE.Vector3();
       if (!fo || !o0 || !ray3(e).ray.intersectPlane(floorPlane(d3.elev), p)) return;
       furnResizeSide(fo, o0, d3.rs, furnLocalAlong(o0, d3.rs, p.x, p.z) - d3.grab, ui.snap && !e.shiftKey ? 5 : 1);
-      const g = T3.scene.children.find(c => c.userData && c.userData.furnId === fo.id);
+      const g = T3.scene.children.find(c => c.userData && c.userData.furnId === fo.id); unInst3D(g);
       if (g) { g.position.x = fo.x; g.position.z = fo.y; g.scale.set(fo.w / o0.w, 1, fo.d / o0.d); g.updateMatrixWorld(true); }
       if (T3.arr) { const sp = furnArrowSpots(fo, T3.arr.meshes[0].geometry.parameters.height * 0.8); T3.arr.meshes.forEach((m, i) => { m.position.x = sp[i].x; m.position.z = sp[i].y; }); }
       for (const h of h3) h.update();
@@ -479,7 +547,7 @@ function init3D() {
       const g = T3.scene.children.find(c => c.userData && (c.userData.furnId === sid || c.userData.wallId === sid));
       if (!g) continue;
       const fo = fd.o;
-      if (fd.kind === 'furn') g.position.set(fo.x, d3.elev, fo.y);
+      if (fd.kind === 'furn') { unInst3D(g); g.position.set(fo.x, d3.elev, fo.y); }
       else if (fd.kind === 'wall') g.position.set((fo.a.x + fo.b.x) / 2, d3.elev, (fo.a.y + fo.b.y) / 2);
       g.updateMatrixWorld(true);
     }
@@ -491,6 +559,12 @@ function init3D() {
   window.addEventListener('pointerup', e => {
     if (T3 && T3.walk) T3.walk.drag = null;
     if (!d3 || e.button !== 0) return;
+    if (d3.slab) { // döşeme dikey sürükleme bitti (#235): tek commit, panel ve 2B / kesit eşitlenir
+      const { id, moved, bt, o0 } = d3; d3 = null; clearTimeout(bt); showSlabTip(null);
+      const fd = findAnyFloor(id);
+      if (moved && fd) { if (fd.o.t === o0.t && !o0.hadT) delete fd.o.t; commit(); refresh(); build3D(true); }
+      return;
+    }
     if (d3.op) {
       const { id, moved, alt } = d3; d3 = null;
       const fd = findAnyFloor(id); if (!fd) return;
@@ -524,7 +598,7 @@ function init3D() {
     let dh = null;
     if (zHit && now - zHit.t < 150 && Math.hypot(e.clientX - zHit.x, e.clientY - zHit.y) < 4) dh = zHit.d; // tekerlek patlaması: tek ışın
     else {
-      const h = rc.intersectObjects(scene.children, true).find(q => q.object.isMesh && q.object.visible && !q.object.userData.fpDecal && !(q.object.material && q.object.material.isShaderMaterial));
+      const h = rc.intersectObjects(scene.children, true).find(q => q.object.isMesh && isShown3D(q.object) && !q.object.userData.fpDecal && !(q.object.material && q.object.material.isShaderMaterial));
       dh = h ? h.distance : null;
     }
     const dT = cam.position.distanceTo(t), ref = dh !== null ? (e.deltaY > 0 ? Math.max(dh, dT) : dh) : dT; // uzaklaşırken en az merkeze uzaklık kadar
@@ -561,7 +635,10 @@ function init3D() {
     if (T3 && T3.walk) T3.walk.drag = null;
     if (!d3) return;
     if (d3.moved) {
-      if (d3.op) {
+      if (d3.slab) {
+        const fo = findAnyFloor(d3.id); clearTimeout(d3.bt); showSlabTip(null);
+        if (fo) { fo.o.off = d3.o0.off; if (d3.o0.hadT) fo.o.t = d3.o0.t; else delete fo.o.t; build3D(true); }
+      } else if (d3.op) {
         const fo = findAnyFloor(d3.id);
         if (fo && d3.d0 != null) { fo.o.d = d3.d0; schedBuild3D(); }
       } else if (d3.orig) {
@@ -593,7 +670,7 @@ function init3D() {
     if (e.button === 2) {
       const rd = rDownPt; rDownPt = null;
       if (!can3DRightClick(rclick3dState()) || !is3DShortRightClick(rd, { x: e.clientX, y: e.clientY })) return;
-      const hits = ray3(e).intersectObjects(scene.children, true).filter(h => h.object.isMesh);
+      const hits = hit3m(ray3(e));
       const id = hits.length ? fp3DIdOf(hits[0].object) : null, fd = id && findAnyFloor(id);
       if (fd && pickable(fd.o.id)) {
         if (!rd.shift && !ui.multiSel && !sel.includes(fd.o.id)) {
@@ -615,7 +692,7 @@ function init3D() {
     const rect = r.domElement.getBoundingClientRect();
     const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const rc = camRay(mouse);
-    const hits = rc.intersectObjects(scene.children, true).filter(h => h.object.isMesh); // kenar çizgileri (LineSegments) tık çalmasın
+    const hits = hit3m(rc); // kenar çizgileri (LineSegments) tık çalmasın
     if (T3.walk) { walkClick(hits.length ? hits[0].object : null, e.altKey); return; }
     if (!hits.length) {
       if (!e.shiftKey && sel.length) { sel = []; render(); refreshSel3D(); renderProps(); }
@@ -680,7 +757,7 @@ function init3D() {
     }
     if (!hit3 && !e.shiftKey && sel.length) { sel = []; render(); refreshSel3D(); renderProps(); } // boşluğa tıkla -> seçimi bırak
   });
-  T3 = { r, scene, cam, ctl, pcam: cam, ocam, ortho: false, run: false }; resize3D(); window.addEventListener('resize', () => { if (T3 && ui.view3d) resize3D(); });
+  T3 = { r, scene, cam, ctl, pcam: cam, ocam, ortho: false, run: false, low: initLow }; resize3D(); window.addEventListener('resize', () => { if (T3 && ui.view3d) resize3D(); });
 }
 function resize3D() { req3D(); const el = $('#v3d'); T3.r.setSize(el.clientWidth, el.clientHeight); setCamAspect(T3.cam, el.clientWidth / (el.clientHeight || 1)); }
 /* ---------- Perspektif / paralel (ortografik) kamera (#74) ----------
@@ -868,7 +945,7 @@ function walkSurfAt(o, x, y) {
 function walkLevels(i) {
   const f = P.floors[i]; if (!f) return [];
   const gi = groundFloorIdx(), pl = groundP(P).plinth;
-  const lv = (f0, base, j) => { const f = visFloor(f0, false, true), L = { f, base, sp: () => walkSlabPolys(f0, f) }; if (j === gi) { L.gnd = base - floorElev(j) - pl - 1; if (terrainObj()) L.tz = p => terrainZ(p.x, p.y) + pl; L.zs = layersVis.site ? P.floors.filter(v3dShown).flatMap(g => visFloor(g).zones || []) : []; } return L; }; // zemin katın dışı toprak (#148), arazi kotu (#149)
+  const lv = (f0, base, j) => { const f = visFloor(f0, false, true), L = { f, base, sp: () => walkSlabPolys(f0, f) }; if (j === gi) { L.gnd = base - floorElev(j) - pl - 1; if (terrainObj()) L.tz = p => terrainZ(p.x, p.y) + pl; L.zs = layersVis.site ? P.floors.filter(v3dShown).flatMap(g => visFloor(g).zones || []) : []; L.cz = groundCutZones(); } return L; }; // zemin katın dışı toprak (#148), arazi kotu (#149)
   const out = [lv(f, 0, i)], dn = P.floors[i - 1], up = P.floors[i + 1];
   if (dn && v3dShown(dn)) out.push(lv(dn, -floorPitch(i - 1), i - 1)); // kat kotları: gerçek kot farkı
   if (up && v3dShown(up)) out.push(lv(up, floorPitch(i), i + 1));
@@ -905,11 +982,11 @@ function walkGroundAt(lv, p, z) {
     // zemin kat (#148): yapı izinin (otomatik döşeme, oda, serbest döşeme) dışı toprak; içinde kat düzlemi topraktan yükselir (subasman)
     const outdoor = L.gnd !== undefined && !vd && L.sp && !ss.length && !L.sp().some(q => pointInPoly(p, q)) && !(f.rooms || []).some(r => r.pts && r.pts.length > 2 && pointInPoly(p, r.pts));
     if (outdoor) {
-      const g0 = L.gnd + (L.tz ? L.tz(p) : 0); take(g0, null);
-      for (const z of L.zs || []) if (z.zt !== 'parcel' && z.pts && z.pts.length > 2 && pointInPoly(p, z.pts)) take(g0 + 2 + (+z.curb || 0), g0); // dış zemin (#150): bordür kadar yüksek
+      const cz = (L.cz || []).find(z => pointInPoly(p, z.pts)), g0 = L.gnd + (L.tz ? L.tz(p) : 0); take(cz ? L.gnd - zoneCutDep(cz) : g0, null); // kazı bölgesinde basılan yüzey çukurun tabanı (#243)
+      for (const z of L.zs || []) if (z.zt !== 'parcel' && z.zt !== 'cut' && z.pts && z.pts.length > 2 && pointInPoly(p, z.pts)) take(g0 + 2 + (+z.curb || 0), g0); // dış zemin (#150): bordür kadar yüksek
     }
-    else if (!vd) { if (!sunk) take(base, L.gnd !== undefined ? L.gnd : null); } else if (+vd.dep > 0) take(base - +vd.dep, null); // çukur boşluğun tabanı
-    for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (+s.t || 20) : null);
+    else if (!vd) { if (!sunk) take(base, L.gnd !== undefined ? L.gnd : null); } else if (+vd.dep > 0) take(base - +vd.dep, null); else if (+vd.gc > 0 && L.gnd !== undefined) take(base - +vd.gc, null); // çukur boşluğun tabanı
+    for (const { s, h } of ss) take(base + h, h > 0 ? base + h - (typeof slabP === 'function' ? slabP(s).totalT : (+s.t || 20)) : null);
     for (const r of f.rooms || []) if (surfSloped(r) && pointInPoly(p, r.pts)) take(base + surfZAt(r, p.x, p.y), null); // eğimli oda zemini
     for (const o of f.furn || []) {
       if (o.k !== 'stairs' && o.k !== 'ramp') continue;
@@ -927,6 +1004,7 @@ function walkSpawnZ(i, p) {
 // at = { i, x, y }: kullanıcının seçtiği başlangıç noktası (👁 + tık); yoksa kameranın bulunduğu yer (set3DCam('eye'))
 function enterWalk(at) {
   if (!T3) return;
+  restoreCutaway3D();
   const c = T3.cam.position.clone(), t = T3.ctl.target.clone(), i = at ? at.i : walkFloorIdx(); // göz noktası: izdüşüm değişmeden önce
   if (T3.ortho) { T3.orthoAfterWalk = true; setProjection(false); } // yürüme hep perspektif (#74); çıkınca paralele döner
   const p = walkMove(at ? { x: at.x, y: at.y } : { x: c.x, y: c.z }, { x: 0, y: 0 }, walkSegsAt(i), WALK.r); // duvarın içinde başlamasın
@@ -964,7 +1042,7 @@ function walkPickMove(e) {
   const rect = T3.r.domElement.getBoundingClientRect();
   T3.cam.updateMatrixWorld(); if (T3.sceneDirty) { T3.scene.updateMatrixWorld(true); T3.sceneDirty = false; }
   const rc = camRay(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1));
-  const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && x.object.visible && !x.object.userData.ghost && !x.object.userData.fpDecal && !(x.object.material && x.object.material.isShaderMaterial));
+  const h = rc.intersectObjects(T3.scene.children, true).find(x => x.object.isMesh && isShown3D(x.object) && !x.object.userData.ghost && !x.object.userData.fpDecal && !(x.object.material && x.object.material.isShaderMaterial));
   let spot = null;
   if (h) spot = { i: fp3DFloorAtY(h.point.y), x: h.point.x, y: h.point.z };
   else { const i = walkFloorIdx(), v = new THREE.Vector3(); if (rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -walkElev(i)), v)) spot = { i, x: v.x, y: v.z }; }
@@ -993,6 +1071,7 @@ function exitWalk(restore) {
   if (restore && T3.walkSaved) { T3.cam.position.copy(T3.walkSaved.pos); T3.ctl.target.copy(T3.walkSaved.target); }
   T3.walkSaved = null; T3.ctl.update(); syncWalkUI(); collabSendPresence(true); // figür diğerlerinde kalkar
   if (T3.orthoAfterWalk) { T3.orthoAfterWalk = false; setProjection(true); fitOrtho(); }
+  if (ui.cut3d) { T3.cutDirty = true; req3D(); }
 }
 function walkToFloor(i) {
   const w = T3.walk; w.fi = i; w.z = w.gz = 0; w._gOk = false; T3.walkCache = null;
@@ -1082,9 +1161,226 @@ function syncWalkUI() {
     '🚶 Walk mode · WASD / arrows: walk · Shift: run · stairs / ramps: walk onto them to change floors · drag: look around · click a door: open / close · Esc: exit');
   h.style.display = '';
 }
+// Görünürlük: ata nesneler de görünür olmalı (Three.js Raycaster gizli nesneleri de keser)
+function isShown3D(o) { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; }
+/* ---------- Pil tasarrufu 3B (otomatik düşük güç kipi) ---------- */
+let _batLow3D = false, _batWatch3D = false;
+function lowPower3D() {
+  let mode = 'auto';
+  try { mode = localStorage.getItem('fp_lowpow') || 'auto'; } catch (_) { mode = 'auto'; }
+  if (mode === 'on') return true;
+  if (mode === 'off') return false;
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  if (nav) {
+    if (nav.connection && nav.connection.saveData) return true;
+    if (nav.deviceMemory && nav.deviceMemory <= 4) return true;
+    let coarse = false;
+    try { coarse = typeof matchMedia === 'function' && !!matchMedia('(pointer: coarse)')?.matches; } catch (_) {}
+    if (coarse && (nav.hardwareConcurrency || 8) <= 4) return true;
+  }
+  if (typeof _batLow3D !== 'undefined' && _batLow3D) return true;
+  return false;
+}
+function watchBattery3D() {
+  if (_batWatch3D || typeof navigator === 'undefined' || typeof navigator.getBattery !== 'function') return;
+  _batWatch3D = true;
+  try {
+    const p = navigator.getBattery();
+    if (!p || typeof p.then !== 'function') return;
+    p.then(bat => {
+      if (!bat) return;
+      const upd = () => {
+        _batLow3D = !bat.charging && bat.level < 0.2;
+        if (T3) applyLowPower3D();
+      };
+      upd();
+      if (typeof bat.addEventListener === 'function') {
+        bat.addEventListener('levelchange', upd);
+        bat.addEventListener('chargingchange', upd);
+      }
+    }).catch(() => {});
+  } catch (_) {}
+}
+function getLowPowPref() {
+  try {
+    const v = localStorage.getItem('fp_lowpow');
+    return v === 'on' || v === 'off' ? v : 'auto';
+  } catch (_) { return 'auto'; }
+}
+function syncLowPowUI() {
+  const el = $('#s3dLowPow'); if (!el) return;
+  const v = getLowPowPref();
+  if (el.value !== v) el.value = v;
+  el.classList.toggle('on', !!(T3 ? T3.low : lowPower3D()));
+}
+function applyLowPower3D() {
+  if (!T3) return;
+  T3.low = lowPower3D();
+  if (!ui.shot) {
+    applyDpr3D(baseDpr3D());
+    if (T3.low && T3.mirrors) for (const e of T3.mirrors) e.ov.visible = false;
+  }
+  syncLowPowUI();
+  req3D();
+}
+function setLowPower3D(mode) {
+  const v = mode === 'on' || mode === 'off' ? mode : 'auto';
+  try { localStorage.setItem('fp_lowpow', v); } catch (_) {}
+  if (T3) applyLowPower3D(); else syncLowPowUI();
+  const on = T3 ? T3.low : lowPower3D();
+  toast(v === 'auto'
+    ? (on ? L('🔋 Pil tasarrufu: Otomatik (açık)', '🔋 Battery saver: Auto (on)') : L('🔋 Pil tasarrufu: Otomatik (kapalı)', '🔋 Battery saver: Auto (off)'))
+    : (v === 'on' ? L('🔋 Pil tasarrufu açık', '🔋 Battery saver on') : L('🔋 Pil tasarrufu kapalı', '🔋 Battery saver off')));
+}
+/* ---------- Duvar kesiti (yörünge görünümünde kamera ile odalar arasındaki duvarları gizle) ---------- */
+try { ui.cut3d = localStorage.getItem('fp_cut3d') === '1'; } catch (_) { ui.cut3d = false; }
+const CUTAWAY_PROBE_DIST = 30;
+function wallClusterCentroids(walls) {
+  const n = walls.length, parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[b] = a; };
+  const buckets = new Map();
+  const addPt = (idx, p) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    const gx = Math.floor(p.x), gy = Math.floor(p.y);
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const arr = buckets.get((gx + ox) + ',' + (gy + oy));
+      if (arr) for (let k = 0; k < arr.length; k++) {
+        const e = arr[k];
+        if (e.i !== idx && Math.hypot(p.x - e.x, p.y - e.y) <= 1) union(idx, e.i);
+      }
+    }
+    const key = gx + ',' + gy;
+    let cur = buckets.get(key);
+    if (!cur) buckets.set(key, cur = []);
+    cur.push({ i: idx, x: p.x, y: p.y });
+  };
+  for (let i = 0; i < n; i++) {
+    const w = walls[i];
+    if (!w || !w.a || !w.b) continue;
+    addPt(i, w.a);
+    addPt(i, w.b);
+  }
+  const sums = new Map();
+  for (let i = 0; i < n; i++) {
+    const w = walls[i], wl = w ? wLen(w) : 0;
+    if (wl < 1e-3) continue;
+    const r = find(i);
+    let s = sums.get(r);
+    if (!s) sums.set(r, s = { x: 0, y: 0, w: 0 });
+    s.x += (w.a.x + w.b.x) / 2 * wl;
+    s.y += (w.a.y + w.b.y) / 2 * wl;
+    s.w += wl;
+  }
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const s = sums.get(find(i));
+    out[i] = s && s.w > 0 ? { x: s.x / s.w, y: s.y / s.w } : null;
+  }
+  return out;
+}
+function cutNormalSide(wall, polys, clusterCentroid) {
+  if (!wall || !wall.a || !wall.b) return null;
+  const dx = wall.b.x - wall.a.x, dz = wall.b.y - wall.a.y, L = Math.hypot(dx, dz);
+  if (L < 1e-3) return null;
+  const cx = (wall.a.x + wall.b.x) / 2, cz = (wall.a.y + wall.b.y) / 2;
+  let nx = -dz / L, nz = dx / L, inner = false;
+  let inPlus = false, inMinus = false;
+  if (polys && polys.length) {
+    const px = cx + nx * CUTAWAY_PROBE_DIST, pz = cz + nz * CUTAWAY_PROBE_DIST;
+    const mx = cx - nx * CUTAWAY_PROBE_DIST, mz = cz - nz * CUTAWAY_PROBE_DIST;
+    for (let i = 0; i < polys.length; i++) {
+      const pts = polys[i];
+      if (!pts || pts.length < 3) continue;
+      if (!inPlus && pointInPoly({ x: px, y: pz }, pts)) inPlus = true;
+      if (!inMinus && pointInPoly({ x: mx, y: mz }, pts)) inMinus = true;
+      if (inPlus && inMinus) break;
+    }
+  }
+  if (inPlus && inMinus) {
+    inner = true;
+    if (clusterCentroid && nx * (cx - clusterCentroid.x) + nz * (cz - clusterCentroid.y) < 0) {
+      nx = -nx; nz = -nz;
+    }
+  } else if (inPlus) {
+    nx = -nx; nz = -nz;
+  } else if (!inMinus) {
+    if (clusterCentroid && nx * (cx - clusterCentroid.x) + nz * (cz - clusterCentroid.y) < 0) {
+      nx = -nx; nz = -nz;
+    }
+  }
+  return { nx, nz, cx, cz, inner };
+}
+function cutawayHides(wall, camPos, target) {
+  if (!wall || wall.inner || !camPos || !target) return false;
+  const dx = target.x - camPos.x, dy = target.y - camPos.y, dz = target.z - camPos.z;
+  const hSq = dx * dx + dz * dz, lSq = hSq + dy * dy;
+  if (lSq < 1e-6) return false;
+  const h = Math.sqrt(hSq);
+  if (h < 1e-3 || Math.abs(dy) / Math.sqrt(lSq) > 0.975) return false; // üstten / plan bakışı
+  const vx = dx / h, vz = dz / h;
+  if (-(wall.nx * vx + wall.nz * vz) <= 0.35) return false;
+  const t = (wall.cx - camPos.x) * vx + (wall.cz - camPos.z) * vz;
+  return t > 0 && t < h;
+}
+const _cutCam = { x: NaN, y: NaN, z: NaN, tx: NaN, ty: NaN, tz: NaN };
+function restoreCutaway3D() {
+  if (!T3) return;
+  let chg = false;
+  if (T3.cutWalls) for (let i = 0; i < T3.cutWalls.length; i++) {
+    const w = T3.cutWalls[i];
+    if (!w.obj.visible) { w.obj.visible = true; chg = true; }
+  }
+  if (T3.cutExtras) for (let i = 0; i < T3.cutExtras.length; i++) {
+    const ex = T3.cutExtras[i];
+    if (!ex.obj.visible) { ex.obj.visible = true; chg = true; }
+  }
+  _cutCam.x = NaN;
+  T3.cutDirty = false;
+  if (chg) markScene3D();
+}
+function updateCutaway3D(force) {
+  if (!T3 || !T3.cutWalls) return;
+  if (!ui.cut3d || !ui.view3d || T3.walk || ui.shot || ui.modal === 'studio') {
+    restoreCutaway3D();
+    return;
+  }
+  const cp = T3.cam.position, tg = T3.ctl.target;
+  if (!force && !T3.cutDirty && cp.x === _cutCam.x && cp.y === _cutCam.y && cp.z === _cutCam.z && tg.x === _cutCam.tx && tg.y === _cutCam.ty && tg.z === _cutCam.tz) return;
+  _cutCam.x = cp.x; _cutCam.y = cp.y; _cutCam.z = cp.z;
+  _cutCam.tx = tg.x; _cutCam.ty = tg.y; _cutCam.tz = tg.z;
+  T3.cutDirty = false;
+  let chg = false;
+  for (let i = 0; i < T3.cutWalls.length; i++) {
+    const w = T3.cutWalls[i];
+    if (w.inner) continue;
+    const v = !cutawayHides(w, cp, tg);
+    if (w.obj.visible !== v) { w.obj.visible = v; chg = true; }
+  }
+  if (T3.cutExtras) for (let i = 0; i < T3.cutExtras.length; i++) {
+    const ex = T3.cutExtras[i];
+    let v = false;
+    for (let j = 0; j < ex.entries.length; j++) if (ex.entries[j].obj.visible) { v = true; break; }
+    if (ex.obj.visible !== v) { ex.obj.visible = v; chg = true; }
+  }
+  if (chg) markScene3D();
+}
+function syncCutUI() { const b = $('#b3dCut'); if (b) b.classList.toggle('on', !!ui.cut3d); }
+function setCut3D(on) {
+  ui.cut3d = !!on; syncCutUI();
+  try { localStorage.setItem('fp_cut3d', ui.cut3d ? '1' : '0'); } catch (_) {}
+  if (T3 && ui.view3d) {
+    if (!ui.cut3d) restoreCutaway3D();
+    else if (!T3.cutWalls || !T3.cutWalls.length) schedBuild3D(); // dizin yalnızca kesit açıkken kurulur
+    else updateCutaway3D(true);
+    req3D();
+  }
+  toast(ui.cut3d ? L('✂️ Duvar kesiti açık', '✂️ Cutaway walls on') : L('Duvar kesiti kapalı', 'Cutaway walls off'));
+}
 // Durağan sahne matrisi ve canlı gezinme çözünürlük ölçeği (#perf)
 function markScene3D() { if (T3) T3.sceneDirty = true; }
-const baseDpr3D = () => Math.min(2, window.devicePixelRatio || 1);
+const baseDpr3D = () => Math.min((T3 && T3.low) ? 1 : 2, window.devicePixelRatio || 1);
 function applyDpr3D(ratio) {
   if (!T3 || !T3.r) return;
   if (Math.abs(T3.r.getPixelRatio() - ratio) > 0.01) {
@@ -1117,7 +1413,8 @@ function loop3D() {
   if (T3.avatars && T3.avatars.size) collabAvatarsTick(dt); // canlı odada yürüyenlerin figürleri
   // Boşta çizim yok (#perf): girdi, yeniden kurma, boyut değişimi ya da tuş varken çizilir; güvenlik için saniyede bir.
   const due = T3.dirty || keys3D.size > 0 || now - (T3.drawT || 0) > 1000;
-  if (T3.walk) { walkStep(dt); collabWalkTick(); if (due) draw3D(now); return; } // OrbitControls.update() bakışı ezmesin
+  const canDraw = !T3.low || ui.shot || T3.rebuilt || now - (T3.drawT || 0) >= 33;
+  if (T3.walk) { walkStep(dt); collabWalkTick(); if (due) { if (canDraw) draw3D(now); else T3.dirty = true; } return; } // OrbitControls.update() bakışı ezmesin
   if (keys3D.size) {
     noteNav3D();
     const spd = (keys3D.has('shift') ? 1320 : 540) * dt; // eskiden 60 fps'de kare başına 22 / 9 cm
@@ -1133,10 +1430,12 @@ function loop3D() {
     if (keys3D.has('q')) mv.y -= spd;
     if (mv.lengthSq() > 0) { T3.cam.position.add(mv); T3.ctl.target.add(mv); }
   }
-  if (T3.ctl.update() || due) draw3D(now);
+  const moved = T3.ctl.update();
+  if (ui.cut3d && (moved || due || T3.cutDirty)) updateCutaway3D();
+  if (moved || due) { if (canDraw) draw3D(now); else T3.dirty = true; }
 }
 function draw3D(now) {
-  T3.dirty = false; T3.drawT = now;
+  T3.dirty = false; T3.rebuilt = false; T3.drawT = now;
   fixTick(now);
   if (T3.sceneDirty) { T3.scene.updateMatrixWorld(true); T3.sceneDirty = false; }
   if (T3.live) { liveSkyFollow(); T3.live.sky.updateMatrixWorld(); }
@@ -1145,7 +1444,8 @@ function draw3D(now) {
     applyDpr3D(target);
   }
   const shUp = !!(T3.r.shadowMap && T3.r.shadowMap.needsUpdate), t0 = performance.now();
-  mirrorsUpdate(T3.navActive ? MIRROR_Q_NAV : MIRROR_Q);
+  lod3D(!!ui.shot); // uzak eşya tek kutu; görüntü alırken tam ayrıntı
+  if (!T3.low || ui.shot) mirrorsUpdate(T3.navActive ? MIRROR_Q_NAV : MIRROR_Q);
   T3.r.render(T3.scene, T3.cam);
   if (ui.live3d && !ui.shot && T3.navActive && !shUp) {
     const dtMs = performance.now() - t0;
@@ -1310,9 +1610,10 @@ function realClass(o, furnCls) {
   for (let p = o; p; p = p.parent) {
     const u = p.userData || {};
     if (u.opId) return 'op';
-    if (u.furnId) {
-      if (!furnCls.has(u.furnId)) { const fd = findAnyFloor(u.furnId), t = (fd && fd.o.type) || ''; furnCls.set(u.furnId, REAL_FURN.find(r => r[0].test(t)) || null); }
-      return furnCls.get(u.furnId) || 'furn';
+    const fid = u.furnId || u.furnInst; // furnInst: aynı eşyaların InstancedMesh'i (furnInstances3D)
+    if (fid) {
+      if (!furnCls.has(fid)) { const fd = findAnyFloor(fid), t = (fd && fd.o.type) || ''; furnCls.set(fid, REAL_FURN.find(r => r[0].test(t)) || null); }
+      return furnCls.get(fid) || 'furn';
     }
     if (u.wallId) return 'wall';
     if (u.roomId) return 'room';
