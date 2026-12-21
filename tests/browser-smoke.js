@@ -4366,6 +4366,68 @@ check('3D edits keep shaders, textures, lights and the shadow map; GPU memory st
   return 'edit: build ' + info.build.toFixed(0) + ' ms, to frame ' + info.total.toFixed(0) + ' ms; no new shaders or textures';
 });
 
+check('3D rebuild of a large plan: only the changed wall and floor are rebuilt, the scene equals a full rebuild (#108)', async page => {
+  const r = await page.evaluate(`(async () => {
+    const theme0 = document.documentElement.dataset.theme, live0 = ui.live3d, det0 = det3DMode(); show3D(false); ui.live3d = false;
+    const p = newProject(); p.floors.push(newFloor('1')); loadProject(p);
+    for (let i = 0; i < 2; i++) {
+      fi = i; addRectWalls(0, 0, 1200, 800); const f = F(), W = (x0, y0, x1, y1, o) => { const w = Object.assign(mkWall({ x: x0, y: y0 }, { x: x1, y: y1 }), o); f.walls.push(w); return w; };
+      const a = W(400, 0, 400, 800), b = W(800, 0, 800, 800, { color: '#cc8844' });
+      W(0, 400, 400, 400, { f1: 'tile' }); W(400, 400, 800, 400, { top: [[0, 270], [400, 180]] }); W(800, 400, 1200, 400, { wt: 'curtain' });
+      W(1400, 0, 1400, 500, { wt: 'railing' }); W(1500, 0, 1500, 500, { bulge: 80 }); W(1700, 0, 1700, 300, { angles: [90, 45], posIdx: 0 });
+      f.ops.push(mkOp(OPDEF.window2, f.walls[0], 200), mkOp(OPDEF.door, a, 200), mkOp(OPDEF.door, b, 600), mkOp(OPDEF.window2, f.walls[2], 300));
+      f.furn.push(mkFurn(BYID.sofa3, 200, 120), mkFurn(BYID.bed2, 1000, 200), mkFurn(BYID.plant, 60, 60));
+    }
+    fi = 0; sel = []; commit(); refresh(); setDet3D('high'); show3D(true);
+    ${wait3dJs()};
+    if (!ui.view3d || !T3) return { skipped: true };
+    // everything a viewer can see: shape, place, colour, visibility
+    const print = () => { T3.scene.updateMatrixWorld(true); const out = [];
+      T3.scene.traverse(o => { if (!(o.isMesh || o.isLineSegments) || o.type === 'BoxHelper' || o.userData.fpDecal) return;
+        let v = true; for (let q = o; q; q = q.parent) if (!q.visible) v = false;
+        const m = [].concat(o.material).map(x => x.type + (x.color ? x.color.getHexString() : '') + x.opacity + (x.map ? 'T' : '')).join('+');
+        out.push([o.type, v, o.geometry.attributes.position.count, o.matrixWorld.elements.map(n => n.toFixed(1)).join(','), m, o.castShadow].join('|')); });
+      return out.sort(); };
+    const full = () => { T3.wallKeep = T3.furnKeep = null; if (slabPolys.memo) slabPolys.memo.clear(); build3D(true); };
+    const grp = id => T3.scene.children.find(c => !c.isMesh && c.userData && c.userData.wallId === id);
+    const out = { diff: [], steps: 0 };
+    let scans = 0; const read = CanvasRenderingContext2D.prototype.getImageData; CanvasRenderingContext2D.prototype.getImageData = function () { scans++; return read.apply(this, arguments); };
+    const step = (name, fn) => { fn(); commit(); clearTimeout(b3t); build3D(true); const x = print(); draw3D(performance.now()); full(); const y = print(); draw3D(performance.now()); out.steps++;
+      const d = x.filter((l, i) => l !== y[i]).length; if (x.length !== y.length || d) out.diff.push(name + ': ' + x.length + ' / ' + y.length + ' meshes, ' + d + ' differ'); };
+    try {
+      build3D(true); const keep = P.floors[0].walls[4], g0 = grp(keep.id), ed = P.floors[0].walls[1], g1 = grp(ed.id);
+      scans = 0; ed.h = 250; commit(); clearTimeout(b3t); build3D(true);
+      out.kept = grp(keep.id) === g0; out.rebuilt = grp(ed.id) !== g1; out.scansHeight = scans;
+      scans = 0; ed.b.x += 30; commit(); clearTimeout(b3t); build3D(true); out.scansMove = scans;
+      const f0 = () => P.floors[0];
+      step('height', () => { f0().walls[1].h = 240; });
+      step('move an opening', () => { f0().ops[1].d += 40; });
+      step('open a door', () => { f0().ops[1].open = 90; });
+      step('paint', () => { f0().walls[4].color = '#3377aa'; });
+      step('move a joined corner', () => { const w = f0().walls; w[0].a.x -= 50; w[3].b.x -= 50; });
+      step('raise the lower floor', () => { f0().wallH = 330; });
+      step('delete a wall', () => { const id = f0().walls[5].id; f0().walls = f0().walls.filter(w => w.id !== id); });
+      step('undo', () => { undo(); });
+      step('group moved without a change', () => { const g = grp(f0().walls[4].id); g.position.x += 500; g.visible = false; });
+      setLive3D(true); draw3D(performance.now());
+      step('live realistic view', () => { f0().walls[1].h = 260; });
+      P.floors[0].walls[1].h = 255; commit(); clearTimeout(b3t); build3D(true); setLive3D(false);
+      step('back to the CAD view', () => {});
+      document.documentElement.dataset.theme = theme0 === 'light' ? 'dark' : 'light'; step('theme', () => {});
+    } finally {
+      CanvasRenderingContext2D.prototype.getImageData = read;
+      if (theme0) document.documentElement.dataset.theme = theme0; else delete document.documentElement.dataset.theme;
+      setDet3D(det0); show3D(false); ui.live3d = live0; syncLiveUI();
+    }
+    return out;
+  })()`);
+  if (r.skipped) return '3D skipped (WebGL/Three.js unavailable)';
+  if (!r.kept || !r.rebuilt) throw new Error('unchanged walls must keep their group and the edited one must not: ' + JSON.stringify(r));
+  if (r.scansHeight !== 0 || r.scansMove !== 1) throw new Error('slab outlines scanned again (height edit, one wall moved): ' + r.scansHeight + ', ' + r.scansMove);
+  if (r.diff.length) throw new Error('an incremental rebuild differs from a full one:\n' + r.diff.join('\n'));
+  return r.steps + ' edits match a full rebuild; a height edit scans no slab, a moved wall only its own floor';
+});
+
 check('detailed models + sub-part surfaces: shared textures, user colour tints, stable GPU memory, live + render (#93)', async page => {
   const info = await page.evaluate(`(async () => {
     loadProject(newProject());

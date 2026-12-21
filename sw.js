@@ -59,7 +59,7 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const c = await caches.open(CACHE);
       const hit = await c.match(req.url);
-      if (hit) return hit;
+      if (hit && !(hit.type === 'opaque' && req.mode === 'cors')) return hit; // the scripts carry an SRI hash: the browser rejects an opaque copy
       try { const r = await fetch(req); if (r.ok || r.type === 'opaque') c.put(req.url, r.clone()); return r; }
       catch (err) { return new Response('', { status: 504, statusText: 'offline' }); }
     })());

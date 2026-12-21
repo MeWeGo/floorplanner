@@ -254,11 +254,16 @@ function build3D(keepCam = false) {
   // #106: malzemeler, dokular ve birim geometriler build'ler arasında korunur (tema / detay değişince yenilenir);
   // böylece bir düzenleme shader derletmez ve dokuları yeniden yüklemez. Eski sahnenin geri kalanı bırakılır:
   // geometriler hemen, malzemeler bir sonraki kare çizildikten sonra (shader programları yeni malzemelere geçsin).
+  // canlı görünümün geçici malzemeleri önce geri alınır: yeniden kullanılan gruplar (eşya, duvar) kendi malzemesi ve kenar
+  // çizgileriyle gelir, önbellek temizliği de onları kullanımda görür. applyLive3D build sonunda yeniden giydirir (#108)
+  if (T3.live && T3.live.real) { T3.live.real.restore(); T3.live.real.restore = () => {}; }
   const K = cache3D(lt, det), keepGeo = cache3DGeos(K);
   // değişmeyen eşyanın 3B grubu yeniden kurulmaz (#perf): aynı önbellek (tema / detay) ve aynı eşya metni → eski grup yeniden eklenir.
   // Adayların geometrileri hemen atılmaz; kullanılmayanlar build sonunda (yeni sahnede yoksa) atılır.
   const reuse = T3.furnKeep && T3.furnKeep.K === K ? T3.furnKeep.map : null, reuseGeo = new Set(), furnKeep = new Map();
-  if (reuse) for (const e of reuse.values()) e.g.traverse(o => { if (o.geometry) reuseGeo.add(o.geometry); });
+  // değişmeyen duvarın grubu (açıklıklarıyla birlikte) da aynı kuralla geri gelir (#108)
+  const reuseW = T3.wallKeep && T3.wallKeep.K === K ? T3.wallKeep.map : null, wallKeep = new Map();
+  for (const mp of [reuse, reuseW]) if (mp) for (const e of mp.values()) e.g.traverse(o => { if (o.geometry) reuseGeo.add(o.geometry); });
   {
     const geos = new Set(); S.traverse(o => { if (o.geometry && !keepGeo.has(o.geometry) && !reuseGeo.has(o.geometry)) geos.add(o.geometry); if (o.isInstancedMesh && o.dispose) o.dispose(); });
     for (const gg of geos) gg.dispose();
@@ -515,14 +520,20 @@ function build3D(keepCam = false) {
       let arr = floorCutById.get(wid); if (!arr) floorCutById.set(wid, arr = []);
       arr.push(ent);
     };
+    const opsOf = new Map(); for (const o of f.ops) { const a = opsOf.get(o.wall); if (a) a.push(o); else opsOf.set(o.wall, [o]); } // duvar başına açıklıklar (#108: duvar × açıklık taraması yok)
     f.walls.forEach((w, wi) => {
-      const L = wLen(w), H = w.h, we = elev + wallElev(w), g = new THREE.Group(); bellows3D(S, w, we, H, mat, box, det, lineMat, lt, belMem);
+      const wsig = wallReuseSig(w, opsOf.get(w.id), elev), wold = wsig && reuseW && reuseW.get(w.id);
+      if (wold && wold.sig === wsig) {
+        const g0 = wold.g; g0.position.set((w.a.x + w.b.x) / 2, elev + wallElev(w), (w.a.y + w.b.y) / 2); g0.visible = true; // sürükleme / kesit görünümü grubu oynatmış olabilir
+        reuseReset3D(g0); S.add(g0); regCutWall(g0, w.pid || w.id, w, clusterCentroids[wi]); wallKeep.set(w.id, wold); return;
+      }
+      const L = wLen(w), H = w.h, we = elev + wallElev(w), g = new THREE.Group(); if (wsig) wallKeep.set(w.id, { sig: wsig, g }); bellows3D(S, w, we, H, mat, box, det, lineMat, lt, belMem);
       { const fan = accFan(f, w); if (fan) { accFan3D(S, w, fan, we, H, mat, det, lineMat, lt); return; } } /* akordiyon yelpaze dolgusu */ g.userData = { wallId: w.pid || w.id }; g.position.set((w.a.x + w.b.x) / 2, we, (w.a.y + w.b.y) / 2); g.rotation.y = -wAng(w); S.add(g); regCutWall(g, w.pid || w.id, w, clusterCentroids[wi]);
       const hasPos = Array.isArray(w.angles) && w.angles.length > 0;
       const wCol = w.color || (hasPos ? (lt ? 0xdbeafe : 0xfde68a) : (lt ? 0xfaf8f5 : 0xe2e8f0));
       const curt = w.wt === 'curtain', rail = 5, frameCol = lt ? 0x8fa3b8 : 0x7c8a9c;
       const pin3 = () => { if (!hasPos) return; const pv = w[wallPivot(w)], pin = new THREE.Mesh(new THREE.CylinderGeometry(w.t * 0.55, w.t * 0.55, H + 4, 20), mat(lt ? 0x1d4ed8 : 0xd99b26)); pin.position.set(pv.x, we + H / 2, pv.y); pin.userData = { wallId: w.id }; S.add(pin); };
-      if (isLowWall(w)) { const lops = f.ops.filter(o => o.wall === w.id); lowWall3D(g, w, L, H, lops, box, det, lt, mat, unitBox); gates3D(g, w, L, H, lops, box, det, lt, mat, unitBox, we); pin3(); return; } // korkuluk / çit (#73) + bahçe kapıları
+      if (isLowWall(w)) { const lops = opsOf.get(w.id) || []; lowWall3D(g, w, L, H, lops, box, det, lt, mat, unitBox); gates3D(g, w, L, H, lops, box, det, lt, mat, unitBox, we); pin3(); return; } // korkuluk / çit (#73) + bahçe kapıları
       const sloped = wallTopOn(w); // eğimli üst (#96): en üst parça profili izleyen prizma
       if (curt) {
         box(g, L, rail, w.t, frameCol, 0, rail / 2, 0);
@@ -582,7 +593,7 @@ function build3D(keepCam = false) {
         if (curt) { y0 = Math.max(y0, rail); y1 = Math.min(y1, H - rail); if (e - s < 1 || y1 - y0 < 1) return; box(g, e - s, y1 - y0, w.t * 0.3, 0x9fd3ee, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0, 0, lt ? 0.38 : 0.30, false); }
         else { if (e - s < 0.5 || y1 - y0 < 0.5) return; if (wBands) { for (const b of wBands) box(g, e - s, y1 - y0, b.t, b.col, (s + e) / 2 - L / 2, (y0 + y1) / 2, b.z); } else box(g, e - s, y1 - y0, w.t, wCol, (s + e) / 2 - L / 2, (y0 + y1) / 2, 0); if (skins.length) skin(new THREE.Shape([V2(s - L / 2, y0), V2(e - L / 2, y0), V2(e - L / 2, y1), V2(s - L / 2, y1)])); }
       };
-      const ops = f.ops.filter(o => o.wall === w.id).sort((a, c) => a.d - c.d); let pos = 0;
+      const ops = (opsOf.get(w.id) || []).slice().sort((a, c) => a.d - c.d); let pos = 0;
       ops.forEach(o => {
         const s = Math.max(pos, o.d - o.w / 2), e = Math.min(L, o.d + o.w / 2);
         seg(pos, s, 0, H);
@@ -747,7 +758,7 @@ function build3D(keepCam = false) {
       const sig = furnReuseSig(o, furnLv[fi3]), old = sig && reuse && reuse.get(o.id);
       let g;
       if (old && old.sig === sig) { // aynı eşya: grup aynen geri gelir (kopya katmanından da çıkar; furnInstances3D yeniden toplar)
-        g = old.g; lodUnwrap3D(g); g.traverse(m => { if (m.isMesh) m.layers.set(0); }); g.scale.set(1, 1, 1);
+        g = old.g; lodUnwrap3D(g); g.traverse(m => { if (m.isMesh) m.layers.set(0); }); reuseReset3D(g); g.scale.set(1, 1, 1);
       } else g = new THREE.Group();
       g.position.set(o.x, fy, o.y); g.rotation.y = ry; g.userData = { furnId: o.id, elev: fy }; S.add(g);
       if (g !== (old && old.g)) {
@@ -773,7 +784,7 @@ function build3D(keepCam = false) {
   furnInstances3D(S, furnBuilt);
   furnLods3D(furnBuilt, mat, K.unit.box);
   if (reuseGeo.size) { const live = new Set(); S.traverse(o => { if (o.geometry) live.add(o.geometry); }); for (const gg of reuseGeo) if (!live.has(gg) && !keepGeo.has(gg)) gg.dispose(); }
-  T3.furnKeep = { K, map: furnKeep };
+  T3.furnKeep = { K, map: furnKeep }; T3.wallKeep = { K, map: wallKeep };
   const gMat = groundMat('cad'); if (gMat) extraMats.push(gMat); // proje zemini (#147); auto = eski tema rengi
   const tObj3 = terrainObj(), gi3 = groundFloorIdx(), gy3 = groundY3D(), gd3 = groundDatum3D();
   // arazide yapı izi de araziden kesilir (tepe zeminin içinden geçmesin), yanları toprakla kapanır (#149)
@@ -952,6 +963,15 @@ function furnReuseSig(o, lv) {
   if (o.k === 'stairs' || o.k === 'ramp' || o.k === 'roof' || isLightFix(o) || (o.parts || []).some(p => p.mat === 'mirror') || /mirror|vanity/.test(o.type || '')) return '';
   return JSON.stringify(o) + '|' + (lv || 0);
 }
+/* Duvar imzası (#108): duvarın tamamı + açıklıkları + kat kotu. Sahneye kendi grubunun dışında ağ ekleyen (akordiyon, körük,
+   menteşe pimi), InstancedMesh kuran (korkuluk / çit, giydirme cephe) ya da her build'de yenilenen kaplama malzemesi kullanan
+   (yüz kaplaması, katmanlar) duvarlar her zaman yeniden kurulur. */
+function wallReuseSig(w, ops, elev) {
+  if (isLowWall(w) || w.acc || w.bel || w.vf || w.f1 || w.f2 || w.comp || (Array.isArray(w.angles) && w.angles.length)) return '';
+  return JSON.stringify(w) + '|' + JSON.stringify(ops || []) + '|' + elev;
+}
+// canlı görünüm kenar çizgilerini gizler; yeniden kullanılan grupta geri açılır
+function reuseReset3D(g) { g.traverse(o => { if (o.isLineSegments) o.visible = true; }); }
 /* Uzaktaki eşya tek kutu (#perf): kopyası olmayan, 4+ ağlı eşya bir "yakın" gruba sarılır; kameradan boyuna göre uzaktaysa
    (en az 25 m, boyunun 12 katı) yerine eşyanın renginde tek kutu çizilir. lod3D her karede çizimden önce seçer; görüntü
    alırken (ui.shot: render, ekran görüntüsü) ve 3B detay "Yüksek" iken hep tam ayrıntı. Kutu grubun içindedir: tıklama / seçim kutusu aynen çalışır.

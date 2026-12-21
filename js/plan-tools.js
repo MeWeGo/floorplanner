@@ -2094,6 +2094,9 @@ function traceMaskLoops(mask, cw, ch, x0, y0, res) {
   return loops;
 }
 function slabPolys(f) {
+  /* Bellek (#108): iz raster'dan çıkarılır (büyük katta ~30 ms) ve 3B kurulumu her düzenlemede bütün katlar için yeniden isterdi.
+     Sonuç yalnızca duvar uçlarına ve kalınlığa bağlıdır; içerik anahtarıyla saklanır, böylece yalnızca duvarı değişen kat
+     yeniden hesaplanır (geri al / gizli katman kopyaları da bulur). Çağırana her zaman taze kopya verilir. */
   if (f.noSlab) return []; // kat döşemesi kapalı: 3B, kesit / görünüş ve gerçekçi görünüm otomatik plakayı çizmez
   if (!f.walls.length) {
     // serbest döşeme / boşluk kendi başına plaka sayılmaz: yalnızca onlardan oluşan katta otomatik plaka yok
@@ -2107,6 +2110,9 @@ function slabPolys(f) {
   }
   const W = x1 - x0, H = y1 - y0;
   if (W <= 0 || H <= 0) return [];
+  const memo = slabPolys.memo || (slabPolys.memo = new Map()), copy = ps => ps.map(p => p.map(q => ({ x: q.x, y: q.y })));
+  let key = ''; for (const w of f.walls) key += w.a.x + ',' + w.a.y + ',' + w.b.x + ',' + w.b.y + ',' + w.t + ';';
+  const hit = memo.get(key); if (hit) { memo.delete(key); memo.set(key, hit); return copy(hit); } // en son kullanılan sona
   const M = 40, res = Math.max(2, Math.min(6, Math.max(W, H) / 300));
   const cw = Math.ceil((W + 2 * M) / res), ch = Math.ceil((H + 2 * M) / res), N = cw * ch;
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
@@ -2149,7 +2155,8 @@ function slabPolys(f) {
     if (pts.length < 3) continue;
     out.push(pts.map(q => ({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10 })));
   }
-  return out;
+  memo.set(key, out); if (memo.size > 64) memo.delete(memo.keys().next().value);
+  return copy(out);
 }
 
 /* ---------- Araçlar ---------- */
