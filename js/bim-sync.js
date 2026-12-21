@@ -72,6 +72,8 @@ function rvItemSolids(o) {
     return st.steps.map(s => ({ faces: rvPrism(stepCorners(s).map(p => [p.x, -p.y]), 0, s.z), m: { c: col() } }));
   }
   if (o.k === 'ramp') return [{ faces: rvCyc(rvPrism([[-o.d / 2, 0], [o.d / 2, 0], [o.d / 2, Math.max(1, o.h)]], -o.w / 2, o.w / 2), 'x'), m: { c: col() } }];
+  const gm = o.mdl && !(Array.isArray(o.parts) && o.parts.length) && modelOf(o);
+  if (gm) return modelFaces(o, gm).map(q => ({ faces: q.faces, m: { c: q.c, glass: q.o < 0.98 || undefined } }));
   let parts = null, sc = { sx: 1, sy: 1, sz: 1 }, off = null;
   if (Array.isArray(o.parts) && o.parts.length) { parts = o.parts; sc = partsScale(o); }
   else { const md = furnModelParts(o); if (md) { parts = md.parts; off = md.off; } }

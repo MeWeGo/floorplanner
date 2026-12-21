@@ -19,7 +19,7 @@ const TEMPLATES = [
       const wb = c.W(480, 200, 700, 200); c.W(480, 0, 480, 200);
       c.op(top, 200, 'window'); c.op(top, 590, 'wsmall'); c.op(bottom, 150, 'door'); c.op(left, 250, 'window'); c.op(wb, 60, 'door', { w: 80 });
       c.fu('bed2', 150, 110); c.fu('night', 40, 32); c.fu('night', 260, 32); c.fu('dresser', 33, 310, 270);
-      c.fu('tv', 300, 470, 180); c.fu('sofa3', 300, 330); c.fu('coffee', 300, 400); c.fu('table4', 545, 290);
+      c.fu('tv', 300, 470, 180); c.fu('sofa3', 300, 330); c.fu('coffee', 300, 400); c.fu('table4', 545, 318);
       c.fu('sinkK', 660, 270, 90); c.fu('stove', 660, 360, 90); c.fu('fridge', 655, 425, 90);
       c.fu('wc', 520, 45); c.fu('basin', 600, 33); c.fu('shower', 645, 145);
       c.room(240, 250, L('Yaşam & Yatak', 'Living & Bed'), '#bfdbfe', 'wood'); c.room(590, 100, L('Banyo', 'Bathroom'), '#a5f3fc', 'tile');
@@ -29,12 +29,12 @@ const TEMPLATES = [
     name: 'Daire 2+1 (≈ 80 m²)', en: 'Apartment 2+1 (≈ 80 m²)', desc: '10 × 8 m, 2 yatak odası, salon, banyo', descEn: '10 × 8 m, 2 bedrooms, living room, bathroom', build() {
       const c = tplCtx(), [top, , bottom, left] = c.rect(0, 0, 1000, 800);
       const mid = c.W(0, 350, 1000, 350); c.W(380, 0, 380, 350); c.W(700, 0, 700, 350);
-      c.op(top, 190, 'window'); c.op(top, 540, 'window'); c.op(top, 850, 'wsmall'); c.op(left, 150, 'window2'); c.op(bottom, 550, 'window2'); c.op(bottom, 100, 'door');
+      c.op(top, 190, 'window'); c.op(top, 540, 'window'); c.op(top, 850, 'wsmall'); c.op(left, 150, 'window2'); c.op(bottom, 550, 'window2'); c.op(bottom, 150, 'door');
       c.op(mid, 190, 'door', { side: -1 }); c.op(mid, 540, 'door', { side: -1 }); c.op(mid, 850, 'door', { side: -1, w: 80 });
       c.fu('bed2', 190, 110); c.fu('night', 85, 32); c.fu('night', 295, 32); c.fu('wardrobe', 40, 230, 270);
       c.fu('bed1', 440, 110); c.fu('desk', 610, 45); c.fu('ochair', 610, 110); c.fu('dresser', 668, 250, 90);
       c.fu('tub', 800, 50); c.fu('wc', 940, 45); c.fu('basin', 968, 150, 90); c.fu('shower', 940, 290);
-      c.fu('tv', 30, 470, 270); c.fu('sofa3', 230, 470, 90); c.fu('coffee', 140, 470, 90); c.fu('plant', 60, 760);
+      c.fu('tv', 30, 530, 270); c.fu('sofa3', 230, 530, 90); c.fu('coffee', 140, 530, 90); c.fu('plant', 60, 760);
       c.fu('fridge', 955, 395, 90); c.fu('counter', 960, 490, 90); c.fu('stove', 960, 580, 90); c.fu('sinkK', 960, 670, 90);
       c.fu('table6', 650, 520); [[600, 445], [700, 445], [600, 595], [700, 595]].forEach(p => c.fu('chair', p[0], p[1]));
       c.room(190, 175, L('Yatak Odası 1', 'Bedroom 1'), '#fde68a', 'wood'); c.room(540, 175, L('Yatak Odası 2', 'Bedroom 2'), '#fbcfe8', 'wood'); c.room(850, 175, L('Banyo', 'Bathroom'), '#a5f3fc', 'tile'); c.room(500, 575, L('Salon & Mutfak', 'Living & Kitchen'), '#bbf7d0', 'wood');
@@ -43,11 +43,11 @@ const TEMPLATES = [
   {
     name: 'Ofis (≈ 60 m²)', en: 'Office (≈ 60 m²)', desc: 'Açık ofis + toplantı odası', descEn: 'Open office + meeting room', build() {
       const c = tplCtx(), [top, right, bottom, left] = c.rect(0, 0, 900, 700);
-      const m1 = c.W(600, 0, 600, 300), m2 = c.W(600, 300, 900, 300);
+      const m1 = c.W(600, 0, 600, 390), m2 = c.W(600, 390, 900, 390);
       c.op(top, 150, 'window2'); c.op(top, 450, 'window2'); c.op(top, 750, 'window'); c.op(left, 350, 'window2'); c.op(bottom, 250, 'double'); c.op(m2, 150, 'door');
       for (let i = 0; i < 3; i++) { c.fu('desk', 120 + i * 190, 60); c.fu('ochair', 120 + i * 190, 130); c.fu('desk', 120 + i * 190, 340, 180); c.fu('ochair', 120 + i * 190, 270, 180); }
-      c.fu('meet', 750, 150, 90); c.fu('shelf', 880, 150, 90); c.fu('printer', 500, 650); c.fu('plant', 40, 650);
-      c.room(300, 300, L('Açık Ofis', 'Open Office'), '#bfdbfe', 'carpet'); c.room(750, 150, L('Toplantı', 'Meeting Room'), '#fde68a', 'carpet'); c.room(750, 500, L('Dinlenme', 'Lounge'), '#bbf7d0', 'wood');
+      c.fu('meet', 750, 165, 90); c.fu('shelf', 880, 150, 90); c.fu('printer', 500, 650); c.fu('plant', 40, 650);
+      c.room(300, 300, L('Açık Ofis', 'Open Office'), '#bfdbfe', 'carpet'); c.room(750, 150, L('Toplantı', 'Meeting Room'), '#fde68a', 'carpet'); c.room(750, 550, L('Dinlenme', 'Lounge'), '#bbf7d0', 'wood');
     }
   },
 ];
@@ -59,12 +59,61 @@ function thumbSvg(i) {
   } finally { P = sv; fi = sf; view.z = z; ui.dims = sd; }
 }
 function templatesModal() {
-  openModal(`<h2>${L('Yeni proje – şablon seç', 'New project – choose a template')} <button class="btn sm" data-close>✕</button></h2><div class="cards">${TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}">${i ? thumbSvg(i) : `<svg viewBox="0 0 10 5"><text x="5" y="3" text-anchor="middle" font-size="1.5" fill="currentColor">＋</text></svg>`}<b>${isEN() ? t.en : t.name}</b><span class="muted">${isEN() ? t.descEn : t.desc}</span></div>`).join('')}</div>`, 'templates');
+  openModal(`<h2>${L('Yeni proje – şablon seç', 'New project – choose a template')} <button class="btn sm" data-close>✕</button></h2><div class="cards">${TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}">${i ? thumbSvg(i) : `<svg viewBox="0 0 10 5"><text x="5" y="3" text-anchor="middle" font-size="1.5" fill="currentColor">＋</text></svg>`}<b>${isEN() ? t.en : t.name}</b><span class="muted">${isEN() ? t.descEn : t.desc}</span></div>`).join('')}</div><div id="myTpl"></div>`, 'templates');
+  $('#myTpl').onclick = e => myTplClick(e).catch(er => toast(L('Şablon işlenemedi: ', 'Template action failed: ') + er.message)); myTplPaint();
   $('#modal').querySelectorAll('[data-tpl]').forEach(c => c.onclick = () => {
     const i = +c.dataset.tpl, t = TEMPLATES[i]; const np = newProject(); np.name = i ? (isEN() ? t.en : t.name).replace(/ \(.*/, '') : L('Yeni Proje', 'New Project');
     newTabSlot(); P = np; fi = 0; t.build(); loadProject(P); closeModal();
     if (!tourSeen()) setTimeout(() => startTour(), 400); // #197: yeni tarayıcıda ilk şablondan sonra tur
   });
+}
+
+/* ---------- Kendi şablonların ----------
+   Açık proje adıyla şablon olarak saklanır (IndexedDB 'state' / 'templates': [{ id, name, at, project }], bu tarayıcıda). Şablon penceresinde
+   hazır şablonların altında görünür; seçilince projenin yeni kimlikli bir kopyası yeni sekmede açılır, şablonun kendisi değişmez.
+   Dokular ve arka plan şablonun içinde gider (bundleTextures); yorumlar, grup ve gizli kimlikler gitmez. */
+const MY_TPL_MAX = 60;
+async function myTplList() { try { const a = await dbGet('state', 'templates'); return (Array.isArray(a) ? a : []).filter(t => t && t.id && t.project && Array.isArray(t.project.floors)); } catch (e) { return []; } }
+const myTplPut = list => dbPut('state', list, 'templates');
+function tplFromProject(proj, name, at = Date.now()) {
+  const p = JSON.parse(JSON.stringify(bundleTextures(proj)));
+  delete p.id; delete p.group; p.name = name;
+  for (const f of p.floors) f.texts = (f.texts || []).filter(t => !t.note);
+  return { id: uid(), name, at, project: p };
+}
+async function saveAsTemplate() {
+  if (isPristine(P)) { toast(L('Önce bir şeyler çizin: boş proje şablon olmaz', 'Draw something first: an empty project cannot be a template')); return false; }
+  const list = await myTplList();
+  const nm = ((await askText(L('Şablon olarak kaydet', 'Save as a template'), P.name || '', { msg: L('Bu planın bir kopyası “Yeni proje” penceresinde şablon olarak durur. Aynı ad varsa yenilenir.', 'A copy of this plan is kept as a template in the “New project” window. A template with the same name is replaced.'), ok: L('Kaydet', 'Save') })) || '').trim().slice(0, 60);
+  if (!nm) return false;
+  const t = tplFromProject(P, nm), i = list.findIndex(x => x.name === nm);
+  if (i >= 0) list[i] = t; else if (list.length >= MY_TPL_MAX) { toast(L(`En çok ${MY_TPL_MAX} şablon saklanır: önce birini silin`, `At most ${MY_TPL_MAX} templates are kept: delete one first`)); return false; } else list.unshift(t);
+  try { await myTplPut(list); } catch (e) { toast(L('Şablon kaydedilemedi: ', 'Could not save the template: ') + e.message); return false; }
+  toast(L(`“${nm}” şablonlarına eklendi (📄 Yeni)`, `“${nm}” added to your templates (📄 New)`));
+  return true;
+}
+function openMyTemplate(t) {
+  const p = JSON.parse(JSON.stringify(t.project)); delete p.id; p.name = t.name;
+  newTabSlot(); loadProject(p); closeModal();
+}
+async function myTplPaint() {
+  const list = await myTplList(), box = $('#myTpl'); if (!box || ui.modal !== 'templates') return;
+  box.innerHTML = `<h4 style="margin:14px 0 8px">⭐ ${L('Şablonlarım', 'My templates')} <button type="button" class="btn sm" data-mytpl-save>💾 ${L('Bu projeyi şablon yap', 'Save this project as a template')}</button></h4>`
+    + (list.length ? `<div class="cards">${list.map(t => `<div class="card" data-mytpl="${esc(t.id)}">${projectThumbSvg(normalizeProject(JSON.parse(JSON.stringify(t.project))))}<b>${esc(t.name)}</b><div class="row" style="margin:0"><button type="button" class="btn sm" data-mytpl-ren="${esc(t.id)}">✎ ${L('Ad', 'Rename')}</button><button type="button" class="btn sm" data-mytpl-del="${esc(t.id)}" style="color:var(--danger)">🗑 ${L('Sil', 'Delete')}</button></div></div>`).join('')}</div>`
+      : `<p class="muted" style="margin:0">${L('Sık kullandığın bir planı şablon yap: yeni projeye ondan başlarsın. Yalnızca bu tarayıcıda saklanır.', 'Turn a plan you reuse into a template and start new projects from it. Kept in this browser only.')}</p>`);
+}
+async function myTplClick(e) {
+  const g = a => { const b = e.target.closest(`[data-mytpl${a}]`); return b && b.getAttribute('data-mytpl' + a); };
+  if (e.target.closest('[data-mytpl-save]')) { if (await saveAsTemplate()) myTplPaint(); return; }
+  const id = g('-ren') || g('-del') || g(''); if (!id) return;
+  const list = await myTplList(), t = list.find(x => x.id === id); if (!t) return;
+  if (g('-ren')) {
+    const nm = ((await askText(L('Şablon adı', 'Template name'), t.name)) || '').trim().slice(0, 60); if (!nm) return;
+    t.name = nm; await myTplPut(list); myTplPaint();
+  } else if (g('-del')) {
+    if ((await askConfirm(L(`“${t.name}” şablonu silinsin mi?`, `Delete the template “${t.name}”?`), { ok: L('Sil', 'Delete'), danger: true })) !== true) return;
+    await myTplPut(list.filter(x => x.id !== id)); myTplPaint();
+  } else openMyTemplate(t);
 }
 
 /* ---------- Metraj ve alışveriş listesi (#199) ----------
@@ -122,22 +171,42 @@ function qtyLines(proj, floors) {
   ].filter(s => s.lines.length) };
 }
 const qtyPrice = (proj, key) => { const v = proj && proj.qty && proj.qty.prices && proj.qty.prices[key]; return Number.isFinite(+v) && +v > 0 ? +v : 0; };
+// ürün bağlantısı: yalnızca http(s); şeması yazılmamışsa https eklenir. Geçersiz → ''
+function qtyUrl(v) {
+  let s = String(v == null ? '' : v).trim(); if (!s || s.length > 600 || /[\s"<>`\u0000-\u001f]/.test(s)) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
+  try { const u = new URL(s); return /^https?:$/.test(u.protocol) && !u.username && u.hostname.includes('.') ? u.href : ''; } catch (e) { return ''; }
+}
+const qtyLink = (proj, key) => qtyUrl(proj && proj.qty && proj.qty.links && proj.qty.links[key]);
+const qtyShop = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }; // mağaza adı = site adı
 function cleanQty(P) {
   const q = P.qty; if (!q || typeof q !== 'object') { delete P.qty; return; }
-  const prices = {};
-  for (const [k, v] of Object.entries(q.prices || {})) if (/^[^"<>`\u0000-\u001f]{1,80}$/u.test(k) && k !== '__proto__' && Number.isFinite(+v) && +v > 0) prices[k] = Math.round(+v * 100) / 100;
-  if (Object.keys(prices).length) P.qty = { prices }; else delete P.qty;
+  const prices = {}, links = {}, okKey = k => /^[^"<>`\u0000-\u001f]{1,80}$/u.test(k) && k !== '__proto__';
+  for (const [k, v] of Object.entries(q.prices || {})) if (okKey(k) && Number.isFinite(+v) && +v > 0) prices[k] = Math.round(+v * 100) / 100;
+  for (const [k, v] of Object.entries(q.links || {})) { const u = okKey(k) ? qtyUrl(v) : ''; if (u) links[k] = u; }
+  const o = {}; if (Object.keys(prices).length) o.prices = prices; if (Object.keys(links).length) o.links = links;
+  if (Object.keys(o).length) P.qty = o; else delete P.qty;
 }
 function qtyCsv(data, proj) {
   const tr = !isEN(), sep = tr ? ';' : ',', num = v => (v === '' || v == null ? '' : tr ? String(v).replace('.', ',') : String(v));
   const cell = v => { const s = String(v ?? ''); return /[";,\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const rows = [[L('Bölüm', 'Section'), L('Kalem', 'Item'), L('Miktar', 'Quantity'), L('Birim', 'Unit'), L('Birim fiyat', 'Unit price'), L('Tutar', 'Amount')]];
+  const rows = [[L('Bölüm', 'Section'), L('Kalem', 'Item'), L('Miktar', 'Quantity'), L('Birim', 'Unit'), L('Birim fiyat', 'Unit price'), L('Tutar', 'Amount'), L('Mağaza', 'Shop'), L('Bağlantı', 'Link')]];
   let total = 0;
-  for (const s of data.sections) for (const l of s.lines) { const p = qtyPrice(proj, l.key), a = r2(p * l.qty); total += a; rows.push([s.title, l.label, num(l.qty), l.unit, p ? num(p) : '', p ? num(a) : '']); }
+  for (const s of data.sections) for (const l of s.lines) { const p = qtyPrice(proj, l.key), a = r2(p * l.qty), u = qtyLink(proj, l.key); total += a; rows.push([s.title, l.label, num(l.qty), l.unit, p ? num(p) : '', p ? num(a) : '', u ? qtyShop(u) : '', u]); }
   rows.push(['', L('Toplam', 'Total'), '', '', '', num(r2(total))], []);
   rows.push([L('Kat', 'Floor'), L('Oda', 'Room'), L('Alan (m²)', 'Area (m²)'), L('Çevre (m)', 'Perimeter (m)'), L('Kaplama', 'Finish'), L('Net duvar yüzü (m²)', 'Net wall surface (m²)')]);
   for (const r of data.rooms) rows.push([r.floor, r.name, num(r.area), num(r.per), r.finish, num(r.wall)]);
   return '﻿' + rows.map(r => r.map(cell).join(sep)).join('\r\n') + '\r\n';
+}
+function qtyAskLink(key) {
+  const cur = qtyLink(P, key);
+  return askText(L('Ürün bağlantısı', 'Product link'), cur, { inputmode: 'url', msg: L('Ürünün mağaza sayfasının adresini yapıştırın. Kaldırmak için boş bırakın.', 'Paste the address of the product page. Leave empty to remove it.'),
+    validate: v => (!v.trim() || qtyUrl(v) ? '' : L('Geçerli bir web adresi girin (https://…)', 'Enter a valid web address (https://…)')) }).then(v => {
+    if (v == null) return;
+    const u = qtyUrl(v); P.qty = P.qty || {}; P.qty.links = P.qty.links || {};
+    if (u) P.qty.links[key] = u; else delete P.qty.links[key];
+    cleanQty(P); commit(); if (ui.modal === 'qty') qtyModal();
+  });
 }
 function qtyData() { return qtyLines(P, ui.qtyAll ? P.floors.map(f => visFloor(f)) : [visFloor(F())]); }
 function qtyModal() {
@@ -150,7 +219,9 @@ function qtyModal() {
     h += `<tr class="qty-sec"><th colspan="5">${esc(s.title)}</th></tr>`;
     for (const l of s.lines) {
       const p = qtyPrice(P, l.key), a = r2(p * l.qty); total += a;
-      h += `<tr><td>${esc(l.label)}</td><td class="n">${l.qty}</td><td>${esc(l.unit)}</td><td class="n"><input type="number" min="0" step="0.01" data-qty-price="${esc(l.key)}" value="${p || ''}" placeholder="—" aria-label="${esc(L('Birim fiyat: ', 'Unit price: ') + l.label)}"></td><td class="n" data-qty-amt="${esc(l.key)}">${money(a)}</td></tr>`;
+      const u = qtyLink(P, l.key), lk = u ? `<a class="qty-lk" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">🔗 ${esc(qtyShop(u))}</a>` : '';
+      const lkT = u ? L('Ürün bağlantısını değiştir: ', 'Change the product link: ') : L('Ürün bağlantısı ekle: ', 'Add a product link: ');
+      h += `<tr><td>${esc(l.label)} ${lk}<button type="button" class="qty-lb" data-qty-link="${esc(l.key)}" title="${esc(lkT + l.label)}" aria-label="${esc(lkT + l.label)}">${u ? '✎' : '🔗＋'}</button></td><td class="n">${l.qty}</td><td>${esc(l.unit)}</td><td class="n"><input type="number" min="0" step="0.01" data-qty-price="${esc(l.key)}" value="${p || ''}" placeholder="—" aria-label="${esc(L('Birim fiyat: ', 'Unit price: ') + l.label)}"></td><td class="n" data-qty-amt="${esc(l.key)}">${money(a)}</td></tr>`;
     }
   }
   h += `</tbody><tfoot><tr><th colspan="4">${L('Toplam', 'Total')}</th><th class="n" id="qtyTotal">${money(r2(total)) || '—'}</th></tr></tfoot></table>`;
@@ -159,12 +230,13 @@ function qtyModal() {
     for (const r of d.rooms) h += `<tr>${ui.qtyAll ? `<td>${esc(r.floor)}</td>` : ''}<td>${esc(r.name)}</td><td class="n">${r.area}</td><td class="n">${r.per}</td><td>${esc(r.finish)}</td><td class="n">${r.wall}</td></tr>`;
     h += `</tbody></table>`;
   }
-  h += `</div><p class="muted" style="margin:10px 0 0">${L('Birim fiyatlar projeye kaydedilir. Duvar yüzeyi: oda çevresi × kat yüksekliği − odaya bakan kapı ve pencereler.', 'Unit prices are saved with the project. Wall surface: room perimeter × storey height − the doors and windows facing the room.')}</p>`;
+  h += `</div><p class="muted" style="margin:10px 0 0">${L('Birim fiyatlar ve ürün bağlantıları (🔗＋) projeye kaydedilir. Duvar yüzeyi: oda çevresi × kat yüksekliği − odaya bakan kapı ve pencereler.', 'Unit prices and product links (🔗＋) are saved with the project. Wall surface: room perimeter × storey height − the doors and windows facing the room.')}</p>`;
   openModal(h, 'qty');
 }
 $('#modal').addEventListener('click', e => {
   if (ui.modal !== 'qty') return;
   const s = e.target.closest('[data-qty-scope]'); if (s) { ui.qtyAll = s.dataset.qtyScope === 'all'; qtyModal(); return; }
+  const lb = e.target.closest('[data-qty-link]'); if (lb) { qtyAskLink(lb.dataset.qtyLink); return; }
   if (e.target.closest('[data-qty-csv]')) { download(fname('csv').replace(/\.csv$/, '') + '-' + L('metraj', 'quantities') + '.csv', new Blob([qtyCsv(qtyData(), P)], { type: 'text/csv;charset=utf-8' })); }
 });
 $('#modal').addEventListener('input', e => {
@@ -172,7 +244,7 @@ $('#modal').addEventListener('input', e => {
   const t = e.target.closest('[data-qty-price]'); if (!t) return;
   // canlı: tutar ve toplam yenilenir; geçmişe yazmak change'te (tek geri alma adımı)
   const v = parseFloat(String(t.value).replace(',', '.')), k = t.dataset.qtyPrice;
-  P.qty = P.qty || { prices: {} }; P.qty.prices = P.qty.prices || {};
+  P.qty = P.qty || {}; P.qty.prices = P.qty.prices || {};
   if (v > 0) P.qty.prices[k] = v; else delete P.qty.prices[k];
   const d = qtyData(), money = x => x ? x.toLocaleString(isEN() ? 'en-US' : 'tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
   let tot = 0;
@@ -201,7 +273,7 @@ function exportSvg() {
   const sb = `<g transform="translate(${x0 + 30} ${y0 + h - 70})" font-family="Segoe UI,sans-serif"><rect width="${Math.min(w - 60, 560)}" height="56" fill="none" stroke="#334155" stroke-width="2"/>
     <text x="12" y="24" font-size="22" font-weight="700" fill="#0f172a">${esc(P.name)} – ${esc(f.name)}</text><text x="12" y="46" font-size="14" fill="#475569">${date}  •  ${L('Toplam oda alanı', 'Total room area')}: ${fmtArea(f.rooms.reduce((s, r) => s + polyArea(r.pts), 0))}</text></g>
     <g transform="translate(${x0 + w - 230} ${y0 + h - 40})" font-family="Segoe UI,sans-serif"><path d="M0 0H${sbS.len}M0 -6V6M${sbS.len / 2} -6V6M${sbS.len} -6V6" stroke="#0f172a" stroke-width="2" fill="none"/><text x="0" y="-12" font-size="13">0</text><text x="${sbS.len / 2}" y="-12" font-size="13" text-anchor="middle">${sbS.mid}</text><text x="${sbS.len}" y="-12" font-size="13" text-anchor="end">${sbS.end}</text></g>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}"><defs>${defs}</defs><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/>${P.bg && layersVis.bg ? bgSvg(false) : ''}${LS.rooms}${LS.walls}${LS.ops}${LS.furn}${LS.roomLabels}${LS.dims}${LS.texts}${LS.sketches}${sb}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}"><defs>${defs}</defs><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#fff"/>${P.bg && layersVis.bg ? bgSvg(false) : ''}${LS.rooms}${LS.walls}${LS.ops}${LS.furn}${LS.roomLabels}${LS.dims}${LS.texts}${LS.sketches}${sb}${northOn() ? northSvg(x0 + w - 62, y0 + 62, 34) : ''}</svg>`;
   return { svg, w, h };
 }
 /* ---------- Kesit & görünüş çizimleri (issue #30, #31) ----------
@@ -2076,7 +2148,7 @@ function plotSheetSvg(p = ui.plot) {
   const frame = `<rect x="${m}" y="${m}" width="${Math.max(0, paper.w - 2 * m)}" height="${Math.max(0, paper.h - 2 * m)}" fill="none" stroke="#334155" stroke-width="0.5"/><path d="M${m} ${ty}H${paper.w - m}" stroke="#334155" stroke-width="0.35"/>`;
   const title = `<g font-family="Segoe UI,sans-serif" fill="#0f172a"><text x="${m + 4}" y="${ty + 7}" font-size="4.6" font-weight="700">${esc(P.name)} – ${esc(f.name)}</text><text x="${m + 4}" y="${ty + 12.5}" font-size="3" fill="#475569">${date}  •  ${L('Ölçek', 'Scale')} ${scl}  •  ${plotPaperLabel(p, paper)}</text>`
     + `<path d="M${bx} ${ty + 10}H${bx + bw}M${bx} ${ty + 8.5}V${ty + 11.5}M${bx + bw / 2} ${ty + 8.5}V${ty + 11.5}M${bx + bw} ${ty + 8.5}V${ty + 11.5}" stroke="#0f172a" stroke-width="0.4" fill="none"/><text x="${bx}" y="${ty + 6.5}" font-size="2.8">0</text><text x="${bx + bw}" y="${ty + 6.5}" font-size="2.8" text-anchor="end">${fmtLen(bar)}</text></g>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${paper.w}mm" height="${paper.h}mm" viewBox="0 0 ${paper.w} ${paper.h}"><defs>${defs}<clipPath id="plotclip"><rect x="${cx0}" y="${cy0}" width="${Math.max(0, cx1 - cx0)}" height="${Math.max(0, cy1 - cy0)}"/></clipPath></defs><rect width="${paper.w}" height="${paper.h}" fill="#fff"/>${plan}${frame}${title}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${paper.w}mm" height="${paper.h}mm" viewBox="0 0 ${paper.w} ${paper.h}"><defs>${defs}<clipPath id="plotclip"><rect x="${cx0}" y="${cy0}" width="${Math.max(0, cx1 - cx0)}" height="${Math.max(0, cy1 - cy0)}"/></clipPath></defs><rect width="${paper.w}" height="${paper.h}" fill="#fff"/>${plan}${frame}${northOn() ? northSvg(paper.w - m - 11, m + 11, 6.5) : ''}${title}</svg>`;
   return { svg, t, paper, b };
 }
 function plotDialogHtml() {

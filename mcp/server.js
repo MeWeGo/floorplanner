@@ -263,21 +263,38 @@ function cleanGround(P) {
 }
 /* GROUND-PARAM:END */
 /* SITE-SUN:BEGIN — proje konumu ve güneş konumu (#205): saf JS, mcp/server.js ile birebir aynı (tests/site-sun.test.js karşılaştırır).
-   P.site = { lat, lon, tz, north } isteğe bağlı: enlem / boylam (°), saat dilimi (UTC farkı, saat; yaz saati yok sayılır),
+   P.site = { lat, lon, tz, north, dst } isteğe bağlı: enlem / boylam (°), saat dilimi (standart saatin UTC farkı, saat),
    north = gerçek kuzeyin plan yukarısından (−y) saat yönünde açısı (°). Yok = kuzey plan yukarısı, konum yok.
+   dst = yaz saati kuralı (eu | us | au | none); yoksa listedeki şehirlerde şehrin kuralı, başka yerde yaz saati yok.
    sunPosition = NOAA'nın kısaltılmış güneş formülü (yaklaşık ±0.5°), bağımlılık yok. */
 const SITE_CITIES = {
   istanbul: ['İstanbul', 'Istanbul', 41.01, 28.98, 3], ankara: ['Ankara', 'Ankara', 39.93, 32.86, 3], izmir: ['İzmir', 'Izmir', 38.42, 27.14, 3],
   antalya: ['Antalya', 'Antalya', 36.9, 30.7, 3], trabzon: ['Trabzon', 'Trabzon', 41, 39.72, 3], diyarbakir: ['Diyarbakır', 'Diyarbakir', 37.91, 40.24, 3],
-  london: ['Londra', 'London', 51.51, -0.13, 0], berlin: ['Berlin', 'Berlin', 52.52, 13.4, 1], paris: ['Paris', 'Paris', 48.86, 2.35, 1],
-  dubai: ['Dubai', 'Dubai', 25.2, 55.27, 4], newyork: ['New York', 'New York', 40.71, -74.01, -5], losangeles: ['Los Angeles', 'Los Angeles', 34.05, -118.24, -8],
-  tokyo: ['Tokyo', 'Tokyo', 35.68, 139.69, 9], sydney: ['Sidney', 'Sydney', -33.87, 151.21, 10],
+  london: ['Londra', 'London', 51.51, -0.13, 0, 'eu'], berlin: ['Berlin', 'Berlin', 52.52, 13.4, 1, 'eu'], paris: ['Paris', 'Paris', 48.86, 2.35, 1, 'eu'],
+  dubai: ['Dubai', 'Dubai', 25.2, 55.27, 4], newyork: ['New York', 'New York', 40.71, -74.01, -5, 'us'], losangeles: ['Los Angeles', 'Los Angeles', 34.05, -118.24, -8, 'us'],
+  tokyo: ['Tokyo', 'Tokyo', 35.68, 139.69, 9], sydney: ['Sidney', 'Sydney', -33.87, 151.21, 10, 'au'],
 };
+const SITE_DST = { none: ['Yok', 'None'], eu: ['Avrupa', 'Europe'], us: ['Kuzey Amerika', 'North America'], au: ['Güneydoğu Avustralya', 'South-east Australia'] };
 const SITE_DEF = { lat: 41.01, lon: 28.98, tz: 3, north: 0 };
 function siteP(P) {
   const s = (P && P.site) || {}, n = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : d);
   const has = Number.isFinite(+s.lat) && s.lat !== null && Number.isFinite(+s.lon) && s.lon !== null;
-  return { has, lat: has ? +s.lat : SITE_DEF.lat, lon: has ? +s.lon : SITE_DEF.lon, tz: n(s.tz, has ? Math.round(+s.lon / 15) || 0 : SITE_DEF.tz), north: n(s.north, 0) };
+  const tz = n(s.tz, has ? Math.round(+s.lon / 15) || 0 : SITE_DEF.tz);
+  const city = has && Object.values(SITE_CITIES).find(c => c[2] === +s.lat && c[3] === +s.lon && c[4] === tz);
+  const dst = has && Object.prototype.hasOwnProperty.call(SITE_DST, s.dst) ? s.dst : (city && city[5]) || 'none';
+  return { has, lat: has ? +s.lat : SITE_DEF.lat, lon: has ? +s.lon : SITE_DEF.lon, tz, north: n(s.north, 0), dst };
+}
+// yaz saati (saat, 0 | 1): kural + yerel tarih + yerel saat; geçişler gece 2'de sayılır
+function dstOffset(rule, y, m, d, hour) {
+  const sun = (mo, k) => { // ayın k. pazarı (k = 0: son pazar)
+    if (!k) { const last = new Date(Date.UTC(y, mo, 0)); return last.getUTCDate() - last.getUTCDay(); }
+    return 1 + (7 - new Date(Date.UTC(y, mo - 1, 1)).getUTCDay()) % 7 + (k - 1) * 7;
+  };
+  const at = (mo, k) => mo * 100 + sun(mo, k), now = m * 100 + d + (+hour >= 2 ? 0.5 : 0), after = q => now >= q + 0.5;
+  if (rule === 'eu') return after(at(3, 0)) && !after(at(10, 0)) ? 1 : 0;
+  if (rule === 'us') return after(at(3, 2)) && !after(at(11, 1)) ? 1 : 0;
+  if (rule === 'au') return after(at(10, 1)) || !after(at(4, 1)) ? 1 : 0;
+  return 0;
 }
 function cleanSite(P) {
   const s = P && P.site; if (!s || typeof s !== 'object') { if (P) delete P.site; return; }
@@ -285,6 +302,7 @@ function cleanSite(P) {
   if (ok(s.lat) && ok(s.lon)) { o.lat = r(Math.max(-90, Math.min(90, +s.lat)), 1e4); o.lon = r(Math.max(-180, Math.min(180, +s.lon)), 1e4); }
   if (ok(s.tz)) o.tz = r(Math.max(-12, Math.min(14, +s.tz)), 4);
   if (ok(s.north)) { const n = r(((+s.north % 360) + 360) % 360, 10); if (n) o.north = n; }
+  if (o.lat !== undefined && Object.prototype.hasOwnProperty.call(SITE_DST, s.dst)) o.dst = s.dst;
   if (Object.keys(o).length) P.site = o; else delete P.site;
 }
 // güneşin gerçek azimutu (kuzeyden saat yönünde) ve ufuktan yüksekliği, derece; t = UTC milisaniye
@@ -301,8 +319,8 @@ function sunPosition(lat, lon, t) {
 // proje konumunda yerel tarih (YYYY-AA-GG) + saat (0–24, ondalık) → plan azimutu (kuzey açısı eklenmiş), yükseklik
 function siteSun(site, date, hour) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || '')); if (!m) return null;
-  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]) + (+hour - site.tz) * 36e5, p = sunPosition(site.lat, site.lon, t);
-  return { az: ((p.az + site.north) % 360 + 360) % 360, alt: p.alt, trueAz: p.az };
+  const dst = dstOffset(site.dst, +m[1], +m[2], +m[3], hour), t = Date.UTC(+m[1], +m[2] - 1, +m[3]) + (+hour - site.tz - dst) * 36e5, p = sunPosition(site.lat, site.lon, t);
+  return { az: ((p.az + site.north) % 360 + 360) % 360, alt: p.alt, trueAz: p.az, dst };
 }
 /* SITE-SUN:END */
 /* ZONE-PARAM:BEGIN — arsa sınırı ve dış mekân zeminleri (#150): saf JS, mcp/server.js ile birebir aynı (tests/site-zones.test.js karşılaştırır).
@@ -4561,7 +4579,7 @@ tool('set_ground',
     const r = groundP(P); return '3D ground: ' + r.kind + (r.color ? ', tint ' + r.color : '') + (r.scale ? ', texture ' + r.scale + ' cm' : '') + ', plinth ' + r.plinth + ' cm' + (r.clip ? ', limited to the site parcel' : '');
   });
 
-const siteText = (p = P) => { const s = siteP(p); return s.has || s.north ? 'Site: ' + (s.has ? s.lat + '°, ' + s.lon + '°, UTC' + (s.tz >= 0 ? '+' : '') + s.tz : 'no location') + ', true north ' + s.north + '° clockwise from plan up' : 'Site: not set (north = plan up)'; };
+const siteText = (p = P) => { const s = siteP(p); return s.has || s.north ? 'Site: ' + (s.has ? s.lat + '°, ' + s.lon + '°, UTC' + (s.tz >= 0 ? '+' : '') + s.tz + (s.dst !== 'none' ? ' + daylight saving (' + s.dst + ')' : '') : 'no location') + ', true north ' + s.north + '° clockwise from plan up' : 'Site: not set (north = plan up)'; };
 tool('set_site',
   'Set the project location and plan north (project-wide), used by the app to put the 3D sun where it really is for a date and time. Either a city (' + Object.keys(SITE_CITIES).join(', ') + ') or lat / lon (degrees) with an optional tz (UTC offset in hours, standard time). north = angle of true north measured clockwise from the top of the plan (−y), in degrees. Pass clear: true to remove everything.',
   {
@@ -4570,13 +4588,15 @@ tool('set_site',
     lon: { type: 'number', description: 'Longitude, −180 … 180 (east positive)' },
     tz: { type: 'number', description: 'UTC offset in hours (−12 … 14)' },
     north: { type: 'number', description: 'True north, degrees clockwise from plan up' },
+    dst: { type: 'string', enum: Object.keys(SITE_DST), description: 'Daylight saving rule: eu, us, au or none. Default: the rule of a listed city, none elsewhere' },
     clear: { type: 'boolean' },
   },
   [],
   a => {
     if (a.clear) { delete P.site; return siteText(); }
     const s = Object.assign({}, P.site);
-    if (a.city !== undefined) { const c = SITE_CITIES[a.city]; if (!c) throw new Error('Unknown city "' + a.city + '"'); s.lat = c[2]; s.lon = c[3]; s.tz = c[4]; }
+    if (a.city !== undefined) { const c = SITE_CITIES[a.city]; if (!c) throw new Error('Unknown city "' + a.city + '"'); s.lat = c[2]; s.lon = c[3]; s.tz = c[4]; delete s.dst; }
+    if (a.dst !== undefined) { if (!Object.prototype.hasOwnProperty.call(SITE_DST, a.dst)) throw new Error('dst must be one of ' + Object.keys(SITE_DST).join(', ')); s.dst = a.dst; }
     if (a.lat !== undefined) s.lat = num(a.lat, undefined, 'lat');
     if (a.lon !== undefined) s.lon = num(a.lon, undefined, 'lon');
     if (a.tz !== undefined) s.tz = num(a.tz, undefined, 'tz');

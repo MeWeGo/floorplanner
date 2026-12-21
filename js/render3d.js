@@ -799,6 +799,7 @@ function studioHtml(preview) {
 const pad2 = n => String(n).padStart(2, '0');
 function todayStr() { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
 const fmtHour = h => { const m = Math.round(((+h % 24) + 24) % 24 * 60); return pad2(Math.floor(m / 60) % 24) + ':' + pad2(m % 60); };
+const dstOpts = cur => Object.entries(SITE_DST).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${L(v[0], v[1])}</option>`).join('');
 function siteSunHtml() {
   const s = siteP(P), st = ui.studio, city = Object.keys(SITE_CITIES).find(k => SITE_CITIES[k][2] === s.lat && SITE_CITIES[k][3] === s.lon) || '';
   const num = (k, v, step, w) => `<input type="number" data-site="${k}" value="${v}" step="${step}" style="width:${w}px">`;
@@ -807,7 +808,8 @@ function siteSunHtml() {
     <div class="row" style="flex-wrap:wrap;gap:6px 10px;margin:8px 0;align-items:center">
       <label>${L('Şehir', 'City')} <select data-site="city"><option value="">${s.has ? L('Özel', 'Custom') : '—'}</option>${Object.entries(SITE_CITIES).map(([k, v]) => `<option value="${k}" ${k === city ? 'selected' : ''}>${L(v[0], v[1])}</option>`).join('')}</select></label>
       <label>${L('Enlem', 'Lat')} ${num('lat', s.lat, 0.01, 74)}</label><label>${L('Boylam', 'Lon')} ${num('lon', s.lon, 0.01, 78)}</label>
-      <label title="${L('UTC farkı, saat (yaz saati hesaba katılmaz)', 'UTC offset in hours (standard time, no daylight saving)')}">UTC ${num('tz', s.tz, 0.5, 52)}</label>
+      <label title="${L('Standart saatin UTC farkı (yaz saati ayrıca eklenir)', 'UTC offset of standard time (daylight saving is added on top)')}">UTC ${num('tz', s.tz, 0.5, 52)}</label>
+      <label>${L('Yaz saati', 'Daylight saving')} <select data-site="dst">${dstOpts(s.dst)}</select></label>
       <label title="${L('Gerçek kuzeyin plan yukarısından saat yönünde açısı', 'True north, degrees clockwise from the top of the plan')}">${L('Kuzey', 'North')} ${num('north', s.north, 1, 58)}°</label>
     </div>
     <div style="display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center">
@@ -826,7 +828,7 @@ function studioSunFromTime(final) {
   const p = siteSun(siteP(P), st.date, st.hour); if (!p) return;
   st.az = Math.round(p.az); st.alt = Math.round(clamp(p.alt, SUN_ALT_MIN, 85) * 10) / 10;
   for (const k of ['az', 'alt']) { const el = document.querySelector(`#modal [data-rs="${k}"]`); if (el) { el.value = st[k]; if (el.nextElementSibling) el.nextElementSibling.textContent = Math.round(st[k]) + '°'; } }
-  const info = $('#rsSunInfo'); if (info) info.textContent = p.alt < 0 ? L('Güneş ufkun altında', 'Sun below the horizon') : `☀ ${Math.round(p.trueAz)}° · ${Math.round(p.alt)}°`;
+  const info = $('#rsSunInfo'); if (info) info.textContent = p.alt < 0 ? L('Güneş ufkun altında', 'Sun below the horizon') : `☀ ${Math.round(p.trueAz)}° · ${Math.round(p.alt)}°${p.dst ? L(' · yaz saati', ' · daylight saving') : ''}`;
   if (!final) { liveSunSoon(); return; }
   if (st.alt < 1) { st.mood = 'night'; ensureFixPool(); } else if (st.mood === 'night') st.mood = 'day';
   syncNightUI(); liveSunDone(); assignFixLights();
@@ -1026,7 +1028,8 @@ $('#modal').addEventListener('change', e => {
   const sf = e.target.closest('[data-site]');
   if (sf) { // konum alanları projeye yazılır (tek commit), güneş yeni konuma göre kurulur (#205)
     const s = Object.assign({}, P.site), k = sf.dataset.site, cur = siteP(P);
-    if (k === 'city') { const cc = SITE_CITIES[sf.value]; if (!cc) return; s.lat = cc[2]; s.lon = cc[3]; s.tz = cc[4]; }
+    if (k === 'city') { const cc = SITE_CITIES[sf.value]; if (!cc) return; s.lat = cc[2]; s.lon = cc[3]; s.tz = cc[4]; delete s.dst; }
+    else if (k === 'dst') { if (!cur.has) { s.lat = cur.lat; s.lon = cur.lon; s.tz = cur.tz; } s.dst = sf.value; }
     else {
       const v = sf.value === '' ? null : +String(sf.value).replace(',', '.');
       if ((k === 'lat' || k === 'lon') && !cur.has) { s.lat = cur.lat; s.lon = cur.lon; s.tz = cur.tz; }

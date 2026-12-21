@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const { read, markerBlock, mcpClient } = require('./helpers/repo');
 
 const src = read('app.js');
-const api = new Function(markerBlock(src, 'SITE-SUN') + '\nreturn { SITE_CITIES, siteP, cleanSite, sunPosition, siteSun };')();
+const api = new Function(markerBlock(src, 'SITE-SUN') + '\nreturn { SITE_CITIES, SITE_DST, dstOffset, siteP, cleanSite, sunPosition, siteSun };')();
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b} (±${tol})`);
 
 test('SITE-SUN block is identical in app.js and mcp/server.js', () => {
@@ -50,7 +50,28 @@ test('siteP defaults and cleanSite', () => {
   const Q = { site: { north: 0, lat: 'x' } }; api.cleanSite(Q); assert.ok(!('site' in Q), 'empty / default site is removed');
   const R = { site: { lat: 41 } }; api.cleanSite(R); assert.ok(!('site' in R), 'lat without lon is dropped');
   const S = { site: null }; api.cleanSite(S); assert.ok(!('site' in S));
-  for (const [, v] of Object.entries(api.SITE_CITIES)) assert.ok(v.length === 5 && Math.abs(v[2]) <= 90 && Math.abs(v[3]) <= 180);
+  for (const [, v] of Object.entries(api.SITE_CITIES)) assert.ok((v.length === 5 || (v.length === 6 && api.SITE_DST[v[5]])) && Math.abs(v[2]) <= 90 && Math.abs(v[3]) <= 180);
+});
+
+test('daylight saving: switch days per rule, city default, own choice kept', () => {
+  const on = (rule, d, h = 12) => api.dstOffset(rule, ...d.split('-').map(Number), h);
+  for (const [rule, first, last] of [['eu', '2026-3-29', '2026-10-25'], ['eu', '2027-3-28', '2027-10-31'], ['us', '2026-3-8', '2026-11-1'], ['us', '2027-3-14', '2027-11-7']]) {
+    const [y, m, d] = first.split('-').map(Number), [y2, m2, d2] = last.split('-').map(Number);
+    assert.deepStrictEqual([on(rule, `${y}-${m}-${d - 1}`), on(rule, first, 1), on(rule, first, 3), on(rule, '2026-7-1'), on(rule, last, 1), on(rule, last, 3), on(rule, '2026-1-10')], [0, 0, 1, 1, 1, 0, 0], rule + ' ' + y);
+    assert.ok(new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 0 && new Date(Date.UTC(y2, m2 - 1, d2)).getUTCDay() === 0);
+  }
+  assert.deepStrictEqual([on('au', '2026-4-4'), on('au', '2026-4-5', 3), on('au', '2026-7-1'), on('au', '2026-10-4', 3), on('au', '2026-12-31')], [1, 0, 0, 1, 1]);
+  assert.strictEqual(on('none', '2026-7-1'), 0); assert.strictEqual(on(undefined, '2026-7-1'), 0);
+  const C = api.SITE_CITIES, at = k => ({ lat: C[k][2], lon: C[k][3], tz: C[k][4] });
+  assert.strictEqual(api.siteP({ site: at('london') }).dst, 'eu'); assert.strictEqual(api.siteP({ site: at('istanbul') }).dst, 'none');
+  assert.strictEqual(api.siteP({ site: { ...at('london'), dst: 'none' } }).dst, 'none', 'own choice wins');
+  assert.strictEqual(api.siteP({ site: { ...at('london'), tz: 1 } }).dst, 'none', 'a hand-set summer offset is not shifted twice');
+  assert.strictEqual(api.siteP({ site: { ...at('london'), dst: 'constructor' } }).dst, 'eu');
+  // same instant: 13:00 summer time in London = 12:00 standard time
+  const a = api.siteSun(api.siteP({ site: at('london') }), '2026-06-21', 13), b = api.siteSun(api.siteP({ site: { ...at('london'), dst: 'none' } }), '2026-06-21', 12);
+  assert.ok(Math.abs(a.az - b.az) < 1e-9 && Math.abs(a.alt - b.alt) < 1e-9 && a.dst === 1 && b.dst === 0);
+  const P = { site: { ...at('berlin'), dst: 'us' } }; api.cleanSite(P); assert.strictEqual(P.site.dst, 'us');
+  const Q = { site: { north: 20, dst: 'eu' } }; api.cleanSite(Q); assert.deepStrictEqual(Q.site, { north: 20 }, 'no rule without a location');
 });
 
 test('MCP set_site: city, custom values, summarize, clear', async t => {

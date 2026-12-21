@@ -37,6 +37,7 @@ function applyLangUI() {
   $('#bSave').title = L('Tarayıcıya kaydet (Ctrl+S)', 'Save to browser (Ctrl+S)');
   $('#bJson').title = L('JSON dosyası olarak indir', 'Download as JSON file');
   $('#bDxf').title = L('DXF olarak dışa aktar (AutoCAD, BricsCAD, LibreCAD, DraftSight): etkin kat, cm, katmanlı', 'Export as DXF (AutoCAD, BricsCAD, LibreCAD, DraftSight): active floor, cm, on layers');
+  $('#bGlb').title = L('3B modeli GLB olarak indir (Blender, Unity, Sketchfab, Windows 3B Görüntüleyici)', 'Download the 3D model as GLB (Blender, Unity, Sketchfab, Windows 3D Viewer)');
   $('#bIfc').title = L('IFC4 olarak dışa aktar (Revit, ArchiCAD, BIM görüntüleyiciler): duvar, kapı / pencere, döşeme, oda, mobilya', 'Export as IFC4 (Revit, ArchiCAD, BIM viewers): walls, doors / windows, slabs, rooms, furniture');
   $('#bRevit').title = L('Revit için dışa aktar: duvar, kapı / pencere, döşeme, oda, mobilya — Revit\'te pyRevit + revit/ eklentisiyle açılır (eklentisiz: IFC)', 'Export for Revit: walls, doors / windows, floors, rooms, furniture — opened in Revit with pyRevit + the revit/ add-in (no add-in: use IFC)');
   $('#bOpen').textContent = L('📂 Aç', '📂 Open');
@@ -125,6 +126,7 @@ function applyLangUI() {
   }
   syncCutUI();
   if ($('#b3dLive')) $('#b3dLive').title = L('🌤 Canlı gerçekçi görünüm: gökyüzü, güneş ve gölgeyle gez / yürü (güneş: 🎨 Render stüdyosu)', '🌤 Live realistic view: orbit / walk with sky, sun and shadows (sun: 🎨 Render studio)');
+  if ($('#b3dVideo')) $('#b3dVideo').title = L('🎥 Gezinti videosu: çevresinde dön, oda oda gez ya da kendin gez', '🎥 Tour video: turn around the building, room by room, or move yourself');
   if ($('#b3dStudio')) $('#b3dStudio').title = L('🎨 Render stüdyosu: stil, güneş, çözünürlük', '🎨 Render studio: style, sun, resolution');
   for (const [id, k, tr, en] of [['b3dN', 'north', 'K', 'N'], ['b3dE', 'east', 'D', 'E'], ['b3dS', 'south', 'G', 'S'], ['b3dW', 'west', 'B', 'W']]) if ($('#' + id)) { $('#' + id).textContent = L(tr, en); $('#' + id).title = L(...ELEV_NAMES[k]); }
   if ($('#b3dShot')) $('#b3dShot').title = L('🎬 Render al (PNG) — Shift: hızlı görünüm', '🎬 Render (PNG) — Shift: quick capture');
@@ -171,6 +173,7 @@ $('#bDxf').onclick = () => downloadDxf();
 $('#bQty').onclick = () => qtyModal(); // #199
 $('#bRevit').onclick = () => exportBim('revit');
 $('#bIfc').onclick = () => exportBim('ifc');
+$('#bGlb').onclick = () => glbDownload();
 $('#bOpen').onclick = () => $('#fileOpen').click(); $('#bHelp').onclick = helpModal; $('#bAi').onclick = () => aiModal();
 $('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
 if ($('#bHist')) $('#bHist').onclick = e => { e.stopPropagation(); histMenuOpen(); }; // #208
@@ -194,6 +197,8 @@ $('#sLayer').onchange = e => { if (layerById(e.target.value)) { P.activeLayer = 
 for (const [id, k] of [['b3dN', 'north'], ['b3dE', 'east'], ['b3dS', 'south'], ['b3dW', 'west']]) $('#' + id).onclick = () => set3DCam(k);
 $('#b3dShot').onclick = e => export3DRender(e && e.shiftKey);
 $('#b3dStudio').onclick = () => openRenderStudio();
+$('#b3dVideo').onclick = () => vidModal();
+$('#northHud').onclick = () => openSitePanel();
 if ($('#b3dLive')) $('#b3dLive').onclick = () => setLive3D(!ui.live3d);
 if ($('#b3dNight')) $('#b3dNight').onclick = () => setNight3D(!isNight3D());
 if ($('#b3dLights')) $('#b3dLights').onclick = () => {
@@ -257,9 +262,10 @@ function openPlanInNewTab(o, msg) {
 }
 function openPlanFile(file) {
   if (!file) return;
+  if (/\.(glb|gltf)$/i.test(file.name)) { openGlbFile(file); return; } // 3B model → kütüphane eşyası (js/gltf.js)
   const ifc = /\.ifc$/i.test(file.name), dxf = /\.dxf$/i.test(file.name);
   if (/\.dwg$/i.test(file.name)) { toast(L('DWG kapalı bir biçim: AutoCAD / BricsCAD / DraftSight / LibreCAD içinde “Farklı kaydet → DXF” ile kaydedip .dxf dosyasını açın', 'DWG is a closed format: save it as DXF in AutoCAD / BricsCAD / DraftSight / LibreCAD (Save As → DXF) and open the .dxf'), { label: 'OK', fn: () => {} }); return; }
-  if (!ifc && !dxf && !/\.json$/i.test(file.name) && file.type !== 'application/json') { toast(L('Desteklenen dosyalar: .json, .ifc ve .dxf', 'Supported files: .json, .ifc and .dxf')); return; }
+  if (!ifc && !dxf && !/\.json$/i.test(file.name) && file.type !== 'application/json') { toast(L('Desteklenen dosyalar: .json, .ifc, .dxf, .glb ve .gltf', 'Supported files: .json, .ifc, .dxf, .glb and .gltf')); return; }
   if (ifc) toast(L('IFC okunuyor…', 'Reading IFC…'));
   if (dxf) { // baytlar okunur: eski DXF'ler UTF-8 değil, $DWGCODEPAGE kod sayfasındadır (dxfDecode)
     toast(L('DXF okunuyor…', 'Reading DXF…'));

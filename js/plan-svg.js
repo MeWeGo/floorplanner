@@ -1160,6 +1160,7 @@ function furnCadSvg(f, hw, hd, sk) {
 function furnBody(f) {
   if (Array.isArray(f.parts) && f.parts.length) return partsSvg(f); // çok parçalı mobilya (parts şeması v1)
   if (isLightFix(f)) return lightSvg(f); // aydınlatma (#120): mimari plan sembolü
+  const gm = f.mdl && modelOf(f); if (gm) return modelPlanSvg(f, gm, pal().furnStroke, pal().outline); // içe aktarılan 3B model (js/gltf.js)
   const md = furnPlanSvg(f); if (md) return md; // katalog eşyası: 3B modelin üstten görünüşü (stüdyoya açılınca görülenle aynı)
   const C = pal(), hw = f.w / 2, hd = f.d / 2, col = f.color, sk = C.furnStroke, fop = `fill-opacity="${C.outline ? 0 : C.furnOp}"`;
   let s = '';

@@ -36,7 +36,7 @@ const {
   const plotBounds = () => ({ x0: 0, y0: 0, x1: 2000, y1: 1000 });
   const layerStrings = () => ({ rooms: '', walls: '<line x1="0" y1="0" x2="2000" y2="0" stroke="#181d24" stroke-width="20"/>', ops: '', furn: '', roomLabels: '', dims: '', texts: '', sketches: '' });
   const defsSvg = () => '';
-  const bgSvg = () => '';
+  const bgSvg = () => '', northOn = () => false;
   ${sliceConst('PAPERS')};
   ${sliceConst('PLOT_TITLE_MM')};
   ${sliceConst('PLOT_PAPER_MIN')};

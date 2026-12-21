@@ -187,6 +187,7 @@ function dimSvg(d, live) {
   return s + '</g>';
 }
 function textSvg(t, live) {
+  if (t.note) return live && !ui.exporting ? noteSvg(t) : ''; // yorum iğnesi (js/notes.js): çıktıya girmez
   const C = pal();
   const col = !C.lt && (t.color === '#1e293b' || t.color === '#0f172a' || t.color === '#000000') ? C.text : t.color;
   return `<text ${live ? `data-id="${t.id}" style="cursor:move"` : ''} transform="translate(${t.x} ${t.y}) rotate(${t.rot || 0})" font-size="${t.size}" fill="${col}" stroke="${C.halo}" stroke-width="${t.size * 0.14}" paint-order="stroke" font-family="Segoe UI,sans-serif" font-weight="600">${esc(t.text)}</text>`;
@@ -775,8 +776,39 @@ function render() {
   setLayerHtml('gSketch', layersVis.sketch ? L.sketches : '');
   setLayerHtml('gSel', handleSvg());
   drawPreview();
+  northHud();
   if (ui.viewElev) archRedraw(false);
 }
+/* ---------- Kuzey oku ----------
+   Projede konum ya da kuzey açısı (P.site) varsa planın sağ üstünde ve PNG / SVG / PDF çıktılarında kuzeyi gösterir (3B güneşle aynı açı).
+   Tuvaldeki ok bir düğmedir: proje panelindeki 🧭 Konum ve kuzey bölümünü açar. */
+const northOn = () => !!(P && P.site && layersVis.north);
+function northSvg(x, y, r, col = '#0f172a', bg = '#fff') {
+  const a = siteP(P).north, t = a * Math.PI / 180, q = r * 1.22;
+  return `<g transform="translate(${x} ${y})" font-family="Segoe UI,sans-serif"><g transform="rotate(${a})"><circle r="${r * 0.86}" fill="none" stroke="${col}" stroke-width="${r * 0.05}"/><path d="M0 ${-r * 0.92}L${r * 0.36} ${r * 0.6}L0 ${r * 0.3}Z" fill="${col}"/><path d="M0 ${-r * 0.92}L${-r * 0.36} ${r * 0.6}L0 ${r * 0.3}Z" fill="${bg}" stroke="${col}" stroke-width="${r * 0.05}" stroke-linejoin="round"/></g>`
+    + `<text x="${Math.round(Math.sin(t) * q * 100) / 100}" y="${Math.round(-Math.cos(t) * q * 100) / 100}" text-anchor="middle" dominant-baseline="central" font-size="${r * 0.5}" font-weight="700" fill="${col}">${L('K', 'N')}</text></g>`;
+}
+let northKey = '';
+function northHud() {
+  const b = document.getElementById('northHud'); if (!b) return;
+  const on = northOn() && !ui.view3d && !ui.viewElev, key = on ? [siteP(P).north, isLight(), isEN()].join('|') : '';
+  if (key === northKey) return;
+  northKey = key; b.hidden = !on; if (!on) return;
+  const C = pal(); b.innerHTML = `<svg viewBox="-30 -30 60 60" aria-hidden="true">${northSvg(0, 0, 19, C.text, C.bg)}</svg>`;
+  b.title = L('Kuzey yönü: değiştirmek için tıkla', 'North direction: click to change it'); b.setAttribute('aria-label', b.title);
+}
+function sitePanelHtml() {
+  const s = siteP(P), city = Object.keys(SITE_CITIES).find(k => s.has && SITE_CITIES[k][2] === s.lat && SITE_CITIES[k][3] === s.lon) || '';
+  let h = `<h4 data-sk="site" id="siteH">🧭 ${L('Konum ve kuzey', 'Location and north')}</h4>`
+    + fld(L('Şehir', 'City'), 'site', 'city', city, { sel: { '': s.has ? L('Özel', 'Custom') : L('Seçilmedi', 'Not set'), ...Object.fromEntries(Object.entries(SITE_CITIES).map(([k, v]) => [k, L(v[0], v[1])])) } })
+    + `<label class="f"><span>${L('Kuzey (° saat yönünde)', 'North (° clockwise)')}</span><input type="range" min="0" max="355" step="5" data-k="site" data-p="north" value="${s.north}" aria-label="${L('Kuzey açısı', 'North angle')}"></label>`
+    + fld(L('Kuzey açısı (°)', 'North angle (°)'), 'site', 'north', s.north, { min: 0, max: 360, step: 1 });
+  if (s.has) h += fld(L('Yaz saati', 'Daylight saving'), 'site', 'dst', s.dst, { sel: Object.fromEntries(Object.entries(SITE_DST).map(([k, v]) => [k, L(v[0], v[1])])) });
+  if (P.site) h += `<div class="row"><button class="btn sm" data-act="siteclear">↺ ${L('Konumu ve kuzeyi kaldır', 'Clear location and north')}</button></div>`;
+  return h + `<p class="muted" style="margin:0 0 6px">${L('Kuzey oku planda ve çıktılarda görünür; 3B güneş ve gölgeler aynı yönü kullanır (🎨 Render stüdyosu: tarih ve saat).', 'The north arrow shows on the plan and in exports; the 3D sun and shadows use the same direction (🎨 Render studio: date and time).')}</p>`;
+}
+// konum değişince: 3B açıksa ve güneş saatle kurulmuşsa yeniden hesaplanır
+function siteChanged() { northHud(); if (ui.view3d && T3 && ui.studio && ui.studio.hour != null) studioSunFromTime(true); }
 
 /* ---------- Yakalama (snap) ---------- */
 function snapToGrid(p) {
@@ -2166,7 +2198,7 @@ const TOOLS = [
   ['select', '↖', 'Seç', 'V', 'Select'], ['pan', '✋', 'Kaydır', 'H', 'Pan'], null,
   ['wall', '🧱', 'Duvar', 'W', 'Wall'], ['railing', '🛡', 'Korkuluk', 'Q', 'Railing'], ['rect', '⬜', 'Oda duvar', 'R', 'Rect Room'], ['room', '🏠', 'Oda algıla', 'O', 'Auto Room'], ['poly', '⬠', 'Oda çiz', 'P', 'Draw Room'], ['slab', '🔲', 'Döşeme', 'K', 'Slab'], ['void', '🕳️', 'Boşluk', 'Y', 'Void'], ['roofd', '🛖', 'Çatı çiz', '', 'Draw roof'], ['shape', '⬡', 'Şekil', 'S', 'Shapes'], null,
   ['door', '🚪', 'Kapı', 'D', 'Door'], ['window', '🪟', 'Pencere', 'N', 'Window'], ['furn', '🛋️', 'Mobilya', 'F', 'Furniture'], null,
-  ['pen', '✏️', 'Kalem', 'B', 'Pen'], ['draft', '📐', 'Çizim', 'U', 'Draft'], ['dim', '📏', 'Ölçü', 'M', 'Dimension'], ['text', '🔤', 'Metin', 'T', 'Text'], ['eraser', '🧽', 'Sil', 'E', 'Eraser'], ['trim', '✂️', 'Kırp', 'X', 'Trim'], ['mirror', '🪞', 'Aynala', 'I', 'Mirror'], ['section', '🔪', 'Kesit', 'L', 'Section'], ['axis', '⊹', 'Aks', 'Z', 'Axis'], ['attach', '⌂', 'Yüzeye bağla', 'A', 'Attach to surface'], ['zone', '🌳', 'Dış zemin', '', 'Site zone'], ['terrain', '⛰', 'Arazi', '', 'Terrain'], ['calib', '⚖️', 'Ölçek', 'C', 'Calibrate'],
+  ['pen', '✏️', 'Kalem', 'B', 'Pen'], ['draft', '📐', 'Çizim', 'U', 'Draft'], ['dim', '📏', 'Ölçü', 'M', 'Dimension'], ['text', '🔤', 'Metin', 'T', 'Text'], ['note', '💬', 'Yorum', '', 'Comment'], ['eraser', '🧽', 'Sil', 'E', 'Eraser'], ['trim', '✂️', 'Kırp', 'X', 'Trim'], ['mirror', '🪞', 'Aynala', 'I', 'Mirror'], ['section', '🔪', 'Kesit', 'L', 'Section'], ['axis', '⊹', 'Aks', 'Z', 'Axis'], ['attach', '⌂', 'Yüzeye bağla', 'A', 'Attach to surface'], ['zone', '🌳', 'Dış zemin', '', 'Site zone'], ['terrain', '⛰', 'Arazi', '', 'Terrain'], ['calib', '⚖️', 'Ölçek', 'C', 'Calibrate'],
 ];
 const HINTS = {
   select: 'Seç: duvar seçiliyken rakam yaz + Enter: yeni uzunluk • ölçü yazısına tıkla: uzunluğu düzenle • tıkla / kutu çiz • Shift: çoklu seçim • Ctrl+tık: alttaki nesne • sağ tık: buradaki nesneler & katman • sürükle: taşı • Del: sil',
@@ -2184,6 +2216,7 @@ const HINTS = {
   pen: 'Kalem: serbest çiz (basılı tutup sürükle) • bırak → çizim tamamlanır • Shift: yakalamayı kapat',
   dim: 'Ölçü: iki noktaya tıkla',
   text: 'Metin eklemek için tıkla',
+  note: 'Yorum: notu bırakmak istediğin yere tıkla • canlı odadaki herkes görür ve yanıtlar • çıktılara girmez',
   eraser: 'Silmek istediğin nesneye tıkla',
   trim: 'Kırp: kesişen duvarın taşan ucuna tıkla → kesişime kadar kırpılır (iki kesişim arasındaki parça da çıkarılabilir) • kırmızı = silinecek kısım',
   plotwin: 'Çıktı penceresi: yazdırılacak alanı köşeden köşeye sürükle • Esc: iptal',
@@ -2212,6 +2245,7 @@ const HINTS_EN = {
   pen: 'Pen: freehand draw (hold & drag) • release to finish the stroke • Shift: disable snap',
   dim: 'Dimension: click two points',
   text: 'Click to place a text label',
+  note: 'Comment: click where the note belongs • everyone in a live room sees it and can reply • never printed',
   eraser: 'Click any object to delete it',
   trim: 'Trim: click the overhanging part of a crossing wall → it is cut back to the intersection (a piece between two crossings can be removed too) • red = part to remove',
   plotwin: 'Plot window: drag the area to print corner to corner • Esc: cancel',
@@ -2265,7 +2299,7 @@ function updateTools() {
   if (showShape) tool === 'draft' ? buildDraftBar() : buildShapeBar();
   syncTouchBar();
 }
-const FP3D_2D_ONLY = new Set(['calib', 'plotwin', 'terrain']); // 3B'de anlamı olmayan araçlar (altlık görseli / kağıt penceresi)
+const FP3D_2D_ONLY = new Set(['calib', 'plotwin', 'terrain', 'note']); // 3B'de anlamı olmayan araçlar (altlık görseli / kağıt penceresi)
 let fp3DPick = null; // 3B'den iletilen olay sırasında ışının kestiği nesne kimlikleri (idsAt / pickDataId bunları döndürür)
 function setTool(t) {
   ui.draw = null; ui.typed = ''; ui.dimStart = null; ui.polyPts = null; ui.calib = null; ui.drag = null; ui.pen = null; ui.mAxis = null; ui.secStart = null; ui.dr = null; ui.attRef = null;

@@ -714,6 +714,7 @@ function paste(fromSel, at = null) {
   else { dx = dy = at; }
   const idm = {}, gmap = {}, ids = [];
   const mv = p => ({ x: p.x + dx, y: p.y + dy });
+  if (items.some(i => i.o.mdl)) modelsAdopt(items.map(i => i.o)); // başka sekmeden gelen eşyanın 3B modeli de gelsin
   for (const { kind, o } of items) {
     if (kind === 'op') continue;
     const n = JSON.parse(JSON.stringify(o)); idm[n.id] = uid(); n.id = idm[n.id]; ids.push(n.id);
@@ -921,12 +922,16 @@ function cmdList() {
     act('dxfall', '⬇', 'DXF olarak dışa aktar (tüm katlar)', 'Export DXF (all floors)', '', () => downloadDxf(true), true, 'dxf autocad cad all floors tüm katlar export dışa aktar'),
     act('dxfm', '⬇', 'DXF olarak dışa aktar (metre)', 'Export DXF (metres)', '', () => downloadDxf(false, 'm'), true, 'dxf autocad cad metre metres meters m units birim'),
     act('dxfmm', '⬇', 'DXF olarak dışa aktar (milimetre)', 'Export DXF (millimetres)', '', () => downloadDxf(false, 'mm'), true, 'dxf autocad cad milimetre millimetres millimeters mm units birim'),
+    act('glb', '⬇', '3B modeli GLB olarak indir', 'Download the 3D model (GLB)', '', () => glbDownload(), true, 'glb gltf 3d model blender unity export dışa aktar sketchfab windows 3d'),
     act('ifc', '⬇', 'IFC olarak dışa aktar', 'Export IFC', '', () => exportBim('ifc'), true, 'ifc ifc4 bim revit archicad export dışa aktar'),
     act('revit', '⬇', 'Revit için dışa aktar', 'Export for Revit', '', () => exportBim('revit'), true, 'revit bim pyrevit autodesk export dışa aktar family aile'),
     act('bimhelp', 'ℹ', 'IFC mi Revit mi? (dışa aktarma bilgisi)', 'IFC or Revit? (export info)', '', () => exportBim('ifc', true), true, 'ifc revit bim hangisi which format bilgi info help yardım'),
-    act('open', '📂', 'Dosya aç (JSON / IFC / DXF)', 'Open file (JSON / IFC / DXF)', '', () => $('#fileOpen').click(), true, 'import ifc revit archicad bim dxf dwg autocad cad içe aktar'),
+    act('open', '📂', 'Dosya aç (JSON / IFC / DXF / GLB)', 'Open file (JSON / IFC / DXF / GLB)', '', () => $('#fileOpen').click(), true, 'import ifc revit archicad bim dxf dwg autocad cad içe aktar'),
     act('ai', '🤖', 'Yapay zekâ ile plan (fotoğraf / ajan)', 'Plan with AI (photo / agent)', '', () => aiModal(), true, 'ai yapay zeka chatgpt gemini claude foto photo plan import'),
     act('new', '＋', 'Yeni proje', 'New project', '', templatesModal, true, 'template şablon'),
+    act('savetpl', '⭐', 'Bu projeyi şablon olarak kaydet', 'Save this project as a template', '', () => saveAsTemplate(), true, 'template şablon kaydet kendi own reuse'),
+    act('check', '✅', 'Plan kontrolü (kapı, giriş, geçiş)', 'Plan check (doors, entrances, passages)', '', () => { planCheckAll(true); openPropsAt('chkH'); }, false, 'check warnings uyarı denetle sorun hata door blocked narrow passage dar geçiş kapı engel'),
+    act('north', '🧭', 'Konum ve kuzey oku', 'Location and north arrow', '', () => openSitePanel(), false, 'north kuzey ok arrow compass pusula konum location sun güneş yaz saati daylight saving'),
     act('texture', '🎨', 'Doku oluştur / yükle', 'Create / upload texture', '', () => openTexDialog(), true, 'texture pattern tile parquet brick image ai doku desen karo parke tuğla görsel'),
     act('terrain', '⛰', 'Araziyi düzenle (kot noktaları)', 'Edit terrain (height points)', '', () => { ui.tpSel = null; setTool('terrain'); renderProps(); }, false, 'terrain site contour slope hill topography height arazi eğim kot eşyükselti tepe yamaç topografya'),
     act('furnstudio', '🧩', 'Mobilya stüdyosu: yeni mobilya', 'Furniture studio: new furniture', '', () => fsNew(), false, 'create furniture builder editor parts mobilya oluştur parça'),
@@ -939,6 +944,7 @@ function cmdList() {
     act('layers', '🗂', 'Katmanlar', 'Layers', '', () => { sel = []; refresh(); const h = [...document.querySelectorAll('#props h4')].find(x => /Çizim katmanları|Drawing layers/.test(x.textContent)); if (h) h.scrollIntoView({ block: 'start' }); }, false, 'layer'),
     act('addlayer', '🗂', 'Katman ekle', 'Add layer', '', () => layerAct('lyradd'), false, 'new layer yeni'),
     act('studio', '🎨', 'Render stüdyosu', 'Render studio', '', () => openRenderStudio(), true, '3d image'),
+    act('video', '🎥', '3B gezinti videosu', '3D tour video', '', () => vidModal(), true, 'video film record kayıt mp4 webm tour gezinti tur walkthrough animasyon'),
     act('floors3d', '☰', '3B: katları ayrı ayrı göster / gizle', '3D: show / hide individual floors', '', () => with3D(() => { v3dListToggle(true); }), true, 'kat floor storey gizle hide roof çatı'),
     act('live3d', '🌤', 'Canlı gerçekçi 3B görünüm (aç / kapat)', 'Live realistic 3D view (on / off)', '', () => with3D(() => { setLive3D(!ui.live3d); }), true, 'render sky gökyüzü walk yürü realistic gerçekçi cad'),
     act('cutaway', '✂️', 'Duvar kesiti (3B yörünge görünümü)', 'Cutaway walls (3D orbit view)', '', () => with3D(() => { setCut3D(!ui.cut3d); }), true, 'cutaway kesit gizle hide front wall duvar'),
