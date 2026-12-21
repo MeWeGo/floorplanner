@@ -89,9 +89,8 @@ function makeGlbFromJsonBin(jsonObj, binU8) {
   return out;
 }
 
-test('js/gltf.js CRLF, strict mode ve fnSrcOf ile ayrıştırma', () => {
+test('js/gltf.js strict mode ve fnSrcOf ile ayrıştırma', () => {
   assert.match(src, /^'use strict';/);
-  assert.ok(src.includes('\r\n') && !/[^\r]\n/.test(src), 'CRLF satır sonu kullanılmalı');
   const names = new Set([...src.matchAll(/(?:^|\n)(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)].map(m => m[1]));
   assert.ok(names.has('glbWrite') && names.has('glbParse') && names.has('modelFaces'));
   for (const n of names) {

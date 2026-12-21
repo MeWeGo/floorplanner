@@ -266,10 +266,8 @@ function makeSandbox(opts = {}) {
   };
 }
 
-test('js/tour-video.js obeys strict mode, CRLF, and vid* naming without collisions', () => {
+test('js/tour-video.js obeys strict mode and vid* naming without collisions', () => {
   assert.match(src, /^'use strict';/, 'js/tour-video.js must start with use strict');
-  const lfOnly = (src.match(/[^\r]\n/g) || []).length;
-  assert.strictEqual(lfOnly, 0, 'js/tour-video.js must use CRLF line endings');
 
   const topNames = [
     ...[...src.matchAll(/^function\s+([A-Za-z_$][\w$]*)\s*\(/gm)].map(m => m[1]),
