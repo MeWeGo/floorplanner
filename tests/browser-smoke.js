@@ -855,11 +855,16 @@ check('2D speed: zoom previews by transform and sharpens once it stops, unchange
     loadProject(newProject()); addRectWalls(0, 0, 600, 400);
     const o = mkFurn(BYID.sofa3, 300, 200, 0), o2 = mkFurn(BYID.sofa3, 300, 320, 0); F().furn.push(o, o2); commit(); refresh(); fit();
     const raf = () => new Promise(r => requestAnimationFrame(r)), out = {};
-    await new Promise(r => setTimeout(r, 200)); await raf(); await raf(); // let redraws queued by the setup land first
-    const wall0 = document.querySelector('#gWalls').firstElementChild, furn0 = document.querySelector('#gFurn').firstElementChild, defs0 = document.getElementById('defs').innerHTML;
-    // zoom: the next frame only moves the drawing; the layers are rebuilt once the wheel stops
-    const z0 = view.z; zoomAt(1.5, 400, 300); await raf();
-    out.zoomed = view.z > z0;
+    // zoom: the next frame only moves the drawing; the layers are rebuilt once the wheel stops. On a busy machine that frame
+    // can come after ZOOM_SETTLE, when the rebuild is right: such a try says nothing, so measure again
+    let furn0, defs0;
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, 200)); await raf(); await raf(); // let queued redraws land first
+      furn0 = document.querySelector('#gFurn').firstElementChild; defs0 = document.getElementById('defs').innerHTML;
+      const z0 = view.z; zoomAt(i % 2 ? 1 / 1.5 : 1.5, 400, 300); await raf();
+      out.zoomed = view.z !== z0;
+      if (zoomSettleT) break;
+    }
     out.previewKept = document.querySelector('#gFurn').firstElementChild === furn0 && document.getElementById('defs').innerHTML === defs0;
     out.transform = document.getElementById('world').getAttribute('transform').includes('scale(' + view.z + ')');
     await new Promise(r => setTimeout(r, 600)); await raf();
