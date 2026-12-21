@@ -108,7 +108,7 @@ function applyLangUI() {
   if ($('#b3dEye')) $('#b3dEye').title = L('Yürüme modu: tıklayıp nerede duracağını seç, göz hizasında gez (Esc: çık)', 'Walk mode: click where to stand, then walk at eye level (Esc: exit)');
   syncWalkUI();
   if ($('#lblLayer')) $('#lblLayer').textContent = L('Katman', 'Layer');
-  if ($('#b3dFloors')) $('#b3dFloors').title = L('Katları ayrı ayrı göster / gizle', 'Show / hide individual floors');
+  if ($('#b3dFloors')) $('#b3dFloors').title = L('Katları ayrı ayrı göster / gizle · 3B detay', 'Show / hide individual floors · 3D detail');
   if ($('#b3dNight')) $('#b3dNight').title = L('🌙 Gece / gündüz: gece gökyüzü, ay ışığı ve yanan lambalar (canlı gerçekçi görünüm)', '🌙 Night / day: night sky, moonlight and the lamps on (live realistic view)');
   if ($('#b3dLights')) $('#b3dLights').title = L('💡 Gündüz ışıkları: gündüz lambaları aç / kapat (varsayılan kapalı)', '💡 Daytime lights: turn lamps on / off by day (off by default)');
   if ($('#b3dLive')) $('#b3dLive').title = L('🌤 Canlı gerçekçi görünüm: gökyüzü, güneş ve gölgeyle gez / yürü (güneş: 🎨 Render stüdyosu)', '🌤 Live realistic view: orbit / walk with sky, sun and shadows (sun: 🎨 Render studio)');

@@ -92,7 +92,8 @@ function build3D(keepCam = false) {
   // detay seviyesi: çok yoğun planlarda parça kenarları/kasa/gölge detayı otomatik azaltılır
   let nObj = 0;
   P.floors.forEach(f => { if (!v3dShown(f)) return; nObj += f.walls.length * 5 + f.ops.length * 6 + f.furn.length * 8 + f.rooms.length; });
-  const det = nObj < 3000 ? 1 : 0;
+  const det = det3DFor(nObj);
+  if (!det && det3DMode() === 'auto' && !ui.det3dWarned) { ui.det3dWarned = true; toast(L('Büyük plan: 3B detayı hız için azaltıldı (☰ → 3B detay: Yüksek)', 'Large plan: 3D detail lowered for speed (☰ → 3D detail: High)')); }
   T3.det = !!det; // lamba gölgeleri yalnızca detay açıkken (#128)
 
   // #106: malzemeler, dokular ve birim geometriler build'ler arasında korunur (tema / detay değişince yenilenir);
