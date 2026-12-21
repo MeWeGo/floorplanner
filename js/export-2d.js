@@ -233,6 +233,13 @@ function qtyModal() {
   h += `</div><p class="muted" style="margin:10px 0 0">${L('Birim fiyatlar ve ürün bağlantıları (🔗＋) projeye kaydedilir. Duvar yüzeyi: oda çevresi × kat yüksekliği − odaya bakan kapı ve pencereler.', 'Unit prices and product links (🔗＋) are saved with the project. Wall surface: room perimeter × storey height − the doors and windows facing the room.')}</p>`;
   openModal(h, 'qty');
 }
+// Canlı odadan gelen değişiklik: fiyat yazılırken tablo yeniden kurulmaz (odak ve yarım sayı kaybolmasın), kutudan çıkınca yenilenir
+function qtyRefresh() {
+  const a = document.activeElement;
+  ui.qtyStale = !!(a && a.closest && a.closest('#modal [data-qty-price]'));
+  if (!ui.qtyStale) qtyModal();
+}
+$('#modal').addEventListener('focusout', () => { if (ui.modal === 'qty' && ui.qtyStale) setTimeout(() => { if (ui.modal === 'qty' && ui.qtyStale) qtyRefresh(); }, 0); });
 $('#modal').addEventListener('click', e => {
   if (ui.modal !== 'qty') return;
   const s = e.target.closest('[data-qty-scope]'); if (s) { ui.qtyAll = s.dataset.qtyScope === 'all'; qtyModal(); return; }

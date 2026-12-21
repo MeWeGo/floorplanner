@@ -31,6 +31,10 @@ Optional, zero-dependency Cloudflare Worker + Durable Objects that power:
    # -> {"online":0}
    ```
 
+### Updating
+
+Run `npx wrangler deploy` again after `worker.mjs` changes, **before** the new app version goes live. The app works with an older Worker, but a room there does not store object lists it does not know (for example `zones`, site parcel and outdoor zones): connected people see them, people who join later do not. Deploying reconnects open rooms; the app rejoins by itself.
+
 ## Furniture store (community library)
 
 The same Worker hosts the **🌐 Community** furniture store: a SQLite-backed Durable Object `FurnStore` (migration `v3` in `wrangler.toml`) behind `/store/*`. Deploying it is the same `npx wrangler deploy`; until then the app's Community tab shows an error with a Retry button.

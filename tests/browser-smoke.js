@@ -774,6 +774,43 @@ check('live room walkers: walk mode sends the walker position, peers see a perso
   if (!info.gone) throw new Error('the figure stayed after the peer stopped walking: ' + JSON.stringify(info));
 });
 
+check('live room fields: prices, location, ground and zones from another editor show at once; a price being typed is still sent', async page => {
+  const info = await page.evaluate(`(async () => {
+    const out = {}, sent = [], wait = ms => new Promise(r => setTimeout(r, ms));
+    P = newProject(); fi = 0; TEMPLATES[2].build(); loadProject(P); sel = []; commit(); refresh();
+    const fid = F().id;
+    collab.room = 'smoketest'; collab.peerId = 'me'; collab.role = 'editor';
+    collab.ws = { readyState: 1, send: m => sent.push(JSON.parse(m)), close() {} };
+    collab.lastSnap = JSON.parse(JSON.stringify(P)); collab.undoStack = []; collab.redoStack = [];
+    const patches = () => sent.filter(m => m.type === 'patch').map(m => m.patch);
+    try {
+      // location → north arrow, zones → plan
+      collabApplyRemotePatch({ meta: { site: { lat: 41, lon: 29, tz: 3, north: 40 }, ground: { kind: 'grass' } } });
+      const hud = document.querySelector('#northHud'); out.north = getComputedStyle(hud).display !== 'none' && hud.innerHTML.length > 0; out.ground = P.ground && P.ground.kind;
+      collabApplyRemotePatch({ floors: { [fid]: { k: { zones: { upsert: [{ id: 'zz1', zt: 'lawn', pts: [{ x: -300, y: -300 }, { x: 900, y: -300 }, { x: 900, y: 700 }, { x: -300, y: 700 }] }] } } } } });
+      out.zone = !!document.querySelector('#world [data-id="zz1"]');
+      // open quantities window: the other price appears
+      qtyModal(); const inputs = () => [...document.querySelectorAll('#modal [data-qty-price]')];
+      const [a, b] = inputs().map(i => i.dataset.qtyPrice), at = k => inputs().find(i => i.dataset.qtyPrice === k);
+      collabApplyRemotePatch({ meta: { qty: { prices: { [a]: 12 } } } }); out.shown = at(a).value;
+      // typing b while a changes again: focus and text stay, both prices end up in the message
+      const t = at(b); t.focus(); t.value = '7'; t.dispatchEvent(new Event('input', { bubbles: true }));
+      collabApplyRemotePatch({ meta: { qty: { prices: { [a]: 15 } } } });
+      out.typing = document.activeElement === t && t.value === '7'; sent.length = 0;
+      t.dispatchEvent(new Event('change', { bubbles: true })); t.blur(); await wait(60);
+      const p1 = patches(); out.sent = p1.length === 1 && [p1[0].meta.qty.prices[a], p1[0].meta.qty.prices[b]]; out.after = [at(a).value, at(b).value];
+      // the other one changes a again; my undo removes only my price
+      collabApplyRemotePatch({ meta: { qty: { prices: { [a]: 20, [b]: 7 } } } }); sent.length = 0; undo();
+      const p2 = patches(); out.undo = p2.length === 1 && p2[0].meta.qty.prices[a] === 20 && !(b in p2[0].meta.qty.prices); out.undoShown = [at(a).value, at(b).value];
+      closeModal();
+      collabApplyRemotePatch({ meta: { site: { __del: true } } }); out.northGone = getComputedStyle(hud).display === 'none' || !hud.innerHTML;
+    } finally { closeModal(); collab.ws = null; collabLeave(true); }
+    return out;
+  })()`);
+  const want = { north: true, ground: 'grass', zone: true, shown: '12', typing: true, sent: [15, 7], after: ['15', '7'], undo: true, undoShown: ['20', ''], northGone: true };
+  if (JSON.stringify(info) !== JSON.stringify(want)) throw new Error(JSON.stringify(info));
+});
+
 check('2D speed: zoom previews by transform and sharpens once it stops, unchanged layers are not re-parsed, a sparse grid has no giant tiles', async page => {
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
