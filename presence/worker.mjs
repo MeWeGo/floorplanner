@@ -241,7 +241,8 @@ export class PresenceRoom extends DurableObject {
 }
 
 const COLLAB_COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#0d9488'];
-const COLLAB_ARR_KEYS = ['walls', 'ops', 'furn', 'rooms', 'slabs', 'voids', 'sections', 'axes', 'dims', 'texts', 'sketches', 'drafts'];
+// Object lists of a floor: keep in step with COLLAB_ARR_KEYS in js/core.js (tests/collab.test.js compares them)
+const COLLAB_ARR_KEYS = ['walls', 'ops', 'furn', 'rooms', 'slabs', 'voids', 'zones', 'sections', 'axes', 'dims', 'texts', 'sketches', 'drafts'];
 const COLLAB_MAX_MSG = 2 * 1024 * 1024;
 const COLLAB_MAX_ASSET = 400 * 1024;
 const COLLAB_ABC = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -267,7 +268,7 @@ function collabSafeEq(a, b) {
 
 function collabBlankFloor(id) {
   return {
-    id, name: '', walls: [], ops: [], furn: [], rooms: [], slabs: [], voids: [],
+    id, name: '', walls: [], ops: [], furn: [], rooms: [], slabs: [], voids: [], zones: [],
     sections: [], axes: [], dims: [], texts: [], sketches: [], drafts: [], groups: [],
     slabFloor: 'none', slabColor: null,
   };

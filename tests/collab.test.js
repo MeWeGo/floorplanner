@@ -3,13 +3,13 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { read, markerBlock, fnSrcOf } = require('./helpers/repo');
+const { read, markerBlock, fnSrcOf, constLineOf } = require('./helpers/repo');
 
 const workerSrc = read('presence/worker.mjs');
 const appSrc = read('app.js');
 
 /* ---------- Collab worker sandbox ---------- */
-function makeCollabWorkerEnv(allowedOrigins = 'https://mewego.github.io') {
+function makeCollabWorkerEnv(allowedOrigins = 'https://mewego.github.io', code = workerSrc) {
   class MockSocket {
     constructor() {
       this.readyState = 1;
@@ -50,7 +50,7 @@ function makeCollabWorkerEnv(allowedOrigins = 'https://mewego.github.io') {
     async text() { return this.body == null ? '' : String(this.body); }
   }
 
-  const transformed = workerSrc
+  const transformed = code
     .replace(/^\s*import\s+\{\s*STORE_SEED\s*\}\s+from\s+['"]\.\/store-seed\.mjs['"];\s*/m, '')
     .replace(/^\s*import\s+\{\s*DurableObject\s*\}\s+from\s+['"]cloudflare:workers['"];\s*/m, '')
     .replace(/\bexport\s+class\s+/g, 'class ')
@@ -94,7 +94,7 @@ function makeCollabWorkerEnv(allowedOrigins = 'https://mewego.github.io') {
 
 function makeDiffEnv() {
   const block = markerBlock(appSrc, 'COLLAB-DIFF');
-  return new Function(`${block}\nreturn { collabDiff, collabApply, collabInvert };`)();
+  return new Function(`${block}\nreturn { collabDiff, collabApply, collabInvert, collabRebaseMeta, collabRoomSnap };`)();
 }
 
 function makeClientCollabEnv(loc = { protocol: 'https:', hostname: 'mewego.github.io', search: '' }) {
@@ -594,4 +594,147 @@ test('Walk avatars: CollabRoom initializes walk: null and validates/clamps/broad
   assert.ok(JSON.parse(sockets[1].sent.at(-1)).peer.walk !== null);
   await room.webSocketMessage(sockets[0], JSON.stringify({ type: 'presence', walk: null }));
   assert.strictEqual(JSON.parse(sockets[1].sent.at(-1)).peer.walk, null);
+});
+
+/* ---------- Every shared field reaches the others (qty, site, ground, zones) ---------- */
+/** Two editors in one real CollabRoom; edit(i, fn) sends the diff and applies what the other one receives. */
+async function pairInRoom(name, code) {
+  const { worker, env, roomFor } = makeCollabWorkerEnv(undefined, code);
+  const { collabDiff, collabApply, collabInvert } = makeDiffEnv();
+  const join = q => worker.fetch(new Request('https://x.example/collab/' + name + (q || ''), {
+    headers: { Upgrade: 'websocket', Origin: 'https://mewego.github.io' },
+  }), env);
+  const copy = o => JSON.parse(JSON.stringify(o));
+  await join();
+  const { room, sockets } = roomFor(name);
+  await room.webSocketMessage(sockets[0], JSON.stringify({ type: 'seed', state: baseProject() }));
+  await join('?k=' + JSON.parse(sockets[0].sent[0]).editKey);
+  const docs = [baseProject(), baseProject()];
+  const send = async (i, patch) => {
+    await room.webSocketMessage(sockets[i], JSON.stringify({ type: 'patch', patch }));
+    const got = JSON.parse(sockets[1 - i].sent.at(-1));
+    assert.strictEqual(got.type, 'patch');
+    collabApply(docs[1 - i], got.patch);
+  };
+  return {
+    room, docs, join, sockets,
+    async edit(i, fn) {
+      const prev = copy(docs[i]); fn(docs[i]);
+      const patch = collabDiff(prev, docs[i]);
+      assert.ok(patch, 'the edit must produce a patch');
+      await send(i, patch);
+      return collabInvert(prev, patch);
+    },
+    async undo(i, inv) { collabApply(docs[i], inv); await send(i, inv); },
+  };
+}
+const ZONE = { id: 'z1', zt: 'lawn', pts: [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 500, y: 400 }] };
+const SHARED_FIELDS = {
+  qty: { get: p => p.qty, set: p => { p.qty = { prices: { 'fin:wood': 45 }, links: { 'fin:wood': 'https://shop.example/a' } }; }, change: p => { p.qty.prices['fin:wood'] = 50; }, clear: p => { delete p.qty; }, empty: undefined },
+  site: { get: p => p.site, set: p => { p.site = { lat: 41, lon: 29, tz: 3, north: 15 }; }, change: p => { p.site.north = 90; p.site.dst = 'eu'; }, clear: p => { delete p.site; }, empty: undefined },
+  ground: { get: p => p.ground, set: p => { p.ground = { kind: 'grass', tp: [{ x: 0, y: 0, z: 40 }] }; }, change: p => { p.ground.tp.push({ x: 900, y: 0, z: -20 }); }, clear: p => { delete p.ground; }, empty: undefined },
+  zones: { get: p => p.floors[0].zones, set: p => { p.floors[0].zones = [JSON.parse(JSON.stringify(ZONE))]; }, change: p => { p.floors[0].zones[0].pts[1].x = 800; }, clear: p => { p.floors[0].zones = []; }, empty: [] },
+};
+for (const [key, f] of Object.entries(SHARED_FIELDS)) {
+  test('live room syncs ' + key + ': set, change, clear, undo, both ways and for late joiners', async () => {
+    const r = await pairInRoom('room_' + key + '_1');
+    const same = () => {
+      assert.deepStrictEqual(f.get(r.docs[1]), f.get(r.docs[0]));
+      assert.deepStrictEqual(f.get(r.room.state), f.get(r.docs[0]));
+    };
+    await r.edit(0, f.set); same(); assert.ok(f.get(r.docs[1]));
+    const before = JSON.parse(JSON.stringify(f.get(r.docs[0])));
+    const inv = await r.edit(1, f.change); same(); assert.notDeepStrictEqual(f.get(r.docs[0]), before);
+    await r.undo(1, inv); same(); assert.deepStrictEqual(f.get(r.docs[0]), before);
+    const invClear = await r.edit(0, f.clear); same(); assert.deepStrictEqual(f.get(r.docs[1]), f.empty);
+    await r.undo(0, invClear); same(); assert.deepStrictEqual(f.get(r.docs[1]), before);
+    await r.join('?v=' + r.room.viewToken);
+    assert.deepStrictEqual(f.get(JSON.parse(r.sockets.at(-1).sent[0]).state), before);
+  });
+}
+
+test('zones merge per object, and a deleted floor comes back with its zones', async () => {
+  const r = await pairInRoom('room_zones_2');
+  const inv = await r.edit(0, p => { p.floors[0].zones = [{ ...ZONE }]; });
+  await r.edit(1, p => { p.floors[0].zones.push({ ...ZONE, id: 'z2', zt: 'path' }); });
+  await r.undo(0, inv);
+  assert.deepStrictEqual(r.docs[1].floors[0].zones.map(z => z.id), ['z2']);
+  assert.deepStrictEqual(r.room.state.floors[0].zones.map(z => z.id), ['z2']);
+  const invDel = await r.edit(0, p => { p.floors = [{ ...p.floors[0], id: 'f2', zones: [] }]; });
+  await r.undo(0, invDel);
+  assert.deepStrictEqual(r.docs[1].floors.map(x => [x.id, x.zones.map(z => z.id)]), [['f1', ['z2']]]);
+});
+
+test('no object list or shared project field is missing from the live room', () => {
+  const list = (src, name) => new Function(constLineOf(src, name) + '; return ' + name)();
+  const kinds = Object.keys(list(appSrc, 'KINDS')).sort();
+  assert.deepStrictEqual([...list(appSrc, 'COLLAB_ARR_KEYS')].sort(), kinds);
+  assert.deepStrictEqual([...list(workerSrc, 'COLLAB_ARR_KEYS')].sort(), kinds);
+  const meta = list(appSrc, 'COLLAB_META_KEYS');
+  // every field normalizeProject() cleans is either shared or listed here on purpose
+  const local = ['id', 'v', 'floors', 'group' /* own project list */, 'bg' /* sent as an asset */];
+  const used = new Set([...fnSrcOf(appSrc, 'normalizeProject').matchAll(/\bP\.([a-zA-Z]+)\b/g)].map(m => m[1]));
+  for (const k of ['qty', 'site', 'ground']) used.add(k); // cleaned by cleanQty / cleanSite / cleanGround
+  assert.deepStrictEqual([...used].filter(k => !meta.includes(k) && !local.includes(k)), []);
+});
+
+test('an old worker without zones still relays them to everyone in the room', async () => {
+  const old = workerSrc.replace("'voids', 'zones', 'sections'", "'voids', 'sections'");
+  assert.notStrictEqual(old, workerSrc);
+  const r = await pairInRoom('room_oldworker', old);
+  await r.edit(0, p => { SHARED_FIELDS.zones.set(p); SHARED_FIELDS.qty.set(p); });
+  assert.deepStrictEqual(r.docs[1].floors[0].zones, [ZONE]);
+  assert.deepStrictEqual(r.room.state.qty, r.docs[0].qty); // project fields are generic on the server
+  await r.edit(1, p => { p.floors[0].walls[0].b.x = 500; });
+  assert.strictEqual(r.room.state.floors[0].walls[0].b.x, 500);
+});
+
+test('undo of a project field keeps what others entered later in the same field', () => {
+  const { collabDiff, collabApply, collabInvert, collabRebaseMeta } = makeDiffEnv();
+  const copy = o => JSON.parse(JSON.stringify(o));
+  const p0 = baseProject(), p1 = copy(p0);
+  p1.qty = { prices: { a: 10 } }; p1.site = { lat: 41, lon: 29, tz: 3 };
+  const patch = collabDiff(p0, p1), inv = collabInvert(p0, patch);
+  const now = copy(p1); now.qty.prices.b = 7; now.qty.links = { b: 'https://shop.example/b' }; now.site.north = 30; // another user, later
+  const undo = collabRebaseMeta(now, patch.meta, inv);
+  assert.deepStrictEqual(undo.meta, { qty: { prices: { b: 7 }, links: { b: 'https://shop.example/b' } }, site: { north: 30 } });
+  collabApply(now, undo);
+  collabApply(now, collabRebaseMeta(now, inv.meta, patch)); // redo
+  assert.deepStrictEqual(now.qty.prices, { a: 10, b: 7 });
+  assert.deepStrictEqual([now.site.lat, now.site.north], [41, 30]);
+  // nobody else touched it: exactly the plain inverse, and the field disappears again
+  const alone = copy(p1), back = collabRebaseMeta(alone, patch.meta, inv);
+  assert.deepStrictEqual(back, inv);
+  collabApply(alone, back); assert.deepStrictEqual(alone, p0);
+  // lists are replaced whole; hostile keys are ignored
+  const g = { ground: { tp: [1, 2, 3], kind: 'grass' } };
+  assert.deepStrictEqual(collabRebaseMeta(g, { ground: { tp: [1, 2] } }, { meta: { ground: { tp: [1] } } }).meta.ground, { tp: [1], kind: 'grass' });
+  collabRebaseMeta({ qty: { x: 1 } }, {}, JSON.parse('{"meta":{"qty":{"__proto__":{"bad":1}},"__proto__":{"bad":1}}}'));
+  assert.strictEqual({}.bad, undefined);
+});
+
+test('a remote edit does not mark my uncommitted changes as sent', () => {
+  const { collabDiff, collabApply, collabRoomSnap } = makeDiffEnv();
+  const copy = o => JSON.parse(JSON.stringify(o));
+  const base = baseProject(); base.floors[0].walls.push({ ...copy(base.floors[0].walls[0]), id: 'w2' });
+  base.floors.push({ ...copy(base.floors[0]), id: 'f2', walls: [] });
+  // what the room holds after `patch`, and what my next commit then sends
+  const run = (mine, patch) => {
+    const P = copy(base); mine(P);
+    const pending = collabDiff(base, P);
+    collabApply(P, patch);
+    const room = collabRoomSnap(base, P, pending, patch);
+    assert.deepStrictEqual(room, collabApply(copy(base), patch));
+    return collabDiff(room, P);
+  };
+  const h = (id, v) => ({ ...copy(base.floors[0].walls.find(w => w.id === id)), h: v });
+  const type = P => { P.floors[0].walls[0].h = 300; };
+  const other = { meta: { name: 'Renamed' }, floors: { f1: { k: { walls: { upsert: [h('w2', 333)] } } } } };
+  assert.deepStrictEqual(run(type, other), { floors: { f1: { k: { walls: { upsert: [h('w1', 300)] } } } } });
+  assert.deepStrictEqual(run(P => { P.floors[0].wallH = 310; P.site = { north: 5 }; }, other), { meta: { site: { north: 5 } }, floors: { f1: { meta: { wallH: 310 } } } });
+  assert.strictEqual(run(() => { }, other), null);
+  // the same wall changed, my wall or my floor deleted by the other one: nothing of mine is left to send
+  assert.strictEqual(run(type, { floors: { f1: { k: { walls: { upsert: [h('w1', 280)] } } } } }), null);
+  assert.strictEqual(run(type, { floors: { f1: { k: { walls: { remove: ['w1'] } } } } }), null);
+  assert.strictEqual(run(type, { floors: { f1: { remove: true } }, floorOrder: ['f2'] }), null);
 });

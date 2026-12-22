@@ -774,17 +774,97 @@ check('live room walkers: walk mode sends the walker position, peers see a perso
   if (!info.gone) throw new Error('the figure stayed after the peer stopped walking: ' + JSON.stringify(info));
 });
 
+check('live room fields: prices, location, ground and zones from another editor show at once; a price being typed is still sent', async page => {
+  const info = await page.evaluate(`(async () => {
+    const out = {}, sent = [], wait = ms => new Promise(r => setTimeout(r, ms));
+    dispatchEvent(new PointerEvent('pointerdown')); await wait(400); // a press whose release never arrives must not block the refresh
+    P = newProject(); fi = 0; TEMPLATES[2].build(); loadProject(P); sel = []; commit(); refresh();
+    const fid = F().id;
+    collab.room = 'smoketest'; collab.peerId = 'me'; collab.role = 'editor';
+    collab.ws = { readyState: 1, send: m => sent.push(JSON.parse(m)), close() {} };
+    collab.lastSnap = JSON.parse(JSON.stringify(P)); collab.undoStack = []; collab.redoStack = [];
+    const patches = () => sent.filter(m => m.type === 'patch').map(m => m.patch);
+    try {
+      // location → north arrow, zones → plan
+      collabApplyRemotePatch({ meta: { site: { lat: 41, lon: 29, tz: 3, north: 40 }, ground: { kind: 'grass' } } });
+      const hud = document.querySelector('#northHud'); out.north = getComputedStyle(hud).display !== 'none' && hud.innerHTML.length > 0; out.ground = P.ground && P.ground.kind;
+      collabApplyRemotePatch({ floors: { [fid]: { k: { zones: { upsert: [{ id: 'zz1', zt: 'lawn', pts: [{ x: -300, y: -300 }, { x: 900, y: -300 }, { x: 900, y: 700 }, { x: -300, y: 700 }] }] } } } } });
+      out.zone = !!document.querySelector('#world [data-id="zz1"]');
+      // open quantities window: the other price appears
+      qtyModal(); const inputs = () => [...document.querySelectorAll('#modal [data-qty-price]')];
+      const [a, b] = inputs().map(i => i.dataset.qtyPrice), at = k => inputs().find(i => i.dataset.qtyPrice === k);
+      collabApplyRemotePatch({ meta: { qty: { prices: { [a]: 12 } } } }); out.shown = at(a).value;
+      // typing b while a changes again: focus and text stay, both prices end up in the message
+      const t = at(b); t.focus(); t.value = '7'; t.dispatchEvent(new Event('input', { bubbles: true }));
+      collabApplyRemotePatch({ meta: { qty: { prices: { [a]: 15 } } } });
+      out.typing = document.activeElement === t && t.value === '7'; sent.length = 0;
+      t.dispatchEvent(new Event('change', { bubbles: true })); t.blur(); await wait(60);
+      const p1 = patches(); out.sent = p1.length === 1 && [p1[0].meta.qty.prices[a], p1[0].meta.qty.prices[b]]; out.after = [at(a).value, at(b).value];
+      // the other one changes a again; my undo removes only my price
+      collabApplyRemotePatch({ meta: { qty: { prices: { [a]: 20, [b]: 7 } } } }); sent.length = 0; undo();
+      const p2 = patches(); out.undo = p2.length === 1 && p2[0].meta.qty.prices[a] === 20 && !(b in p2[0].meta.qty.prices); out.undoShown = [at(a).value, at(b).value];
+      closeModal();
+      collabApplyRemotePatch({ meta: { site: { __del: true } } }); out.northGone = getComputedStyle(hud).display === 'none' || !hud.innerHTML;
+    } finally { closeModal(); collab.ws = null; collabLeave(true); }
+    return out;
+  })()`);
+  const want = { north: true, ground: 'grass', zone: true, shown: '12', typing: true, sent: [15, 7], after: ['15', '7'], undo: true, undoShown: ['20', ''], northGone: true };
+  if (JSON.stringify(info) !== JSON.stringify(want)) throw new Error(JSON.stringify(info));
+});
+
+check('live room: a value being typed in the side panel survives a remote edit, keeps its focus and is sent', async page => {
+  const info = await page.evaluate(`(async () => {
+    const out = {}, sent = [], wait = ms => new Promise(r => setTimeout(r, ms));
+    closeModal(); loadProject(newProject()); addRectWalls(0, 0, 600, 400); sel = []; commit();
+    const [w, w2] = F().walls.map(x => x.id), fid = F().id; sel = [w]; refresh();
+    collab.room = 'smoketest'; collab.peerId = 'me'; collab.role = 'editor';
+    collab.ws = { readyState: 1, send: m => sent.push(JSON.parse(m)), close() {} };
+    collab.lastSnap = JSON.parse(JSON.stringify(P)); collab.undoStack = []; collab.redoStack = [];
+    const box = () => document.querySelector('#props [data-k="wall"][data-p="h"]');
+    const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const walls = () => sent.filter(m => m.type === 'patch').map(m => { const k = m.patch.floors && m.patch.floors[fid].k; return k && k.walls ? k.walls.upsert.map(o => [o.id === w ? 'mine' : 'other', o.h]) : 'none'; });
+    const remote = (id, h) => ({ floors: { [fid]: { k: { walls: { upsert: [{ ...JSON.parse(JSON.stringify(find(id).o)), h }] } } } } });
+    try {
+      const t = box(); t.focus(); type(t, '300');
+      collabApplyRemotePatch({ meta: { name: 'Renamed' } }); collabApplyRemotePatch(remote(w2, 333));
+      out.kept = document.activeElement === t && t.isConnected && t.value === '300'; out.other = find(w2).o.h;
+      type(t, '305'); t.dispatchEvent(new Event('change', { bubbles: true })); await wait(40); out.sent = walls();
+      // the other one changes my wall while I type: what I finish typing wins and is sent
+      sent.length = 0; const t2 = box(); t2.focus(); type(t2, '310'); collabApplyRemotePatch(remote(w, 280));
+      t2.dispatchEvent(new Event('change', { bubbles: true })); await wait(40); out.same = walls(); out.final = find(w).o.h;
+      // not typing: the panel follows the remote edit; my wall removed: the panel lets go of it
+      document.activeElement.blur(); await wait(40); collabApplyRemotePatch(remote(w, 290)); out.follows = box().value;
+      box().focus(); collabApplyRemotePatch({ floors: { [fid]: { k: { walls: { remove: [w] } } } } }); out.removed = !box() && !sel.length;
+      // leaving the box by a click on a panel button: the late panel refresh must not swallow the click
+      sel = [w2]; refresh(); box().focus(); collabApplyRemotePatch({ meta: { name: 'Again' } }); out.stale = ui.propsStale;
+      const lock = document.querySelector('#props [data-act="lock"]') || [...document.querySelectorAll('#props [data-act]')].find(b => b.offsetWidth && /🔒|🔓/.test(b.textContent));
+      const r = lock.getBoundingClientRect(); out.at = [r.x + r.width / 2, r.y + r.height / 2]; window.__w2 = w2;
+    } catch (e) { out.err = String(e); }
+    return out;
+  })()`);
+  const at = info.at; delete info.at;
+  if (at) for (const type of ['mousePressed', 'mouseReleased']) { await page.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 }); await sleep(120); }
+  info.clicked = await page.evaluate(`(() => { const r = !!find(window.__w2).o.lock && !ui.propsStale; collab.ws = null; collabLeave(true); return r; })()`);
+  const want = { kept: true, other: 333, sent: [[['mine', 305]]], same: [[['mine', 310]]], final: 310, follows: '290', removed: true, stale: true, clicked: true };
+  if (JSON.stringify(info) !== JSON.stringify(want)) throw new Error(JSON.stringify(info));
+});
+
 check('2D speed: zoom previews by transform and sharpens once it stops, unchanged layers are not re-parsed, a sparse grid has no giant tiles', async page => {
   const r = await page.evaluate(`(async () => {
     show3D(false); closeModal();
     loadProject(newProject()); addRectWalls(0, 0, 600, 400);
     const o = mkFurn(BYID.sofa3, 300, 200, 0), o2 = mkFurn(BYID.sofa3, 300, 320, 0); F().furn.push(o, o2); commit(); refresh(); fit();
     const raf = () => new Promise(r => requestAnimationFrame(r)), out = {};
-    await new Promise(r => setTimeout(r, 200)); await raf(); await raf(); // let redraws queued by the setup land first
-    const wall0 = document.querySelector('#gWalls').firstElementChild, furn0 = document.querySelector('#gFurn').firstElementChild, defs0 = document.getElementById('defs').innerHTML;
-    // zoom: the next frame only moves the drawing; the layers are rebuilt once the wheel stops
-    const z0 = view.z; zoomAt(1.5, 400, 300); await raf();
-    out.zoomed = view.z > z0;
+    // zoom: the next frame only moves the drawing; the layers are rebuilt once the wheel stops. On a busy machine that frame
+    // can come after ZOOM_SETTLE, when the rebuild is right: such a try says nothing, so measure again
+    let furn0, defs0;
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, 200)); await raf(); await raf(); // let queued redraws land first
+      furn0 = document.querySelector('#gFurn').firstElementChild; defs0 = document.getElementById('defs').innerHTML;
+      const z0 = view.z; zoomAt(i % 2 ? 1 / 1.5 : 1.5, 400, 300); await raf();
+      out.zoomed = view.z !== z0;
+      if (zoomSettleT) break;
+    }
     out.previewKept = document.querySelector('#gFurn').firstElementChild === furn0 && document.getElementById('defs').innerHTML === defs0;
     out.transform = document.getElementById('world').getAttribute('transform').includes('scale(' + view.z + ')');
     await new Promise(r => setTimeout(r, 600)); await raf();

@@ -1706,11 +1706,39 @@ async function migrateLegacyStorage() {
 }
 
 /* COLLAB-DIFF:BEGIN — nesne düzeyinde fark, uygulama ve kişi bazlı geri alma */
-const COLLAB_META_KEYS = ['name', 'grid', 'gridType', 'wallT', 'wallH', 'activeLayer', 'layers', 'lw', 'lib', 'textures'];
+const COLLAB_META_KEYS = ['name', 'grid', 'gridType', 'wallT', 'wallH', 'activeLayer', 'layers', 'lw', 'lib', 'textures', 'qty', 'site', 'ground'];
 const COLLAB_FLOOR_META = ['name', 'slabFloor', 'slabColor', 'wallH', 'lvl', 'glass', 'noSlab', 'groups'];
-const COLLAB_ARR_KEYS = ['walls', 'ops', 'furn', 'rooms', 'slabs', 'voids', 'sections', 'axes', 'dims', 'texts', 'sketches', 'drafts'];
+const COLLAB_ARR_KEYS = ['walls', 'ops', 'furn', 'rooms', 'slabs', 'voids', 'zones', 'sections', 'axes', 'dims', 'texts', 'sketches', 'drafts'];
 const collabClone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const collabEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const collabVal = v => (v && typeof v === 'object' && v.__del ? undefined : v);
+
+/* Proje alanları bütün değer olarak gider ({ prices: {…} } gibi). from → to farkını cur üstüne işler: başkasının aynı alandaki
+   öteki anahtarlara yaptığı değişiklik kalır. Diziler ve tekil değerler bütün olarak to olur. */
+function collabMerge3(cur, from, to) {
+  if (collabEq(cur, from)) return to;
+  const map = v => v === undefined || (v && typeof v === 'object' && !Array.isArray(v));
+  if (!map(cur) || !map(from) || !map(to)) return to;
+  const a = from || {}, b = to || {}, out = Object.assign({}, cur);
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype' || collabEq(a[k], b[k])) continue;
+    const m = collabMerge3(out[k], a[k], b[k]);
+    if (m === undefined) delete out[k]; else out[k] = m;
+  }
+  return to === undefined && !Object.keys(out).length ? undefined : out;
+}
+
+// Yamanın proje alanlarını proj'un şimdiki değeriyle birleştirir; fromMeta = yamanın dayandığı değerler
+function collabRebaseMeta(proj, fromMeta, patch) {
+  if (!patch || !patch.meta || typeof patch.meta !== 'object') return patch;
+  const meta = {};
+  for (const [k, v] of Object.entries(patch.meta)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const m = collabMerge3(proj[k], collabVal((fromMeta || {})[k]), collabVal(v));
+    meta[k] = m === undefined ? { __del: true } : collabClone(m);
+  }
+  return Object.assign({}, patch, { meta });
+}
 
 function collabDiff(prev, next) {
   if (!prev || !next) return null;
@@ -1768,7 +1796,7 @@ function collabDiff(prev, next) {
 
 function collabBlankFloor(id) {
   return {
-    id, name: '', walls: [], ops: [], furn: [], rooms: [], slabs: [], voids: [],
+    id, name: '', walls: [], ops: [], furn: [], rooms: [], slabs: [], voids: [], zones: [],
     sections: [], axes: [], dims: [], texts: [], sketches: [], drafts: [], groups: [],
     slabFloor: 'none', slabColor: null,
   };
@@ -1905,6 +1933,14 @@ function collabInvert(prev, patch) {
     if (!addedOnly || restoreOrder) inv.floorOrder = pFloors.map(f => f.id);
   }
   return Object.keys(inv).length ? inv : null;
+}
+/* Gelen yamadan sonra odadaki durum: cur (yama uygulanmış P) içinden henüz commit edilmemiş kendi değişikliklerim (pending =
+   collabDiff(base, P)) çıkarılır. Çıkarılmazsa sonraki commit fark görmez ve yazılmakta olan değer odaya hiç gitmez. */
+function collabRoomSnap(base, cur, pending, patch) {
+  const snap = collabClone(cur);
+  if (!pending) return snap;
+  collabApply(snap, collabInvert(base, pending));
+  return collabApply(snap, patch); // aynı nesneye / alana gelen değişiklik geri kalır
 }
 /* COLLAB-DIFF:END */
 

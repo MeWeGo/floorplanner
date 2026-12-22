@@ -429,8 +429,9 @@ function collabOnCommit(serialized) {
   collabSyncAssetsAfterCommit();
 }
 
-function collabApplyStep(stepPatch) {
+function collabApplyStep(stepPatch, from) {
   if (!stepPatch) return;
+  stepPatch = collabRebaseMeta(P, from && from.meta, stepPatch); // geri alma başkasının sonradan girdiği fiyatı / konumu silmez
   collab.applying = true;
   try {
     collabApply(P, stepPatch); terrRev++;
@@ -447,6 +448,7 @@ function collabApplyStep(stepPatch) {
     autosave();
     updateUndo();
     if (ui.view3d && T3) schedBuild3D();
+    collabRefreshOpen(stepPatch);
   } finally {
     collab.applying = false;
   }
@@ -456,15 +458,45 @@ function collabUndo() {
   if (!collab.room || collab.role !== 'editor' || !collab.undoStack.length) return;
   const step = collab.undoStack.pop();
   collab.redoStack.push(step);
-  collabApplyStep(step.inv);
+  collabApplyStep(step.inv, step.patch);
 }
 
 function collabRedo() {
   if (!collab.room || collab.role !== 'editor' || !collab.redoStack.length) return;
   const step = collab.redoStack.pop();
   collab.undoStack.push(step);
-  collabApplyStep(step.patch);
+  collabApplyStep(step.patch, step.inv);
 }
+
+// refresh()'in yenilemedikleri: konumdan gelen güneş ve açık metraj penceresi
+function collabRefreshOpen(patch) {
+  if (patch && patch.meta && 'site' in patch.meta) siteChanged();
+  if (ui.modal === 'qty') qtyRefresh();
+}
+
+// Kutudan çıkış bir tıklamayla olduysa yenileme tıklamadan sonra yapılır (yoksa basılan düğme elin altından kayar)
+// Odak basışla aynı anda değişir: yalnızca yeni basış sayılır; bırakma olayı kaçarsa (pencere dışı) en geç 1 sn sonra yenilenir
+let ptrDownAt = -Infinity;
+addEventListener('pointerdown', () => { ptrDownAt = performance.now(); }, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { ptrDownAt = -Infinity; }, true);
+function afterPointer(fn) {
+  if (performance.now() - ptrDownAt > 300) { setTimeout(fn, 0); return; }
+  let tm = 0;
+  const go = () => { clearTimeout(tm); removeEventListener('pointerup', go, true); removeEventListener('pointercancel', go, true); setTimeout(fn, 0); };
+  addEventListener('pointerup', go, true); addEventListener('pointercancel', go, true); tm = setTimeout(go, 1000);
+}
+
+// Yan panelde bir değer yazılıyor mu? (o sırada panel yeniden kurulursa kutu, odak ve yarım değer kaybolur)
+const propsTyping = () => { const a = document.activeElement; return !!(a && a.closest && a.closest('#props') && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')); };
+// Uzaktan gelen değişiklikten sonra refresh(): panel yazma bitince yenilenir. Seçim değiştiyse (nesne silindi) hemen.
+function collabRefresh(selGone) {
+  ui.propsStale = !selGone && propsTyping();
+  if (!ui.propsStale) { refresh(); return; }
+  render(); renderFloors(); updateTools(); syncLayerUI();
+}
+$('#props').addEventListener('focusout', () => {
+  if (ui.propsStale) afterPointer(() => { if (ui.propsStale && !propsTyping()) { ui.propsStale = false; renderProps(); } });
+});
 
 function collabApplyRemotePatch(patch) {
   if (!patch) return;
@@ -472,19 +504,21 @@ function collabApplyRemotePatch(patch) {
   const news = noteNews(P, patch); // başkasının yeni yorumu / yanıtı → bildirim
   collab.applying = true;
   try {
-    collabApply(P, patch); terrRev++;
+    const base = collab.lastSnap, pending = base && collabDiff(base, P), nSel = sel.length;
+    collabApply(P, collabRebaseMeta(P, base, patch)); terrRev++;
     normalizeProject(P);
     ensureTextures(P);
     fi = clamp(fi, 0, P.floors.length - 1);
     sel = sel.filter(id => find(id));
     $('#pname').value = P.name;
     syncGridUI();
-    collab.lastSnap = JSON.parse(JSON.stringify(P));
-    refresh();
+    collab.lastSnap = collabRoomSnap(base, P, pending, patch);
+    collabRefresh(sel.length !== nSel);
     buildLib();
     autosave();
     updateUndo();
     if (ui.view3d && T3) schedBuild3D();
+    collabRefreshOpen(patch);
     collabRequestMissingAssets(false);
   } finally {
     collab.applying = false;
