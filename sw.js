@@ -8,7 +8,7 @@
 'use strict';
 const BUILD = '__BUILD__';
 const CACHE = 'fp-' + BUILD;
-const SHELL = ['./', 'index.html', 'js/core.js', 'js/plan-svg.js', 'js/parts-engine.js', 'js/ifc-import.js', 'js/dxf-import.js', 'js/dxf-export.js', 'js/plan-tools.js', 'js/interaction.js', 'js/panel.js', 'js/library.js', 'js/edit.js', 'js/dialogs-ai.js', 'js/bim-sync.js', 'js/collab.js', 'js/export-2d.js', 'js/render3d.js', 'js/furniture-studio.js', 'js/view3d.js', 'js/models3d.js', 'js/scene3d.js', 'js/boot.js', 'style.css', 'privacy.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+const SHELL = ['./', 'index.html', 'js/core.js', 'js/plan-svg.js', 'js/parts-engine.js', 'js/ifc-import.js', 'js/dxf-import.js', 'js/dxf-export.js', 'js/plan-tools.js', 'js/interaction.js', 'js/panel.js', 'js/library.js', 'js/edit.js', 'js/dialogs-ai.js', 'js/bim-sync.js', 'js/collab.js', 'js/notes.js', 'js/plan-check.js', 'js/export-2d.js', 'js/render3d.js', 'js/furniture-studio.js', 'js/view3d.js', 'js/tour-video.js', 'js/gltf.js', 'js/models3d.js', 'js/scene3d.js', 'js/boot.js', 'style.css', 'privacy.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const CDN = [
   'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
   'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',
@@ -59,7 +59,7 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const c = await caches.open(CACHE);
       const hit = await c.match(req.url);
-      if (hit) return hit;
+      if (hit && !(hit.type === 'opaque' && req.mode === 'cors')) return hit; // the scripts carry an SRI hash: the browser rejects an opaque copy
       try { const r = await fetch(req); if (r.ok || r.type === 'opaque') c.put(req.url, r.clone()); return r; }
       catch (err) { return new Response('', { status: 504, statusText: 'offline' }); }
     })());

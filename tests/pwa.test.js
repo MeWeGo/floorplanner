@@ -28,3 +28,9 @@ test('the worker caches exactly the CDN scripts the page loads', () => {
   assert.deepStrictEqual([...scripts].sort(), [...cdn].sort());
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
 });
+
+test('every CDN script is pinned with an integrity hash', () => {
+  const tags = html.match(/<script src="https:[^>]*>/g) || [];
+  assert.ok(tags.length > 0);
+  for (const t of tags) assert.match(t, / integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous">$/, t);
+});

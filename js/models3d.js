@@ -538,6 +538,7 @@ function roof3D(g, o, C) {
 }
 function furn3D(g, o, C) {
   if (Array.isArray(o.parts) && o.parts.length) return parts3D(g, o, C); // çok parçalı mobilya (parts şeması v1)
+  const gm = o.mdl && modelOf(o); if (gm) return model3D(g, o, C, gm); // içe aktarılan 3B model (js/gltf.js)
   const { box, cyl, sph } = C, ed = C.det;
   const w = o.w, d = o.d, h = o.h, col = o.color || '#cbd5e1';
   const sh = t => shade(col, t);

@@ -49,7 +49,7 @@ function cvDbl(e) {
     const t = e.target.closest('[data-id]'); const o = t && find(t.dataset.id);
     if (o && o.kind === 'room') askText(L('Oda adı', 'Room name'), o.o.name).then(n => { if (n) { o.o.name = n; commit(); refresh(); } });
     else if (o && (o.kind === 'slab' || o.kind === 'void' || o.kind === 'zone')) askText(L('Ad', 'Name'), o.o.name || '').then(n => { if (n != null) { o.o.name = n; commit(); refresh(); } });
-    else if (o && o.kind === 'text') askText(L('Metin', 'Text'), o.o.text).then(n => { if (n) { o.o.text = n; commit(); refresh(); } });
+    else if (o && o.kind === 'text') askText(o.o.note ? L('Yorum', 'Comment') : L('Metin', 'Text'), o.o.text).then(n => { if (n) { o.o.text = n; commit(); refresh(); } });
   }
 }
 cv.addEventListener('dblclick', cvDbl);
@@ -1163,6 +1163,7 @@ function cvDown(e) {
       render(); return;
     }
     case 'text': { const sp = ui.snap ? snapToGrid(raw) : raw; const t = { id: uid(), x: sp.x, y: sp.y, text: L('Metin', 'Text'), size: 24, color: '#1e293b', rot: 0 }; f.texts.push(t); sel = [t.id]; commit(); setTool('select'); refresh(); return; }
+    case 'note': noteAdd(raw); return;
     case 'trim': {
       const hit = wallNear(raw, Math.max(10 / view.z, 4));
       if (!hit) return;

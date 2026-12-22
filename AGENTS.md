@@ -77,8 +77,9 @@ P = {
   "layers": [ { "id": "0", "name": "Varsayılan", "color": "#64748b", "vis": true, "lock": false, "print": true, "z"?: 150 }, … ],   // drawing layers (issue #32); "0" = Default, cannot be deleted; z = layer height (cm, ±500)
   "activeLayer": "0",            // new objects are stamped with it (any object may carry "layer": id; absent = "0")
   "group"?: "Ahsen’s projects",   // optional project group (≤ 40 chars, cleanGroup in normalizeProject; absent = no group): gathers tabs and My Projects sections
-  "qty"?: { "prices": { "fin:wood": 45, "op:door:90x210": 3500 } },   // optional unit prices per quantities line (#199)
-  "site"?: { "lat": 41.01, "lon": 28.98, "tz"?: 3, "north"?: 15 },   // optional project location + true north (° clockwise from plan up) for the 3D sun (#205)
+  "qty"?: { "prices"?: { "fin:wood": 45, "op:door:90x210": 3500 }, "links"?: { "op:door:90x210": "https://…" } },   // optional unit prices and product links per quantities line (#199)
+  "lib"?: { "shapes": […], "presets": […], "models"?: [ { id, name, w, d, h, tris, m:[{ c, o?, v, i }] } ] },   // project library; models = imported GLB meshes, furniture refers to one with "mdl": id
+  "site"?: { "lat": 41.01, "lon": 28.98, "tz"?: 3, "north"?: 15, "dst"?: "eu|us|au|none" },   // optional project location + true north (° clockwise from plan up) for the 3D sun (#205)
   "lw": { "wall"?: 3, "op"?: 2, "furn"?: 0.5, "room"?: 1.5, "anno"?: 0.75 },   // optional line-weight multipliers (LW_STEPS), absent = ×1
   "textures": [ { "id": "…", "name": "…", "w": 60, "h": 60 }, … ],   // custom texture metadata (issue #40); image data lives in IndexedDB
   "floors": [ Floor, ... ]
@@ -99,7 +100,7 @@ Floor = {
   "sections": [ { id, name:"A", a:{x,y}, b:{x,y}, dir:1|-1 } ],
   "axes":     [ { id, name:"1"|"A", a:{x,y}, b:{x,y}, bub?:"a"|"b"|"none" } ],                // structural axes (aks), 2D only                            // section lines (issue #30); view direction = normal of a→b × dir
   "dims":   [ { id, a:{x,y}, b:{x,y}, off, auto?:1 } ],   // auto = made by 📐 Auto-dimension (#200), replaced on the next run
-  "texts":  [ { id, x, y, text, size, color, rot } ],
+  "texts":  [ { id, x, y, text, size, color, rot, note?:{ by?, at?, done?, re?:[{ by?, at?, text }] } } ],   // note = a plan comment (pin), never exported
   "sketches": [ { id, pts:[{x,y},…], w, color } ],  // pen tool: freehand strokes (already simplified)
   "drafts": [ { id, shape:"pline|circle|arc", pts:[{x,y},…], closed?, w, dash?:"dashed|dotted|center", color?, fill?:"solid|hatch", fillCol? } ]   // 2D-only drafting (#83): never built in 3D
 }
@@ -140,12 +141,12 @@ Key semantics:
 | `view {x,y,z}` | Pan (px) and zoom (px per cm). World→screen: `s = w*z + view` |
 | `tool`, `sel[]`, `placing` | Active tool, selected ids, item currently being placed |
 | `ui` | Transient UI state: `snap, angle, dims, cur, raw, draw, typed, drag, space, cat, q, view3d, v3dFloor, dimStart, polyPts, calib, clip, ghost, exporting, btn, lastE, pen, shot` |
-| `layersVis` | Layer visibility (`bg, rooms, walls, furn, furnLabel, furnIcon, dims, sketch, underlay`) — view-only, not persisted. `furnLabel` / `furnIcon` (#84) hide only the label text / emoji in `furnSvg` (canvas and every 2D export); the furniture data is untouched |
+| `layersVis` | Layer visibility (`bg, rooms, walls, furn, furnLabel, furnIcon, dims, sketch, underlay, north, notes`) — view-only, not persisted. `furnLabel` / `furnIcon` (#84) hide only the label text / emoji in `furnSvg` (canvas and every 2D export); the furniture data is untouched |
 | `underlay` | Floor underlay view settings `{ floor: 'prev' or a floor id, op }` (issue #26) — view-only, not persisted |
 | `tabs[]`, `tabIdx` | Open project tabs (issue #17): `{ id, P, hist, hi, fi, view, sel }` per tab; the **active** tab's live state is the globals above |
 | `T3` | Three.js context `{r, scene, cam, ctl, run}` (lazy-created) |
 
-`tool` values: `select pan wall rect room poly slab void roofd place dim text pen draft eraser trim mirror section calib` (`door`/`window`/`furn` toolbar buttons map to `tool='place'` with `placing`).
+`tool` values: `select pan wall rect room poly slab void roofd place dim text note pen draft eraser trim mirror section calib` (`door`/`window`/`furn` toolbar buttons map to `tool='place'` with `placing`).
 
 ---
 
@@ -183,10 +184,14 @@ The app is plain classic scripts sharing **one global scope** (`'use strict'` at
 | `dialogs-ai.js` | `openModal`, ask dialogs, AI help, guided tour, AI bridge client |
 | `bim-sync.js` | Revit / IFC export, IFC-or-Revit dialog, share links / QR, Google Drive sync |
 | `collab.js` | online counter, live rooms, live walkers |
-| `export-2d.js` | templates, quantities, `exportSvg`, sections / elevations (`archPrims`), axes, plot dialog |
+| `notes.js` | plan comments (💬 pins, replies, list) |
+| `plan-check.js` | plan check rules (pure geometry) |
+| `export-2d.js` | templates (starter and own), quantities, `exportSvg`, sections / elevations (`archPrims`), axes, plot dialog |
 | `render3d.js` | 3D render export, lights (#121), night renders, render studio, sky, night mode, texture dialog |
 | `furniture-studio.js` | the furniture studio |
 | `view3d.js` | `show3D`, terrain, camera projection, walk mode, live view, 3D ground, `realLook`, mirrors |
+| `tour-video.js` | 3D tour video recorder |
+| `gltf.js` | GLB / glTF export and import, imported furniture models |
 | `models3d.js` | `furn3D` models, model surfaces |
 | `scene3d.js` | GPU cache, `build3D`, 3D selection, size arrows, placing and drawing tools in 3D |
 | `boot.js` | `applyLangUI`, toolbar wiring, service worker, 3D prewarm, intro, the async startup |
@@ -210,7 +215,7 @@ When `live=false` (export, thumbnails) builders omit `data-id` and hit shapes.
 
 Do not rename without updating `app.js`:
 
-`sUnits, lblUnits, pname, ptabs, bNew, bProjects, bSync, bSave, bOpen, bDl, dlMenu, dlHImg, dlHFile, bJson, bDxf, bIfc, bRevit, bQty, bUndo, bRedo, bPng, bSvg, bPrint, b2d, bCad, b3d, b3dFit, b3dTop, b3dEye, b3dShot, b3dLive, b3dFloors, bInspect, bTheme, bAi, bHelp, fileOpen, fileBg, tools, lib, search, cats, items, cv, defs, world, gBg…gPv, v3d, hud, zIn, zOut, zFit, toast, props, floors, cSnap, cAngle, lblAngle, cDims, cOutline, lblOutline, sLayer, lblLayer, b3dN, b3dE, b3dS, b3dW, b3dStudio, sGridType, sGrid, lblGridCustom, iGridCustom, coords, gridlbl, zoomlbl, onlineWrap, onlineCnt, modalbg, modal`.
+`sUnits, lblUnits, pname, ptabs, bNew, bProjects, bSync, bSave, bOpen, bDl, dlMenu, dlHImg, dlHFile, bJson, bDxf, bIfc, bGlb, bRevit, bQty, bUndo, bRedo, bPng, bSvg, bPrint, b2d, bCad, b3d, b3dFit, b3dTop, b3dEye, b3dShot, b3dLive, b3dFloors, bInspect, bTheme, bAi, bHelp, fileOpen, fileBg, tools, lib, search, cats, items, cv, defs, world, gBg…gPv, v3d, hud, zIn, zOut, zFit, toast, props, floors, cSnap, cAngle, lblAngle, cDims, cOutline, lblOutline, sLayer, lblLayer, b3dN, b3dE, b3dS, b3dW, b3dStudio, b3dVideo, northHud, sGridType, sGrid, lblGridCustom, iGridCustom, coords, gridlbl, zoomlbl, onlineWrap, onlineCnt, modalbg, modal`.
 
 Properties-panel inputs carry `data-k` (kind: `wall|op|furn|room|dim|text|proj|bg|layer`) and `data-p` (property). `applyProp()` handles `input` (live, no history) and `change` (commit).
 
@@ -315,6 +320,7 @@ node tests/browser-smoke.js     # boots the app in headless Chromium and drives 
 | `tests/walk-mode.test.js` | walk mode collision & controls (#46): wall-box slicing minus passable openings, circle-vs-box collision, sliding along walls, tunnelling prevention, door gap traversal, frame-rate independence, and source guards |
 | `tests/walk-climb.test.js` | climbing in walk mode on the real functions: tread / ramp heights (rotation, `elev`), stepping up, a stair's side blocking, standing on the lower stair inside an upper-floor void; the 3D wheel handler registered before OrbitControls with a minimum step |
 | `tests/furniture-perf.test.js` | large-plan furniture speed: `furnInstSig` (copies that differ only in place / name share an instance, any model change splits them, stairs / ramps / roofs never), and the merge / instancing / picking / un-instancing / `realClass` wiring; the smoke checks "3D instancing …", "multi-part furniture …" and "2D speed …" drive them for real |
+| `tests/rebuild-3d.test.js` | 3D rebuild speed on large plans (#108): the `slabPolys` memo (content key, fresh copies, bounded) and `wallReuseSig` (any wall / opening / level change splits it; walls with own materials or extra meshes never reused); the smoke check "3D rebuild of a large plan …" compares incremental and full rebuilds |
 | `tests/furniture-parts.test.js` | multi-part furniture: the `PARTS-ENGINE` block identical in `app.js` and `mcp/server.js`, lenient defaults (old items untouched), strict validation (sizes, box, heights, floating parts, `gid`), the billiards reference, 2D / 3D / preset / mirror wiring, and an MCP build of a billiards table as one item (a group id survives the round-trip) |
 | `tests/parts-builder.test.js` | furniture studio: the starting draft for parts / plain / round / poly items, bilingual problem list, top + front preview with one clickable group per part, part groups (`gid` validation, Ctrl/Shift multi-select, group / ungroup / prune, group duplicate / mirror / delete / transforms, rigid group drag and bbox rotation), Apply refusing problems, committing once and keeping an item's scale, and the panel / keyboard / MCP wiring |
 | `tests/sloped-wall-top.test.js` | sloped wall tops (#96) on the real functions: gable / shed / tilted-box profiles, flat attach, no surface, openings fitted, detach, profile validation and rebasing, tool / 3D / section / MCP wiring |
@@ -366,6 +372,10 @@ node tests/browser-smoke.js     # boots the app in headless Chromium and drives 
 | `tests/history-merge.test.js` | changes history labels (diff, explicit label, language, 150-cap previous snapshot), `histJump` / menu marking / pruning, and `mergeAdjustable` (group + adjustable room, two groups with different layout counts, plain objects) |
 | `tests/site-review.test.js` | site review fixes: per-edge setback 0 with a uniform setback, `cleanZone` keeping / dropping `sb`, terrain shape unchanged when far content grows the box, cache refresh on `terrRev`, panel `data-p` wiring, plinth shift, walk zones, items on zones |
 | `tests/core-2d.test.js` | core 2D paths on the real functions (#193): `commit` / `undo` / `redo` / `restore` (JSON snapshots, duplicate skip, redo branch dropped, the 150-snapshot cap, collab guards), every template built with the real `tplCtx` / `mk*` helpers (walls, rooms, openings inside their wall, catalogue furniture), tab state (`syncTab`, `activateTab`, `tabsState`, `restoreTabs`). Room detection and the white-paper export need a canvas / DOM: smoke checks "room detection …" and "2D export uses the white-paper …" |
+| `tests/plan-check.test.js` | plan check on the real functions: blocked door (passage and leaf swing), room without an entrance, tight passage, narrow door, ignored items, junk input, speed, and the starter templates staying free of warnings |
+| `tests/plan-notes.test.js` | comments (live only, escaped, cleaned, news in a live room, skipped in bounds / DXF / templates), the north arrow, own templates, product link validation and CSV columns |
+| `tests/tour-video.test.js` | tour video: camera paths inside rooms, recording lifecycle and restore, pause on a hidden tab, format fallback for a silent encoder |
+| `tests/gltf.test.js` | GLB writer / reader on the real functions: valid container, round trip, damaged and unsupported files, simplification, model validation, 2D / 3D / BIM shapes |
 | `tests/browser-smoke.js` | runtime crashes the static checks cannot see: boot, all templates, draw→undo→redo, `exportSvg`, AI + Help modals, theme switch, 3D build, a **real 3D capture** (a blank PNG fails), and **real key events in 3D** (`Ctrl+Z`/`Ctrl+Y`, walk keys not swallowed, walk mode collision: stops at closed doors, passes open ones, Q height locked, Esc restores orbit); **3D rebuild cost (#106)**: a 4-floor edit in 3D keeps the lights, shadow map and material cache, compiles no new shaders, keeps GPU memory flat across edits, 2D ⇄ 3D, theme, live view and render studio, and builds in < 400 ms |
 
 `browser-smoke.js` opens the app with `?bridge=off&presence=off&store=off&tour=off`, so it is safe to run while `mcp/bridge.js` is up. `SMOKE_ONLY=<text> node tests/browser-smoke.js` runs only the checks whose name contains `<text>` (plus the boot check). It skips itself (exit 0) when no Chromium is found; set `CHROME_BIN` to point at one. In CI it always runs.
@@ -412,7 +422,7 @@ To script UI state, create a temporary copy of `index.html` that appends a `<scr
 - Wall length labels use `view.z` for font size; builders called outside the live canvas must set `view.z` first.
 - **Never call `prompt()` / `confirm()` / `alert()`** (`tests/dialogs.test.js` fails): use `askText(title, def, { msg, validate, list, inputmode })` → text | `null`, `askNumber(...)`, or `askConfirm(msg, { title, ok, cancel, danger })` → `true` | `false` (the second button) | `null` (Esc / backdrop: change nothing). They return Promises, so the code after them runs later — re-find objects by reference when you continue (a re-render may have replaced arrays or DOM nodes) and `commit()` once inside the `then`. Smoke checks answer them by clicking `#ask [data-ask="ok"]` (see the `answer()` helper in the checks), not by stubbing `window.prompt`.
 - `localStorage` writes can throw (quota/private mode) — keep them in `try/catch`.
-- Room polygons are **not** linked to walls; don't assume they update when walls move.
+- Only rooms made by detection (they carry `wb`) follow their walls, and only on `commit()` (*Rooms* in §3); manually drawn rooms, slabs and zones do not move with walls.
 - Emoji icons in furniture/library depend on the OS font; always keep a text name.
 - Heavy rooms: `detectRoom` allocates up to ~3.2 M pixels; avoid calling it in loops or on mousemove.
 
@@ -484,4 +494,4 @@ gh issue create --title "..." \
 
 ## 14. Roadmap Ideas (not implemented)
 
-Custom user templates · supplier prices in the quantities list · daylight saving and a 2D north arrow for the site sun · terrain from survey CSV / XYZ. (Each subsystem file also lists its own *Not built* items.)
+Live supplier prices in the quantities list · sharing own templates · AI photorealistic renders · terrain from survey CSV / XYZ. (Each subsystem file also lists its own *Not built* items.)

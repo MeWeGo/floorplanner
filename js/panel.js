@@ -62,7 +62,7 @@ function renderProps() {
     el.innerHTML = `<h3>${os.length} ${L('nesne seçili', 'objects selected')}</h3><div class="row pkinds">${kc}</div><p class="muted">${L('Taşımak için sürükle, silmek için Del. Bir türe tıkla: yalnız onları seç.', 'Drag to move, press Del to delete. Click a kind to select only those.')}</p>${grp}${ungrp}${grpElevHtml(os)}${variantUIHtml()}${acts()}${hiddenPanelHtml(true)}`; propsTidy(el, 'multi'); return;
   }
   const k = kinds[0], o = os[0].o, n = os.length;
-  let h = `<h3>${(isEN() ? KIND_EN : KIND_TR)[k]}${n > 1 ? ` <span class="muted">(${n})</span>` : ''}</h3>`;
+  let h = `<h3>${k === 'text' && n === 1 && o.note ? L('💬 Yorum', '💬 Comment') : (isEN() ? KIND_EN : KIND_TR)[k]}${n > 1 ? ` <span class="muted">(${n})</span>` : ''}</h3>`;
   if (k === 'wall') {
     if (n === 1) h += fld(L('Uzunluk (cm)', 'Length (cm)'), 'wall', 'len', wLen(o), { step: 1, min: 1 });
     if (n === 2 && (os[0].floor || F()) === (os[1].floor || F())) { // aynı kattaki iki duvar (3B'de kat dışı seçim olabilir)
@@ -328,6 +328,8 @@ function renderProps() {
   } else if (k === 'section') {
     h += fld(L('Ad', 'Name'), 'section', 'name', o.name || '', { type: 'text' }) + `<div class="stat"><span>${L('Uzunluk', 'Length')}</span><b>${fmtLen(dist(o.a, o.b))}</b></div>`;
     h += `<p class="muted" style="margin:0 0 6px">${L('Oklar bakış yönünü gösterir. Kesit tüm katları keser.', 'The arrows show the viewing direction. The section cuts through every floor.')}</p>` + acts();
+  } else if (k === 'text' && n === 1 && o.note) {
+    h += notePanelHtml(o) + acts();
   } else if (k === 'text') {
     h += fld(L('Metin', 'Text'), 'text', 'text', o.text, { type: 'text' }) + fld(L('Boyut', 'Size'), 'text', 'size', o.size, { min: 6, max: 200 }) + fld(L('Açı (°)', 'Angle (°)'), 'text', 'rot', o.rot || 0) + fld(L('Renk', 'Color'), 'text', 'color', o.color, { type: 'color' }) + acts();
   } else if (k === 'sketch') {
@@ -432,10 +434,10 @@ function propsSections(el) {
     if (n.tagName === 'H4') {
       const g = n.dataset.g;
       if (g && cur && cur.dataset.g === g) { n.className = 'psub'; n.textContent = n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s[–-]\s.*$/, '').trim(); cur.append(n); continue; }
-      const txt = g && PSEC_G[g] ? PSEC_G[g]() : n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').trim(), key = g || txt.split(/\s[–-]\s/)[0].trim();
+      const txt = g && PSEC_G[g] ? PSEC_G[g]() : n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').trim(), key = g || n.dataset.sk || txt.split(/\s[–-]\s/)[0].trim();
       let sub = null; // grubun ilk alt başlığı da bölümün içinde kalır
       if (g) { sub = document.createElement('h4'); sub.className = 'psub'; sub.textContent = n.textContent.replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s[–-]\s.*$/, '').trim(); }
-      cur = document.createElement('details'); cur.className = 'psec'; cur.dataset.sk = key; if (g) cur.dataset.g = g; cur.open = !!st[key];
+      cur = document.createElement('details'); cur.className = 'psec'; cur.dataset.sk = key; if (n.id) cur.id = n.id; if (g) cur.dataset.g = g; cur.open = !!st[key];
       const sm = document.createElement('summary'); sm.textContent = txt; cur.append(sm); if (sub) cur.append(sub);
       n.replaceWith(cur);
       const d = cur; d.addEventListener('toggle', () => { const s = propsSecState(); if (d.open) s[key] = 1; else delete s[key]; try { localStorage.setItem('fp_props_sec', JSON.stringify(s)); } catch (e) { } });
@@ -473,7 +475,7 @@ function propsTidy(el, k) {
   const basic = PROPS_BASIC[k]; if (!basic) return;
   const isBasic = n => {
     if (n === h3 || n === pin || n.tagName === 'H3') return true;
-    if (n.classList && (n.classList.contains('stat') || n.classList.contains('swatches') || n.classList.contains('lockline'))) return true;
+    if (n.classList && (n.classList.contains('stat') || n.classList.contains('swatches') || n.classList.contains('lockline') || n.classList.contains('pbasic'))) return true;
     const f = n.matches && n.matches('label.f') ? n.querySelector('[data-p]') : null;
     return !!(f && basic.includes(f.dataset.p));
   };
@@ -637,16 +639,50 @@ function slopePanelHtml(o) {
   if (surfSloped(o)) { const m = surfMaxSlope(o); h += `<div class="stat"><span>${L('En dik eğim', 'Steepest slope')}</span><b>%${Math.round(m * 10) / 10}</b></div>`; }
   return h + '</details>';
 }
+/* ---------- ✅ Plan kontrolü ----------
+   Uzman olmayanlar için kendiliğinden çalışan denetim: önü / kanadı kapalı kapı, girişi olmayan oda, 60 cm'den dar geçiş, dar kapı
+   (kurallar ve ölçüler js/plan-check.js, saf işlev). Sonuç proje panelinde listelenir, satıra tıklamak yeri gösterir ve nesneleri seçer.
+   Kayıt noktası başına bir kez hesaplanır (hist[hi]); çok büyük planda (PLAN_CHK_AUTO nesneden fazla) düğmeyle çalışır. */
+const PLAN_CHK_AUTO = 6000, planChk = { key: null, P: null, res: [] };
+function planCheckAll(force = false) {
+  const key = hist[hi]; if (planChk.P === P && planChk.key === key) return planChk.res;
+  if (!force && P.floors.reduce((s, f) => s + f.furn.length + f.walls.length, 0) > PLAN_CHK_AUTO) return null;
+  planChk.P = P; planChk.key = key;
+  return (planChk.res = P.floors.flatMap((f, i) => planCheckFloor(visFloor(f)).map(q => ({ ...q, i }))));
+}
+function planIssueText(q) {
+  const nm = q.name || L('Oda', 'Room'), f = P.floors[q.i], by = (q.ids || []).slice(1).map(id => { const o = f.furn.find(x => x.id === id); return o && (o.label || o.name); }).filter(Boolean);
+  if (q.code === 'doorBlocked') return [L('Kapının önü kapalı', 'A door is blocked'), by.length ? L('Engel: ', 'In the way: ') + [...new Set(by)].slice(0, 3).join(', ') : L('Kapının önünü boşaltın', 'Clear the space in front of it')];
+  if (q.code === 'noDoor') return [L(`“${nm}” odasına giriş yok`, `No way into “${nm}”`), L('Bir kapı ya da açıklık ekleyin', 'Add a door or an opening')];
+  if (q.code === 'narrow') return [L(`“${nm}” içinde dar geçiş`, `Tight passage in “${nm}”`), L('Buraya 60 cm’den dar bir aralıktan geçiliyor', 'You reach this spot through a gap under 60 cm')];
+  return [L('Dar kapı', 'Narrow door') + ': ' + fmtLen(q.v), L('Rahat geçiş için en az 70 cm önerilir', 'At least 70 cm is advised')];
+}
+function planCheckHtml() {
+  if (!P.floors.some(f => f.rooms.length || f.ops.length)) return '';
+  const all = planCheckAll(), h = `<h4 data-sk="chk" id="chkH">✅ ${L('Plan kontrolü', 'Plan check')}${all && all.length ? ` (${all.length})` : ''}</h4>`;
+  if (!all) return h + `<div class="row"><button class="btn sm" data-act="chkrun">${L('Planı denetle', 'Check the plan')}</button></div>`;
+  if (!all.length) return h + `<p class="muted" style="margin:0 0 6px">✓ ${L('Kapılar, girişler ve geçişler uygun görünüyor.', 'Doors, entrances and passages look fine.')}</p>`;
+  return h + all.slice(0, 30).map((q, k) => { const [a, b] = planIssueText(q); return `<button type="button" class="chk-row" data-act="chkgo" data-i="${k}">${q.sev === 'info' ? 'ℹ️' : '⚠️'} <span>${esc(a)}<small>${esc(b + (P.floors.length > 1 ? ' · ' + P.floors[q.i].name : ''))}</small></span></button>`; }).join('')
+    + (all.length > 30 ? `<p class="muted" style="margin:0 0 6px">${L(`… ve ${all.length - 30} uyarı daha`, `… and ${all.length - 30} more`)}</p>` : '');
+}
+// 🧭 bölümünü göster: seçim kalkar, panel (dar ekranda çekmece) açılır, başlık görünür yere kayar
+function openPropsAt(id) {
+  sel = []; if (tool !== 'select') setTool('select'); refresh();
+  if (!$('#props').getClientRects().length || $('#props').getBoundingClientRect().left >= innerWidth) toggleDrawer('props', true); // dar ekranda çekmece
+  const h = document.getElementById(id); if (h) { h.open = true; h.scrollIntoView({ block: 'start' }); }
+}
+const openSitePanel = () => openPropsAt('siteH');
 function projectPanel() {
   const f = F(); let h = `<h3>⚙️ ${L('Proje', 'Project')}</h3>`;
   h += `<label class="f"><span>${L('Grup', 'Group')}</span><input type="text" data-k="proj" data-p="group" list="grpList" maxlength="${GROUP_MAX}" value="${esc(projGroup(P))}" placeholder="${L('ör. Ahsen’in projeleri', 'e.g. Ahsen’s projects')}"></label><datalist id="grpList">${knownGroups().map(g => `<option value="${esc(g)}">`).join('')}</datalist>`;
   h += fld(L('Duvar kalınlığı (cm)', 'Wall thickness (cm)'), 'proj', 'wallT', P.wallT, { min: 3, max: 60 }) + fld(L('Duvar yüksekliği (cm)', 'Wall height (cm)'), 'proj', 'wallH', P.wallH, { min: FLOOR_H_MIN, max: FLOOR_H_MAX });
   h += `<div class="row"><button class="btn sm" data-act="wallhall" title="${L('Tüm katlardaki mevcut duvarları bu yüksekliğe getirir; kat bazlı yükseklikler sıfırlanır', 'Sets every existing wall on every floor to this height; per-floor heights are cleared')}">⬆ ${L('Mevcut tüm duvarlara uygula', 'Apply to all existing walls')}</button></div>`;
   h += `<div class="row"><button class="btn sm" data-act="autodims" title="${L('Her odanın enini ve boyunu, binanın dış yüzlerine de kapı / pencere, duvar ve toplam zincirlerini ekler; yeniden basınca yalnız otomatik ölçüler yenilenir', 'Adds the width and depth of each room, and opening, wall and overall chains outside the building; pressing it again only replaces the automatic dimensions')}">📐 ${L('Otomatik ölçülendir', 'Auto-dimension')}</button></div>`;
+  h += planCheckHtml() + notesPanelHtml();
   h += layersPanelHtml();
   h += hiddenPanelHtml(false);
   h += lwPanelHtml();
-  h += `<h4 data-g="disp">${L('Planda göster', 'Show on the plan')}</h4>` + [['bg', L('Arka plan görseli', 'Background image')], ['rooms', L('Odalar', 'Rooms')], ['walls', L('Duvarlar & açıklıklar', 'Walls & openings')], ['furn', L('Mobilya', 'Furniture')], ['furnLabel', L('　↳ Mobilya yazıları', '　↳ Furniture labels')], ['furnIcon', L('　↳ Mobilya simgeleri (emoji)', '　↳ Furniture icons (emoji)')], ['lightArea', L('　↳ Işık alanları', '　↳ Light areas')], ['dims', L('Ölçüler', 'Dimensions')], ['sketch', L('Çizimler (kalem & 2B çizim)', 'Sketches & 2D drafting')], ['site', L('Arsa & dış zeminler', 'Site parcel & outdoor zones')], ...(groundP(P).tp.length ? [['terrain', L('Arazi: eş yükselti eğrileri & kotlar', 'Terrain: contours & spot heights')]] : [])].map(([k, l]) => `<label class="f"><span>${l}</span><input type="checkbox" data-k="layer" data-p="${k}" ${layersVis[k] ? 'checked' : ''}></label>`).join('');
+  h += `<h4 data-g="disp">${L('Planda göster', 'Show on the plan')}</h4>` + [['bg', L('Arka plan görseli', 'Background image')], ['rooms', L('Odalar', 'Rooms')], ['walls', L('Duvarlar & açıklıklar', 'Walls & openings')], ['furn', L('Mobilya', 'Furniture')], ['furnLabel', L('　↳ Mobilya yazıları', '　↳ Furniture labels')], ['furnIcon', L('　↳ Mobilya simgeleri (emoji)', '　↳ Furniture icons (emoji)')], ['lightArea', L('　↳ Işık alanları', '　↳ Light areas')], ['dims', L('Ölçüler', 'Dimensions')], ['sketch', L('Çizimler (kalem & 2B çizim)', 'Sketches & 2D drafting')], ['notes', L('Yorumlar', 'Comments')], ...(P.site ? [['north', L('Kuzey oku', 'North arrow')]] : []), ['site', L('Arsa & dış zeminler', 'Site parcel & outdoor zones')], ...(groundP(P).tp.length ? [['terrain', L('Arazi: eş yükselti eğrileri & kotlar', 'Terrain: contours & spot heights')]] : [])].map(([k, l]) => `<label class="f"><span>${l}</span><input type="checkbox" data-k="layer" data-p="${k}" ${layersVis[k] ? 'checked' : ''}></label>`).join('');
   if (P.floors.length > 1) {
     // Kat izdüşümü (issue #26): aç/kapa, referans kat, opaklık
     const opts = [['prev', L('Bir alt kat', 'Floor below')], ...P.floors.filter(x => x !== f).map(x => [x.id, x.name])];
@@ -675,6 +711,7 @@ function projectPanel() {
   if (!f.noSlab) h += `<p class="muted" style="margin:0 0 6px">${L('3B görünümde odası olmayan alanlar (balkon, antre, teras) da bu malzemeyle kaplanır.', 'In 3D, areas without a room (balcony, hallway, terrace) are finished with this material too.')}</p>`;
   h += texturesPanelHtml();
   h += groundPanelHtml();
+  h += sitePanelHtml();
   const rooms = f.rooms; let tot = 0;
   h += `<h4 data-g="qty">${L('Odalar', 'Rooms')} – ${esc(f.name)}</h4>`;
   if (!rooms.length) h += `<p class="muted" style="margin:0">${L('Henüz oda yok. “Oda algıla” aracı ile kapalı alanlara tıkla.', 'No rooms yet. Click inside enclosed areas with the “Auto Room” tool.')}</p>`;
@@ -801,6 +838,14 @@ function applyProp(t, final) {
     q.z = Math.round(clamp(+v || 0, -SURF_Z_MAX, SURF_Z_MAX) * 10) / 10;
     render(); if (ui.view3d && T3) schedBuild3D(); if (final) { commit(); renderProps(); } return;
   }
+  if (k === 'site') { // konum ve kuzey (#205)
+    const s = Object.assign({}, P.site);
+    if (p === 'city') { const c = SITE_CITIES[v]; if (!c) { renderProps(); return; } s.lat = c[2]; s.lon = c[3]; s.tz = c[4]; delete s.dst; }
+    else if (p === 'north' || p === 'dst') s[p] = v;
+    P.site = s; cleanSite(P);
+    if (!final) { northHud(); return; }
+    layersVis.north = true; commit(); siteChanged(); renderProps(); return;
+  }
   if (k === 'ground') { // 3B zemin (#147)
     const g = P.ground = Object.assign({}, P.ground);
     if (p === 'kind') g.kind = v; else if (p === 'color') g.color = v; else if (p === 'scale') g.scale = +v; else if (p === 'plinth') { const o0 = groundP(P).plinth; g.plinth = +v; const o1 = groundP({ ground: g }).plinth; if (o1 !== o0 && Array.isArray(g.tp)) g.tp = g.tp.map(q => Object.assign({}, q, { z: Math.round((q.z - (o1 - o0)) * 10) / 10 })); } else if (p === 'ci') g.ci = +v; else if (p === 'snap') g.snap = !!v; else if (p === 'clip') g.clip = !!v;
@@ -907,6 +952,7 @@ function applyProp(t, final) {
     else if (k === 'wall' && p === 'belFloor') { if (final && o.bel) { if (v) delete o.bel.floor; else o.bel.floor = 0; } }
     else if (k === 'wall' && p === 'belMat') { if (final && o.bel) { if (BEL_MATS[v] && v !== 'rubber') o.bel.mat = v; else delete o.bel.mat; } }
     else if (k === 'wall' && p === 'belCol') { if (o.bel && /^#[0-9a-f]{6}$/i.test(v)) o.bel.col = v.toLowerCase(); }
+    else if (k === 'furn' && p === 'color' && o.mdl) { o.color = v; o.tint = v; } // içe aktarılan 3B model kendi renkleriyle gelir; renk seçilince tümü boyanır
     else if (k === 'wall' && (p === 'c1' || p === 'c2')) { o[p] = v; }
     else if (k === 'wall' && (p === 'f1' || p === 'f2')) { if (!v || v === 'none') delete o[p]; else o[p] = v; }
     else if (k === 'wall' && p === 'color') { o.color = v; delete o.c1; delete o.c2; } // duvar boyası iki yüzü birden boyar
@@ -1003,6 +1049,10 @@ function onPropsClick(e) {
   if (a === 'texadd') { ui.txWall = 0; return openTexDialog(); }
   if (a === 'axgrid') return axisGridPrompt();
   if (a === 'autodims') return autoDimsRun(); // #200
+  if (a.startsWith('note')) return noteAct(a, b.dataset.id);
+  if (a === 'chkrun') { planCheckAll(true); renderProps(); return; }
+  if (a === 'chkgo') { const q = (planCheckAll(true) || [])[+b.dataset.i]; if (q) planGoTo(q.i, q, (q.ids || []).map(id => String(id).split('~')[0])); return; }
+  if (a === 'siteclear') { delete P.site; commit(); siteChanged(); refresh(); return; }
   if (a === 'wallstraight') { os.forEach(x => { if (x.kind === 'wall') { delete x.o.bulge; accFitOps(F(), x.o); } }); commit(); refresh(); if (ui.view3d && T3) schedBuild3D(); return; } // #202
   if (a === 'axcopy') { const axs = os.filter(x => x.kind === 'axis').map(x => x.o); if (!axs.length) return; if (P.floors.length < 2) return toast(L('Başka kat yok', 'There is no other floor')); axisCopyAll(axs); commit(); toast(L(`⧉ ${axs.length} aks ${P.floors.length - 1} kata kopyalandı`, `⧉ ${axs.length} axis/axes copied to ${P.floors.length - 1} floor(s)`)); return; }
   if (a === 'texdel') { const t = texMeta(b.dataset.tid); if (t) askConfirm(L(`“${t.name}” dokusu silinsin mi? Bu dokuyu kullanan yüzeyler düz renge döner.`, `Delete texture “${t.name}”? Surfaces using it go back to a solid colour.`), { ok: L('Sil', 'Delete'), danger: true }).then(ok => { if (ok === true) deleteTexture(t.id); }); return; }

@@ -68,6 +68,7 @@
         <button class="btn" id="bJson" title="JSON dosyası olarak indir">📄 JSON</button>
         <button class="btn" id="bDxf" title="DXF olarak dışa aktar (AutoCAD, BricsCAD, LibreCAD)">📐 DXF</button>
         <button class="btn" id="bIfc" title="IFC olarak dışa aktar">🏗 IFC</button>
+        <button class="btn" id="bGlb" title="3B modeli GLB olarak indir">📦 GLB</button>
         <button class="btn" id="bRevit" title="Revit için dışa aktar">🏛 Revit</button>
         <button class="btn" id="bQty" title="Metraj ve alışveriş listesi">📋 Metraj / CSV</button>
       </div>
@@ -92,7 +93,7 @@
       <button class="btn" id="bAi" title="AI ile düzenle">🤖 AI</button>
       <button class="btn" id="bHelp">❓ Yardım</button>
     </div>
-    <input type="file" id="fileOpen" accept=".json,.ifc,.dxf,.dwg,application/json" hidden>
+    <input type="file" id="fileOpen" accept=".json,.ifc,.dxf,.dwg,.glb,.gltf,application/json" hidden>
     <input type="file" id="fileBg" accept="image/*" hidden>
   </header>
   <div id="ptabs" class="ptabs" role="tablist" aria-label="Open projects"></div>
@@ -125,6 +126,7 @@
           <button class="btn" id="b3dEye" type="button">👁</button>
           <button class="btn" id="b3dShot" type="button">🎬</button>
           <button class="btn" id="b3dStudio" type="button">🎨</button>
+          <button class="btn" id="b3dVideo" type="button">🎥</button>
           <button class="btn" id="b3dLive" type="button">🌤</button>
           <button class="btn" id="b3dNight" type="button">🌙</button>
           <button class="btn" id="b3dLights" type="button">💡</button>
@@ -167,6 +169,7 @@
       </div>
       <div id="hud"></div>
       <div id="shapeBar"></div>
+      <button type="button" id="northHud" hidden></button>
       <div id="zoomctl">
         <button class="btn" id="zIn" title="Yakınlaştır">+</button>
         <button class="btn" id="zOut" title="Uzaklaştır">−</button>
@@ -241,8 +244,8 @@
   </footer>
 </div>
 <div id="modalbg"><div id="modal"></div></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js" integrity="sha384-wagZhIFgY4hD+7awjQjR4e2E294y6J2HSnd8eTNc15ZubTeQeVRZwhQJ+W6hnBsf" crossorigin="anonymous"></script>
 <!-- The app: plain scripts sharing one global scope, loaded in this order (no build step). Tests and docs call them together "app.js". -->
 <script src="js/core.js"></script>
 <script src="js/plan-svg.js"></script>
@@ -258,10 +261,14 @@
 <script src="js/dialogs-ai.js"></script>
 <script src="js/bim-sync.js"></script>
 <script src="js/collab.js"></script>
+<script src="js/notes.js"></script>
+<script src="js/plan-check.js"></script>
 <script src="js/export-2d.js"></script>
 <script src="js/render3d.js"></script>
 <script src="js/furniture-studio.js"></script>
 <script src="js/view3d.js"></script>
+<script src="js/tour-video.js"></script>
+<script src="js/gltf.js"></script>
 <script src="js/models3d.js"></script>
 <script src="js/scene3d.js"></script>
 <script src="js/boot.js"></script>

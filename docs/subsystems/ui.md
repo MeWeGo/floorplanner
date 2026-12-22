@@ -50,7 +50,21 @@ Subsystem notes moved from AGENTS.md §8. Read [AGENTS.md](../../AGENTS.md) firs
 - Persistence: `autosave()` also writes `tabsState()` to IndexedDB `state`/`'tabs'` (project JSON only, not history; empty list with a single tab). Boot loads `'auto'` as before, then `restoreTabs()`; the active tab's content comes from `'auto'`.
 - `closeTab()` asks to confirm unless the plan is pristine or identical to its saved copy in the `projects` store; closing the last tab opens a blank project. `normalizeProject()` is the back-compat default filler shared by `loadProject()` and tab restore.
 
+### Plan check
+- `js/plan-check.js` is pure geometry, no DOM: `planCheckFloor(visFloor(f))` → `{ code, sev, ids, x, y, name?, v? }`: `doorBlocked` (furniture in the 45 cm in front of / behind a door or in the leaf's swing; chairs, rugs, hanging and ceiling items ignored), `noDoor` (a room ≥ 1 m² with no door, opening, open side or stairs), `narrow` (part of a room only reachable through a gap under about 60 cm: 10 cm raster + distance map + flood from the entrances), `narrowDoor` (< 70 cm, info only).
+- UI: the project panel section *Plan check (n)* (`planCheckHtml`, `planIssueText` in `js/panel.js`, command `check`). It runs by itself, once per history snapshot (`planCheckAll`, key = `hist[hi]`); above `PLAN_CHK_AUTO` objects it waits for a button. A click on a row calls `planGoTo` (floor, centre, selection). It never changes the plan.
+- The starter templates must stay clean (`tests/plan-check.test.js` + the smoke check). Not built: natural light / ventilation rules, building codes, automatic fixes.
+
+### Comments on the plan
+- `js/notes.js`. A comment is a **text object** with `note: { by?, at?, done?, re?: [{ by?, at?, text }] }` in `floor.texts`, so selecting, moving, deleting, undo, layers and live rooms work as for any text (no worker change needed). `cleanNote` runs in `normalizeProject`.
+- 💬 tool (`note`, 2D only) → `noteAdd` asks for the text; the author is the live-room name (`collab.name`), if any. `noteSvg` draws a pin of constant screen size; `textSvg` returns `''` for it when exporting or not live, and `contentBounds`, DXF, thumbnails and templates skip it. Panel: `notePanelHtml` (reply, resolve), list `notesPanelHtml` (click = `noteGo`), switch *Comments* under Display (`layersVis.notes`).
+- A new comment or reply from someone else in a live room shows a toast with *Show* (`noteNews` before the patch is applied).
+
+### Own templates
+- *New* window → **My templates** (`myTplPaint`, filled after the window opens) and the command `savetpl`: `saveAsTemplate()` stores `{ id, name, at, project }` in IndexedDB `state` / `templates` (≤ `MY_TPL_MAX` 60, same name = replaced). `tplFromProject` bundles textures and the background and drops the project id, group and comments; `openMyTemplate` opens a copy with a new id in a new tab. This browser only. Not built: sharing or syncing templates.
+
 ### Quantities & shopping list (#199)
+- **Product links.** `P.qty.links[key]` holds one web address per line (🔗＋ / ✎ → `qtyAskLink`); `qtyUrl` accepts http(s) only (adds `https://`, refuses other schemes, credentials and quote characters) and is applied again on every read. The table shows the site name as a link (`noopener noreferrer`), the CSV gets *Shop* and *Link* columns.
 - `#bQty` (📋 in the ⬇ menu, command `qty`) → `qtyModal()` (`ui.modal === 'qty'`, scope `ui.qtyAll` = this floor / whole project, through `visFloor`). `qtyLines(proj, floors)` is pure: room schedule (area, perimeter, finish, net wall surface = perimeter × storey height − openings whose centre lies within half a wall of the room outline, `qtyNearEdge`) and five sections of `{ key, label, unit, qty }` lines: floor finishes (m² per kind), wall surfaces (paint, m²), walls (m per type + thickness), doors / windows (pcs per type + size), furniture (pcs per catalogue item or label). Unit prices live in `P.qty.prices[key]` (`cleanQty` in `normalizeProject`; typing updates amounts live, `change` commits once; the MCP passes the field through). `qtyCsv()` = UTF-8 with BOM, `;` + decimal comma in Turkish, `,` + point in English, lines then the room schedule. Not built: supplier prices, structural quantities. Guard: smoke check "quantities & shopping list …".
 
 ### Busy overlay

@@ -7,7 +7,7 @@
    tip değildir. Kapı açılış yönü (side) kaydedilir ama yerleştirirken imlecin tarafını izler (duvar yönü
    her duvarda farklıdır); S ile çevrilir. #41 alanları (mat, color, frameCol, glass) da taşınır. */
 const PRESET_OP_EXTRA = ['mat', 'color', 'frameCol', 'glass'];
-const PRESET_FURN_EXTRA = ['roofType', 'pitch', 'ridge', 'ridgeDir', 'hip', 'over', 'th', 'rmat', 'stepN', 'stairType', 'railing', 'rs', 'rampType', 'pts', 'faces', 'fbase', 'parts', 'pbase', 'partsV', 'elev', 'lon', 'lm', 'lk', 'lcol', 'beam', 'mount', 'colStyle', 'smat', 'prof', 'pt', 'pmat', 'rx', 'ry'];
+const PRESET_FURN_EXTRA = ['mdl', 'tint', 'roofType', 'pitch', 'ridge', 'ridgeDir', 'hip', 'over', 'th', 'rmat', 'stepN', 'stairType', 'railing', 'rs', 'rampType', 'pts', 'faces', 'fbase', 'parts', 'pbase', 'partsV', 'elev', 'lon', 'lm', 'lk', 'lcol', 'beam', 'mount', 'colStyle', 'smat', 'prof', 'pt', 'pmat', 'rx', 'ry'];
 const clonePlain = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 function presetFromObj(kind, o, name) {
   const p = { id: uid(), name: String(name).slice(0, 60), kind };
@@ -127,6 +127,8 @@ function buildLib() {
   const card = (type, d, sz) => `<button class="item" data-type="${type}" data-id="${d.id}"><div class="ic">${d.icon || '▭'}</div><div>${itemName(d)}</div><div class="sz">${sz}</div></button>`;
   const shapeCard = d => `<div class="item-c"><button class="item" data-type="def" data-id="${d.id}"><div class="ic">${d.icon || '⬡'}</div><div>${esc(itemName(d))}</div><div class="sz">${libSz(d.w, d.d)}</div></button><button type="button" class="delsh" data-delsh="${d.id}" title="${L('Kütüphaneden sil', 'Remove from library')}: ${esc(itemName(d))}">✕</button></div>`;
   const presetCard = p => { const d = presetDef(p); return `<div class="item-c"><button class="item" data-type="pre" data-id="${p.id}" title="${esc(p.name)}"><div class="ic">${d.icon || '▭'}</div><div>${esc(p.name)}</div><div class="sz">${presetSize(p)}</div></button><button type="button" class="renpre" data-renpre="${p.id}" title="${L('Yeniden adlandır', 'Rename')}: ${esc(p.name)}">✎</button><button type="button" class="delsh" data-delpre="${p.id}" title="${L('Kütüphaneden sil', 'Remove from library')}: ${esc(p.name)}">✕</button></div>`; };
+  const models = (P && P.lib && P.lib.models) || [];
+  const modelCard = m => `<div class="item-c"><button class="item" data-type="glb" data-id="${esc(m.id)}" title="${esc(m.name)}"><div class="ic">📦</div><div>${esc(m.name)}</div><div class="sz">${libSz(m.w, m.d)}</div></button><button type="button" class="delsh" data-delglb="${esc(m.id)}" title="${L('Kütüphaneden sil', 'Remove from library')}" aria-label="${L('Kütüphaneden sil', 'Remove from library')}">✕</button></div>`;
   const matches = d => d.name.toLowerCase().includes(q) || (d.en && d.en.toLowerCase().includes(q));
   const shapes = P && P.lib && P.lib.shapes || [], presets = P && P.lib && P.lib.presets || [];
   const opCard = o => card('op', o, libSz(opDefLast(o).w)); // son kullanılan ölçü kartta da görünür
@@ -136,9 +138,9 @@ function buildLib() {
     items += presets.filter(p => p.name.toLowerCase().includes(q) && preFits(p)).map(presetCard).join('');
     items += OPENINGS.filter(o => matches(o) && opFits(opDefLast(o))).map(opCard).join('');
     items += CATALOG.filter(c => matches(c) && fits(c)).map(c => card('furn', c, libSz(c.w, c.d))).join('');
-    items += shapes.filter(s => matches(s) && fits(s)).map(shapeCard).join('');
+    items += shapes.filter(s => matches(s) && fits(s)).map(shapeCard).join('') + models.filter(m => matches(m) && fits(m)).map(modelCard).join('');
   } else if (ui.cat === 0) items = OPENINGS.filter(o => !isGateCard(o) && opFits(opDefLast(o))).map(opCard).join('') + presets.filter(p => p.kind === 'op' && preFits(p)).map(presetCard).join('');
-  else if (ui.cat === LIBCATS.length - 1) items = `<button class="item fs-new" data-fsnew="1" title="${L('Kendi mobilyanı parçalardan tasarla', 'Design your own furniture from parts')}"><div class="ic">🧩</div><div>${L('Mobilya oluştur', 'Create furniture')}</div><div class="sz">${L('stüdyo', 'studio')}</div></button>` + presets.filter(preFits).map(presetCard).join('') + shapes.filter(fits).map(shapeCard).join('')
+  else if (ui.cat === LIBCATS.length - 1) items = `<button class="item fs-new" data-fsnew="1" title="${L('Kendi mobilyanı parçalardan tasarla', 'Design your own furniture from parts')}"><div class="ic">🧩</div><div>${L('Mobilya oluştur', 'Create furniture')}</div><div class="sz">${L('stüdyo', 'studio')}</div></button><button class="item fs-new" data-glbopen="1" title="${L('Bilgisayarındaki GLB / glTF modelini eşya olarak ekle', 'Add a GLB / glTF model from your computer as furniture')}"><div class="ic">📦</div><div>${L('3B model ekle', 'Add 3D model')}</div><div class="sz">GLB</div></button>` + models.filter(fits).map(modelCard).join('') + presets.filter(preFits).map(presetCard).join('') + shapes.filter(fits).map(shapeCard).join('')
     + (presets.length || shapes.length ? '' : `<p class="muted">${L('Bir kapı, pencere ya da mobilyayı seçip “💾 Kütüphaneye kaydet” ile buraya ekle.', 'Select a door, window or furniture item and use “💾 Save to library” to add it here.')}</p>`);
   else items = (ui.cat - 1 === CATS_EN.indexOf('Structure & Outdoor') ? OPENINGS.filter(o => isGateCard(o) && opFits(opDefLast(o))).map(opCard).join('') : '') // bahçe kapıları + çit boşluğu en başta
     + CATALOG.filter(c => c.cat === ui.cat - 1 && fits(c)).map(c => card('furn', c, libSz(c.w, c.d))).join('');
@@ -149,6 +151,8 @@ $('#cats').addEventListener('click', e => { const b = e.target.closest('[data-ca
 $('#search').addEventListener('input', e => { ui.q = e.target.value; buildLib(); });
 $('#items').addEventListener('click', e => {
   if (e.target.closest('[data-fsnew]')) { fsNew(); return; }
+  if (e.target.closest('[data-glbopen]')) { $('#fileOpen').click(); return; }
+  const dg = e.target.closest('[data-delglb]'); if (dg) { modelDelete(dg.dataset.delglb); return; }
   if (storeLibClick(e)) return;
   const x = e.target.closest('[data-delsh]');
   if (x) {
@@ -165,6 +169,7 @@ $('#items').addEventListener('click', e => {
     return;
   }
   const b = e.target.closest('.item'); if (!b) return;
+  if (b.dataset.type === 'glb') { const m = (P.lib.models || []).find(x => x.id === b.dataset.id); if (m) startPlace('furn', modelDef(m)); return; }
   if (b.dataset.type === 'pre') { const p = (P.lib.presets || []).find(x => x.id === b.dataset.id); if (p) startPlace(p.kind, presetDef(p)); return; }
   let type = b.dataset.type, def = type === 'op' ? opDefLast(OPDEF[b.dataset.id]) : type === 'def' ? (P.lib.shapes || []).find(s => s.id === b.dataset.id) : BYID[b.dataset.id];
   if (type === 'def') { if (!def) return; type = 'furn'; def = { id: 'sh_' + def.id, name: def.name, en: def.en, k: def.k, pts: def.pts, w: def.w, d: def.d, h: def.h, color: def.color, icon: def.icon, extra: def.parts ? { parts: def.parts, pbase: def.pbase, partsV: def.partsV } : undefined }; }

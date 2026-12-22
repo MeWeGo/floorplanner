@@ -4366,6 +4366,68 @@ check('3D edits keep shaders, textures, lights and the shadow map; GPU memory st
   return 'edit: build ' + info.build.toFixed(0) + ' ms, to frame ' + info.total.toFixed(0) + ' ms; no new shaders or textures';
 });
 
+check('3D rebuild of a large plan: only the changed wall and floor are rebuilt, the scene equals a full rebuild (#108)', async page => {
+  const r = await page.evaluate(`(async () => {
+    const theme0 = document.documentElement.dataset.theme, live0 = ui.live3d, det0 = det3DMode(); show3D(false); ui.live3d = false;
+    const p = newProject(); p.floors.push(newFloor('1')); loadProject(p);
+    for (let i = 0; i < 2; i++) {
+      fi = i; addRectWalls(0, 0, 1200, 800); const f = F(), W = (x0, y0, x1, y1, o) => { const w = Object.assign(mkWall({ x: x0, y: y0 }, { x: x1, y: y1 }), o); f.walls.push(w); return w; };
+      const a = W(400, 0, 400, 800), b = W(800, 0, 800, 800, { color: '#cc8844' });
+      W(0, 400, 400, 400, { f1: 'tile' }); W(400, 400, 800, 400, { top: [[0, 270], [400, 180]] }); W(800, 400, 1200, 400, { wt: 'curtain' });
+      W(1400, 0, 1400, 500, { wt: 'railing' }); W(1500, 0, 1500, 500, { bulge: 80 }); W(1700, 0, 1700, 300, { angles: [90, 45], posIdx: 0 });
+      f.ops.push(mkOp(OPDEF.window2, f.walls[0], 200), mkOp(OPDEF.door, a, 200), mkOp(OPDEF.door, b, 600), mkOp(OPDEF.window2, f.walls[2], 300));
+      f.furn.push(mkFurn(BYID.sofa3, 200, 120), mkFurn(BYID.bed2, 1000, 200), mkFurn(BYID.plant, 60, 60));
+    }
+    fi = 0; sel = []; commit(); refresh(); setDet3D('high'); show3D(true);
+    ${wait3dJs()};
+    if (!ui.view3d || !T3) return { skipped: true };
+    // everything a viewer can see: shape, place, colour, visibility
+    const print = () => { T3.scene.updateMatrixWorld(true); const out = [];
+      T3.scene.traverse(o => { if (!(o.isMesh || o.isLineSegments) || o.type === 'BoxHelper' || o.userData.fpDecal) return;
+        let v = true; for (let q = o; q; q = q.parent) if (!q.visible) v = false;
+        const m = [].concat(o.material).map(x => x.type + (x.color ? x.color.getHexString() : '') + x.opacity + (x.map ? 'T' : '')).join('+');
+        out.push([o.type, v, o.geometry.attributes.position.count, o.matrixWorld.elements.map(n => n.toFixed(1)).join(','), m, o.castShadow].join('|')); });
+      return out.sort(); };
+    const full = () => { T3.wallKeep = T3.furnKeep = null; if (slabPolys.memo) slabPolys.memo.clear(); build3D(true); };
+    const grp = id => T3.scene.children.find(c => !c.isMesh && c.userData && c.userData.wallId === id);
+    const out = { diff: [], steps: 0 };
+    let scans = 0; const read = CanvasRenderingContext2D.prototype.getImageData; CanvasRenderingContext2D.prototype.getImageData = function () { scans++; return read.apply(this, arguments); };
+    const step = (name, fn) => { fn(); commit(); clearTimeout(b3t); build3D(true); const x = print(); draw3D(performance.now()); full(); const y = print(); draw3D(performance.now()); out.steps++;
+      const d = x.filter((l, i) => l !== y[i]).length; if (x.length !== y.length || d) out.diff.push(name + ': ' + x.length + ' / ' + y.length + ' meshes, ' + d + ' differ'); };
+    try {
+      build3D(true); const keep = P.floors[0].walls[4], g0 = grp(keep.id), ed = P.floors[0].walls[1], g1 = grp(ed.id);
+      scans = 0; ed.h = 250; commit(); clearTimeout(b3t); build3D(true);
+      out.kept = grp(keep.id) === g0; out.rebuilt = grp(ed.id) !== g1; out.scansHeight = scans;
+      scans = 0; ed.b.x += 30; commit(); clearTimeout(b3t); build3D(true); out.scansMove = scans;
+      const f0 = () => P.floors[0];
+      step('height', () => { f0().walls[1].h = 240; });
+      step('move an opening', () => { f0().ops[1].d += 40; });
+      step('open a door', () => { f0().ops[1].open = 90; });
+      step('paint', () => { f0().walls[4].color = '#3377aa'; });
+      step('move a joined corner', () => { const w = f0().walls; w[0].a.x -= 50; w[3].b.x -= 50; });
+      step('raise the lower floor', () => { f0().wallH = 330; });
+      step('delete a wall', () => { const id = f0().walls[5].id; f0().walls = f0().walls.filter(w => w.id !== id); });
+      step('undo', () => { undo(); });
+      step('group moved without a change', () => { const g = grp(f0().walls[4].id); g.position.x += 500; g.visible = false; });
+      setLive3D(true); draw3D(performance.now());
+      step('live realistic view', () => { f0().walls[1].h = 260; });
+      P.floors[0].walls[1].h = 255; commit(); clearTimeout(b3t); build3D(true); setLive3D(false);
+      step('back to the CAD view', () => {});
+      document.documentElement.dataset.theme = theme0 === 'light' ? 'dark' : 'light'; step('theme', () => {});
+    } finally {
+      CanvasRenderingContext2D.prototype.getImageData = read;
+      if (theme0) document.documentElement.dataset.theme = theme0; else delete document.documentElement.dataset.theme;
+      setDet3D(det0); show3D(false); ui.live3d = live0; syncLiveUI();
+    }
+    return out;
+  })()`);
+  if (r.skipped) return '3D skipped (WebGL/Three.js unavailable)';
+  if (!r.kept || !r.rebuilt) throw new Error('unchanged walls must keep their group and the edited one must not: ' + JSON.stringify(r));
+  if (r.scansHeight !== 0 || r.scansMove !== 1) throw new Error('slab outlines scanned again (height edit, one wall moved): ' + r.scansHeight + ', ' + r.scansMove);
+  if (r.diff.length) throw new Error('an incremental rebuild differs from a full one:\n' + r.diff.join('\n'));
+  return r.steps + ' edits match a full rebuild; a height edit scans no slab, a moved wall only its own floor';
+});
+
 check('detailed models + sub-part surfaces: shared textures, user colour tints, stable GPU memory, live + render (#93)', async page => {
   const info = await page.evaluate(`(async () => {
     loadProject(newProject());
@@ -5605,6 +5667,114 @@ check('busy overlay appears for a cold 3D entry and is gone afterwards', async p
   return 'busy overlay shown during cold 3D entry, hidden afterwards';
 });
 
+
+check('plan check lists a blocked door and a room without a door, and a click shows the spot', async page => {
+  const r = await page.evaluate(`(async () => {
+    newTabSlot(); loadProject(newProject());
+    const f = F(), c = tplCtx(f), w = c.rect(0, 0, 400, 300), w2 = c.rect(600, 0, 900, 300);
+    c.op(w[2], 200, 'door', { side: 1 }); c.room(200, 150, 'Salon', '#dbeafe', 'wood'); c.room(750, 150, 'Kiler', '#fef3c7', 'tile');
+    commit(); refresh();
+    const base = planCheckAll().map(q => q.code);
+    const so = BYID.sofa3 || CATALOG.find(d => /sofa/.test(d.id)); f.furn.push({ id: uid(), type: so.id, name: 'Kanepe', icon: '', k: 'rect', w: 200, d: 90, h: 80, color: '#94a3b8', x: 200, y: 245, rot: 0, label: '' });
+    commit(); refresh();
+    const now = planCheckAll().map(q => q.code), rows = [...document.querySelectorAll('#props [data-act="chkgo"]')];
+    const text = document.querySelector('#props').innerText; rows[0].click();
+    const o = { base, now, rows: rows.length, text, sel: sel.length, tool }; sel = []; undo(); o.undone = planCheckAll().map(q => q.code);
+    o.tpl = TEMPLATES.map(t => { const sv = P, sf = fi; P = newProject(); fi = 0; try { t.build(); return planCheckFloor(F()).map(q => q.code).join(); } finally { P = sv; fi = sf; } }).join('');
+    return o;
+  })()`);
+  if (r.tpl) throw new Error('a starter template has plan problems: ' + r.tpl);
+  if (r.base.join() !== 'noDoor') throw new Error('clean plan: expected only noDoor, got ' + r.base);
+  if (!r.now.includes('doorBlocked') || r.rows !== r.now.length || r.sel < 2) throw new Error(JSON.stringify(r));
+  if (r.undone.join() !== 'noDoor') throw new Error('the result did not follow undo: ' + r.undone);
+});
+
+check('comments: pin added by click, replied to, resolved, left out of the export, undone', async page => {
+  const r = await page.evaluate(`(async () => {
+    const answer = async v => { for (let i = 0; i < 80 && !document.querySelector('#ask'); i++) await new Promise(r => setTimeout(r, 10)); const f = document.querySelector('#askI'); if (!f) return false; f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#ask [data-ask="ok"]').click(); await new Promise(r => setTimeout(r, 30)); return true; };
+    newTabSlot(); loadProject(newProject()); const c0 = tplCtx(P.floors[0]); c0.rect(0, 0, 400, 300); commit(); refresh(); fit();
+    const n0 = F().texts.length, bb0 = JSON.stringify(contentBounds(F())); setTool('note');
+    const s = w2s({ x: 900, y: 150 }), b = cv.getBoundingClientRect(), ev = (t, bt) => new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0, buttons: bt, clientX: b.left + s.x, clientY: b.top + s.y });
+    cv.dispatchEvent(ev('pointerdown', 1)); cv.dispatchEvent(ev('pointerup', 0));
+    const asked = await answer('Kapıyı sola al <b>');
+    const t = F().texts[n0], o = { asked, added: F().texts.length - n0, sel: sel.length, tool, pin: !!document.querySelector('#gTexts [data-id="' + (t && t.id) + '"]') };
+    document.querySelector('#props [data-act="noterep"]').click(); await answer('Tamam');
+    document.querySelector('#props [data-act="notedone"]').click();
+    o.re = t && find(t.id).o.note; o.bounds = JSON.stringify(contentBounds(F())) === bb0; const x = exportSvg(); o.exp = /Kapıyı sola/.test(x.svg || x);
+    sel = []; refresh(); o.list = document.querySelectorAll('#props [data-act="notego"]').length;
+    undo(); undo(); undo(); o.after = F().texts.length - n0; return o;
+  })()`);
+  if (!r.asked || r.added !== 1 || !r.pin || r.sel !== 1 || r.tool !== 'select') throw new Error(JSON.stringify(r));
+  if (!r.re.done || r.re.re.length !== 1 || !r.bounds || r.exp || r.list !== 1 || r.after !== 0) throw new Error(JSON.stringify(r));
+});
+
+check('own templates: save, list, open as a new project, delete; product link and north arrow', async page => {
+  const r = await page.evaluate(`(async () => {
+    const wait = async f => { for (let i = 0; i < 100; i++) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 20)); } return null; };
+    const answer = async v => { if (!await wait(() => document.querySelector('#ask'))) return false; const f = document.querySelector('#askI'); if (f && v != null) { f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); } document.querySelector('#ask [data-ask="ok"]').click(); await new Promise(r => setTimeout(r, 60)); return true; };
+    newTabSlot(); loadProject(newProject()); const c0 = tplCtx(P.floors[0]), w = c0.rect(0, 0, 400, 300); c0.op(w[2], 200, 'door', {}); c0.room(200, 150, 'Oda', '#dbeafe', 'wood'); commit(); refresh();
+    const o = {}, walls = F().walls.length, id0 = P.id;
+    const p = saveAsTemplate(); o.ask = await answer('Bizim daire'); o.saved = await p;
+    const n = tabs.length; templatesModal(); const card = await wait(() => document.querySelector('[data-mytpl]')); o.card = !!card && !!card.querySelector('svg'); card.click();
+    await wait(() => tabs.length > n); o.name = P.name; o.walls = F().walls.length === walls; o.newId = P.id !== id0;
+    templatesModal(); const d = await wait(() => document.querySelector('[data-mytpl-del]')); d.click(); await answer(); o.gone = !!(await wait(() => !document.querySelector('[data-mytpl]'))); closeModal();
+    qtyModal(); const lb = document.querySelector('[data-qty-link]'); lb.click(); await answer('www.ikea.com/tr/p/1'); const a = await wait(() => document.querySelector('.qty-lk'));
+    o.link = a && [a.getAttribute('href'), a.textContent.trim(), a.rel]; closeModal();
+    o.hud0 = document.querySelector('#northHud').hidden; const set = (p, v) => { const e = document.querySelector('#props [data-k="site"][data-p="' + p + '"]'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
+    sel = []; refresh(); set('city', 'london'); set('north', '30'); o.site = JSON.stringify(P.site); o.dst = !!document.querySelector('#props [data-p="dst"]');
+    o.hud1 = document.querySelector('#northHud').hidden; const x = exportSvg(); o.exp = /rotate\\(30\\)/.test(x.svg || x); return o;
+  })()`);
+  if (!r.ask || !r.saved || !r.card || r.name !== 'Bizim daire' || !r.walls || !r.newId || !r.gone) throw new Error('template: ' + JSON.stringify(r));
+  if (!r.link || r.link[0] !== 'https://www.ikea.com/tr/p/1' || !/ikea\.com/.test(r.link[1]) || !/noopener/.test(r.link[2])) throw new Error('link: ' + JSON.stringify(r));
+  if (!r.hud0 || r.hud1 || !r.exp || !r.dst || !/"north":30/.test(r.site)) throw new Error('north: ' + JSON.stringify(r));
+});
+
+check('tour video: records the 3D canvas while the camera moves and puts the view back', async page => {
+  const r = await page.evaluate(`(async () => {
+    const wait = async (f, n = 400) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 25)); } return null; };
+    newTabSlot(); loadProject(newProject()); const c0 = tplCtx(P.floors[0]); c0.rect(0, 0, 400, 300); c0.room(200, 150, 'Oda', '#dbeafe', 'wood'); commit(); refresh(); show3D(true);
+    if (!await wait(() => ui.view3d && T3 && T3.cache, 1200)) return { err: 'no 3D' };
+    if (!vidMime()) { show3D(false); return { skip: true }; }
+    const v = T3.cam.position.clone(), saved = [], dl = download; download = (n, b) => saved.push([n, b.size, b.type, b]);
+    try {
+      vidRecord('orbit'); const o = { rec: !!vid, pill: !!document.querySelector('#vidPill') };
+      await wait(() => vid && vid.elapsed > 2, 900); o.moved = T3.cam.position.distanceTo(v); vidStop(true);
+      await wait(() => saved.length, 480); o.saved = saved[0]; o.back = T3.cam.position.distanceTo(v); o.pill2 = !!document.querySelector('#vidPill'); o.live = !!vid;
+      if (saved[0]) { const b = saved[0].pop(), v2 = document.createElement('video'); v2.muted = true; v2.src = URL.createObjectURL(b); await new Promise(r => { v2.onloadeddata = r; v2.onerror = r; setTimeout(r, 4000); }); await v2.play().catch(() => {}); await wait(() => v2.currentTime > 1 || v2.ended, 200); v2.pause(); const c = document.createElement('canvas'); c.width = 80; c.height = 60; const x = c.getContext('2d'); x.drawImage(v2, 0, 0, 80, 60); const d = x.getImageData(0, 0, 80, 60).data, set = new Set(); for (let i = 0; i < d.length; i += 4) set.add((d[i] >> 4) + ',' + (d[i + 1] >> 4) + ',' + (d[i + 2] >> 4)); o.colors = set.size; o.size = [v2.videoWidth, v2.videoHeight]; URL.revokeObjectURL(v2.src); }
+      return o;
+    } finally { download = dl; show3D(false); }
+  })()`);
+  if (r.skip) return 'no MediaRecorder codec here';
+  if (r.err || !r.rec || !r.pill || !(r.moved > 5) || !r.saved || !(r.saved[1] > 1000) || !/\.(mp4|webm)$/.test(r.saved[0]) || r.back > 1 || r.pill2 || r.live || !(r.colors > 3)) throw new Error(JSON.stringify(r));
+  return Math.round(r.saved[1] / 1024) + ' KB ' + r.saved[2];
+});
+check('GLB: the 3D scene downloads as a valid file, comes back as furniture and shows in 2D, 3D and BIM', async page => {
+  const r = await page.evaluate(`(async () => {
+    const wait = async (f, n = 400) => { for (let i = 0; i < n; i++) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 25)); } return null; };
+    newTabSlot(); loadProject(newProject()); const c0 = tplCtx(P.floors[0]), w = c0.rect(0, 0, 400, 300); c0.op(w[2], 200, 'door', {}); c0.room(200, 150, 'Oda', '#dbeafe', 'wood'); c0.fu('sofa3', 200, 60); commit(); refresh();
+    let blob = null; const dl = download; download = (n, b) => { blob = b; }; try { await glbDownload(); } finally { download = dl; }
+    const bytes = new Uint8Array(await blob.arrayBuffer()); if (ui.view3d) show3D(false);
+    const doc = glbParse(bytes), J = doc.json, acc = J.accessors.filter(a => a.min), o = { kb: Math.round(bytes.length / 1024), meshes: J.meshes.length, tex: (J.images || []).length };
+    const mn = [0, 1, 2].map(i => Math.min(...acc.map(a => a.min[i]))), mx = [0, 1, 2].map(i => Math.max(...acc.map(a => a.max[i]))); o.size = mx.map((v, i) => Math.round((v - mn[i]) * 100));
+    // a small model: a red box 1 m wide, 0.5 m deep, 2 m high
+    const p = new Float32Array([0,0,0, 1,0,0, 1,2,0, 0,2,0, 0,0,.5, 1,0,.5, 1,2,.5, 0,2,.5]), ix = new Uint16Array([0,2,1,0,3,2, 4,5,6,4,6,7, 0,1,5,0,5,4, 3,7,6,3,6,2, 0,4,7,0,7,3, 1,2,6,1,6,5]);
+    const file = new File([glbWrite([{ name: 'b', pos: p, idx: ix, mat: { color: [1, 0, 0, 1] } }])], 'Dolap <x>.glb');
+    openPlanFile(file); await wait(() => P.lib.models && P.lib.models.length && tool === 'place'); const m = P.lib.models[0];
+    o.m = [m.name, m.w, m.d, m.h, m.tris, m.m[0].c]; o.placing = placing && placing.def.extra.mdl === m.id;
+    const it = mkFurn(modelDef(m), 100, 200, 0); F().furn.push(it); setTool('select'); commit(); refresh();
+    o.plan = /<polygon[^>]+#ff0000/.test(document.querySelector('#gFurn [data-id="' + it.id + '"]').innerHTML); o.solid = rvItemSolids(it)[0].faces.length;
+    show3D(true); await wait(() => ui.view3d && T3 && T3.cache); await new Promise(r => setTimeout(r, 500));
+    let tri = 0; T3.scene.traverse(q => { let g = q; while (g && !(g.userData && g.userData.furnId === it.id) && g.parent) g = g.parent; if (q.isMesh && q.geometry.index && q.geometry.index.count === 36) tri++; }); o.in3d = tri; show3D(false);
+    sel = [it.id]; copySel(); newTabSlot(); loadProject(newProject()); paste(); o.adopt = (P.lib.models || []).length === 1 && !!modelOf(F().furn[0]);
+    const rt = normalizeProject(JSON.parse(JSON.stringify(P))); o.rt = rt.lib.models.length; undo(); o.undo = F().furn.length;
+    ui.cat = LIBCATS.length - 1; buildLib(); redo(); o.card = document.querySelectorAll('#items [data-type="glb"]').length; return o;
+  })()`);
+  const near = (a, b, t) => Math.abs(a - b) <= t;
+  if (r.meshes < 4 || r.tex < 1 || r.size[0] < 400 || r.size[0] > 20000 || r.kb < 5) throw new Error('export: ' + JSON.stringify(r));
+  if (JSON.stringify(r.m.slice(1, 5)) !== '[100,50,200,12]' || r.m[5] !== '#ff0000' || /[<>]/.test(r.m[0]) || !r.placing) throw new Error('import: ' + JSON.stringify(r));
+  if (!r.plan || r.solid !== 12 || r.in3d < 1 || !r.adopt || r.rt !== 1 || r.undo !== 0 || r.card !== 1) throw new Error('use: ' + JSON.stringify(r));
+  return r.kb + ' KB, ' + r.meshes + ' meshes, ' + r.size.join('×') + ' cm';
+});
 
 /* ---------- main ---------- */(async () => {
   const browserPath = findBrowser();

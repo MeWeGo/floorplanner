@@ -469,6 +469,7 @@ function collabRedo() {
 function collabApplyRemotePatch(patch) {
   if (!patch) return;
   if (!syncIdle()) { collab.remoteQueue.push(patch); return; }
+  const news = noteNews(P, patch); // başkasının yeni yorumu / yanıtı → bildirim
   collab.applying = true;
   try {
     collabApply(P, patch); terrRev++;
@@ -488,6 +489,7 @@ function collabApplyRemotePatch(patch) {
   } finally {
     collab.applying = false;
   }
+  noteNewsToast(news);
 }
 
 function collabFlushRemote() {

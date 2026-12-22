@@ -114,7 +114,7 @@ function dxfFromPlan(proj, floors, opts = {}) {
     for (const k of ['rooms', 'slabs', 'voids', 'drafts', 'sketches']) for (const o of f[k] || []) (o.pts || []).forEach(e);
     for (const o of f.furn || []) { const r = Math.max(o.w || 0, o.d || 0) / 2; e({ x: o.x - r, y: o.y - r }); e({ x: o.x + r, y: o.y + r }); }
     for (const o of [...(f.dims || []), ...(f.axes || []), ...(f.sections || [])]) { e(o.a); e(o.b); }
-    for (const o of f.texts || []) e(o);
+    for (const o of f.texts || []) if (!o.note) e(o);
     return isFinite(x0) ? { x0, y0, x1, y1 } : null;
   };
   let ox = 0, cur = 0, first = true;
@@ -308,7 +308,7 @@ function dxfFromPlan(proj, floors, opts = {}) {
       msW.dim(LY.dims, b.name, T(d.a), T(d.b), T(A), T(mid), txt);
       stats.dims++;
     }
-    for (const t of f.texts || []) { msW.text(LY.text, T(t), (+t.size || 16) * 0.72 * K, t.text, -(+t.rot || 0), 0, 0, { col: dxfExpColor(t.color) }); stats.texts++; }
+    for (const t of f.texts || []) { if (t.note) continue; msW.text(LY.text, T(t), (+t.size || 16) * 0.72 * K, t.text, -(+t.rot || 0), 0, 0, { col: dxfExpColor(t.color) }); stats.texts++; }
     // ---- aks ve kesit çizgileri
     for (const ax of f.axes || []) {
       const st = { lt: 'CENTER' }, Lx = Math.hypot(ax.b.x - ax.a.x, ax.b.y - ax.a.y) || 1, ux = (ax.b.x - ax.a.x) / Lx, uy = (ax.b.y - ax.a.y) / Lx, R = 30;
